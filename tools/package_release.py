@@ -14,6 +14,7 @@ release_files.txt lists exactly the files they hold. Upload all three to the Git
 
 The files are taken from git (git archive of --ref, default HEAD), not from the working folder: the same bytes and the same
 executable bits as the repository, whatever line ends (core.autocrlf is turned off for it) or file modes the checkout has.
+Only the Windows scripts (.cmd, .ps1) are changed: they get CRLF line ends, as in the earlier releases. The .sh scripts keep LF.
 """
 import argparse
 import io
@@ -29,6 +30,8 @@ NAME = 'rac-rs2'
 # What each system's file leaves out: the other system's programs.
 LINUX_ONLY = {'setup.sh', 'play.sh', 'clean.sh'}
 WINDOWS_ONLY = {'Setup.cmd'}
+# The Windows scripts get CRLF line ends, as in the earlier releases (cmd.exe can misread labels in a batch file with LF only).
+CRLF = ('.cmd', '.ps1')
 
 
 def fail(msg):
@@ -47,7 +50,10 @@ def tree(ref):
         for m in t.getmembers():
             if m.isfile():
                 # 755 for the scripts git marks executable, 644 for the rest (git archive's modes follow its umask)
-                files[m.name] = (0o755 if m.mode & 0o111 else 0o644, m.mtime, t.extractfile(m).read())
+                data = t.extractfile(m).read()
+                if m.name.lower().endswith(CRLF):
+                    data = data.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+                files[m.name] = (0o755 if m.mode & 0o111 else 0o644, m.mtime, data)
     return files
 
 
