@@ -1143,6 +1143,9 @@ if [ -f "$gen/built_version.txt" ] && [ -f "$root/tools/update_apply.py" ] && [ 
    && [ "$(trim "$(cat "$gen/built_version.txt")")" != "$build_version" ]; then
     "$(PyExe)" -I "$root/tools/update_apply.py" stamp --root "$root" || Fail 'could not set the file times of the new release (tools/update_apply.py stamp)'
 fi
+# Under RecompLauncher the build's version file goes now and is written again only when the build has finished (step d): it is
+# one of the files that tell RecompLauncher the set-up is done, so a build that is cut short never looks finished.
+[ "$under_rl" -eq 0 ] || rm -f "$gen/built_version.txt"
 orc=oracle
 genout=oracle/rc2gen
 stamp=$gen/done_rc2.txt

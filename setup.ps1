@@ -3567,6 +3567,9 @@ if ($CheckOnly) { Write-Host 'Checks passed.' -ForegroundColor Green; exit 0 }
 # ---------------------------------------------------------------- (c) generate
 Step '(c) generating game code from the disc image'
 Progress 0.10 'Generating the game code from your disc'
+# Under RecompLauncher the build's version file goes now and is written again only when the build has finished (step e): it is one of
+# the files that tell RecompLauncher the set-up is done, so a build that is cut short never looks finished.
+if ($UnderRecompLauncher) { Remove-Item -LiteralPath (Join-Path $root 'generated\built_version.txt') -Force -ErrorAction SilentlyContinue }
 [void](Complete-Tools $false)
 $gen = Join-Path $root 'generated'          # logs and stamps
 $orc = Join-Path $root 'oracle'             # the generated crates go to oracle\rec and oracle\game (the layout of the dev tree)
