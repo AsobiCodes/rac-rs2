@@ -10,7 +10,8 @@
 //!
 //! Only a player's start checks: no arguments (the desktop shortcut, Play.cmd, Steam, the launcher), no RAC2_STATE (an F9 restart or a
 //! state start), and an install root with a setup.ps1 (a dev exe outside an install has none). Skipped with RAC_NO_UPDATE_CHECK (Play old
-//! version, the launcher) and in the automated test runs (RAC_TEST_WINDOW / RAC_RETAIL_SMOKE) unless RAC_TEST_UPDATE_BASE is set.
+//! version, the launcher), under RecompLauncher (RECOMPLAUNCHER=1: it installs and updates the game itself) and in the automated
+//! test runs (RAC_TEST_WINDOW / RAC_RETAIL_SMOKE) unless RAC_TEST_UPDATE_BASE is set.
 //! Test hooks: RAC_TEST_UPDATE_BASE -> `-TestUpdateBase`, RAC_TEST_UPDATE_CHOICE=update|notnow -> `-TestNoShow -TestChoice`,
 //! RAC_TEST_UPDATE_SHOT -> `-TestShot` (the same switches as R&C1; ENV.md lists them).
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -32,6 +33,7 @@ pub(crate) fn skip(has: &dyn Fn(&str) -> bool, n_args: usize) -> bool {
 	n_args > 0
 		|| has("RAC2_STATE")
 		|| has("RAC_NO_UPDATE_CHECK")
+		|| has("RECOMPLAUNCHER")
 		|| ((has("RAC_TEST_WINDOW") || has("RAC_RETAIL_SMOKE")) && !has("RAC_TEST_UPDATE_BASE"))
 }
 
@@ -61,7 +63,8 @@ pub(crate) fn powershell_args(setup: &Path, pid: u32, flag: &Path, base: Option<
 /// Called by `main` right after `install_start::apply` (the last `set_var`; nothing else has started). True = the update window took over:
 /// return from `main` at once. False = start the game.
 pub fn at_start() -> bool {
-	let has = |k: &str| std::env::var_os(k).is_some();
+	// RECOMPLAUNCHER counts only as "1" (what RecompLauncher sets); the other names count when they are set at all.
+	let has = |k: &str| if k == "RECOMPLAUNCHER" { std::env::var_os(k).is_some_and(|v| v == "1") } else { std::env::var_os(k).is_some() };
 	if skip(&has, std::env::args_os().count().saturating_sub(1)) {
 		return false;
 	}
@@ -149,6 +152,7 @@ mod tests {
 		assert!(skip(&with(&["RAC_RETAIL_SMOKE"]), 0));
 		assert!(!skip(&with(&["RAC_TEST_WINDOW", "RAC_TEST_UPDATE_BASE"]), 0), "the update test runs in the hidden window");
 		assert!(skip(&with(&["RAC_NO_UPDATE_CHECK", "RAC_TEST_UPDATE_BASE"]), 0));
+		assert!(skip(&with(&["RECOMPLAUNCHER"]), 0), "RecompLauncher installs and updates the game itself");
 		assert!(skip(&with(&["RAC_TEST_WINDOW", "RAC_TEST_UPDATE_BASE"]), 2), "arguments still skip");
 	}
 
