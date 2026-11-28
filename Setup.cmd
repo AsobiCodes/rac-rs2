@@ -1,6 +1,9 @@
 @echo off
 rem Double-click to set up the game from your own disc (see README.md). A small window opens; no console window stays open.
 rem For troubleshooting, run "Setup.cmd -Console" to see the old console output.
+rem RecompLauncher's setup step: Setup.cmd --iso "<your .iso>" sets the game up in this console (no window, no pause, no desktop shortcut)
+rem and ends with setup.ps1's exit code. Any other arguments after the disc image are for setup.sh and are not used here.
+if /i "%~1"=="--iso" goto prepare
 if /i "%~1"=="-Console" goto console
 if /i "%~1"=="-AddToSteam" goto console
 if /i "%~1"=="-RemoveFromSteam" goto console
@@ -18,6 +21,9 @@ exit /b
 :launcher
 start "" "%~dp0RAC-RS Launcher.exe"
 exit /b
+:prepare
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1" -Console -NoShortcut -NoLauncher -Iso "%~2"
+exit /b %errorlevel%
 :console
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup.ps1" %*
 echo.

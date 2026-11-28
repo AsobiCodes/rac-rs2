@@ -3,6 +3,7 @@
 /player/
 /toolchain/
 /bundled/
+/dist/
 /Play.cmd
 *.iso
 /oracle/rc2gen/

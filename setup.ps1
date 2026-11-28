@@ -113,6 +113,10 @@ if ($Game -eq 'rac2') {
 }
 
 function Step($text) { Write-Host ''; Write-Host "== $text" -ForegroundColor Cyan }
+# Started by RecompLauncher (RECOMPLAUNCHER=1): it shows "progress <0..1> <text>" lines as its progress bar, and it installs and updates the game
+# itself. Without it nothing changes.
+$UnderRecompLauncher = ($env:RECOMPLAUNCHER -eq '1')
+function Progress($f, $text) { if ($UnderRecompLauncher) { Write-Host "progress $f $text" } }
 function Fail($text) { Stop-LibsFetch; Write-Host "ERROR: $text" -ForegroundColor Red; Wait-RustJob; exit 1 }
 $script:RustJob = $null
 function Wait-RustJob {
@@ -873,6 +877,11 @@ function Start-UpdateProcess([string]$ver, [bool]$finish) {
 # -GetLauncher (started by Setup.cmd when the launcher exe is missing): fetch the latest launcher RELEASE of AsobiCodes/rac-rs-launcher, check its
 # SHA-256 digest, place "RAC-RS Launcher.exe" in this folder. Exit code 0 = placed; 4 = the latest release is older than 0.1.7 and this is R&C2
 # (quiet: no launcher for this game yet); 1 = anything else. Setup.cmd opens the old setup window on any non-0.
+# Under RecompLauncher: no update check, no update, no RAC-RS Launcher download (RecompLauncher installs and updates the game).
+if ($UnderRecompLauncher -and ($Launch -or $Update -or $ApplyUpdate -or $GetLauncher)) {
+    Write-Host 'RecompLauncher installs and updates this game itself: update it there.'
+    exit $(if ($Launch) { 0 } else { 1 })
+}
 if ($GetLauncher) {
     $code = 1
     $launcherExe = Join-Path $root 'RAC-RS Launcher.exe'
@@ -2427,6 +2436,7 @@ if (-not $SkipUnblock) { try { Get-ChildItem -LiteralPath $root -Recurse -File -
 # On a drive that cannot make hard links (exFAT, FAT32, some network shares) rustup cannot work (its cargo.exe / rustc.exe are hard links
 # to rustup.exe): there the same pinned Rust is unpacked from its official packages instead, still inside .\toolchain (see Rust below).
 Step '(a) tools'
+Progress 0.01 'Getting the tools (Rust, Python, the assembler)'
 $RustVersion = '1.99.0'
 $RustHost = 'x86_64-pc-windows-gnu'
 $RustupVersion = '1.29.1'
@@ -2803,6 +2813,7 @@ function Add-InstallBreadcrumb {
     # dropped, at most 20. Written at the end of a successful set-up so that a later set-up of either game finds this one (Get-DonorRoots).
     # Only folder paths, nothing else. Never an error.
     if (-not $InstallsList) { return }
+    if ($UnderRecompLauncher) { return }     # under RecompLauncher nothing is written outside the game's folder
     try {
         $me = $root.TrimEnd('\')
         $keep = @()
@@ -3513,6 +3524,7 @@ function Complete-Tools([bool]$wait) {
 
 # ---------------------------------------------------------------- (b) disc image
 Step '(b) disc image'
+Progress 0.08 'Checking your disc image'
 if (-not $Iso) {
     # Setup.cmd (double-click) passes no -Iso: ask with a file picker, typed path as fallback.
     try {
@@ -3554,6 +3566,10 @@ if ($CheckOnly) { Write-Host 'Checks passed.' -ForegroundColor Green; exit 0 }
 
 # ---------------------------------------------------------------- (c) generate
 Step '(c) generating game code from the disc image'
+Progress 0.10 'Generating the game code from your disc'
+# Under RecompLauncher the build's version file goes now and is written again only when the build has finished (step e): it is one of
+# the files that tell RecompLauncher the set-up is done, so a build that is cut short never looks finished.
+if ($UnderRecompLauncher) { Remove-Item -LiteralPath (Join-Path $root 'generated\built_version.txt') -Force -ErrorAction SilentlyContinue }
 [void](Complete-Tools $false)
 $gen = Join-Path $root 'generated'          # logs and stamps
 $orc = Join-Path $root 'oracle'             # the generated crates go to oracle\rec and oracle\game (the layout of the dev tree)
@@ -3654,6 +3670,7 @@ if ($Regenerate -or $have -ne $want) {
 # rac-rs\src\engine\gsfull\vu1_prog*.rs and vu1aot_gen.rs.
 # An update from a release without these files (v0.2.2) regenerates: the files are missing and the tool hash ($vuWant) changed.
 Step '(c2) generating the VU microcode translations from the disc image'
+Progress 0.40 'Translating the graphics code from your disc'
 if ($Game -eq 'rac2') {
     # R&C2: tools\rc2_stubs.py cuts the two VU0 programs the game runs all the time (prog0, prog9hi) out of YOUR disc image and
     # translates them to Rust with tools\vu\vu0gen.py (oracle\src\vu0_prog0.rs, vu0_prog9hi.rs; without them the game logic runs
@@ -3797,6 +3814,7 @@ function Stop-BuildMeter($meter, $sec, $jobs, $pc, $report, $ok) {
 
 # ---------------------------------------------------------------- (d) build
 Step '(d) building the game (release; this takes a long time and a lot of memory on the first run)'
+Progress 0.45 'Building the game (the longest part)'
 # The generated crates (oracle\rec\*, oracle\game) are 97% of the compile work: they build at opt-level 3 in one codegen unit
 # (full optimisation, same behaviour; the game thread runs faster on the heavy planets, and with one codegen unit the build
 # takes about as long as opt-level 1: 9m55s vs 9m21s on a 24-thread PC). Everything else (the
@@ -3895,6 +3913,7 @@ Get-ChildItem -LiteralPath (Join-Path $root 'generated') -Filter 'synced_*' -Fil
 
 # ---------------------------------------------------------------- (e) Play.cmd
 Step '(e) play.cfg and Play.cmd'
+Progress 0.97 'Writing the play settings'
 if ($Iso -cmatch '[^\x00-\x7F]') { Write-Host '  note: the disc image path has non-ASCII characters; if Play.cmd cannot find it, move the .iso to a plain path and run setup again' -ForegroundColor Yellow }
 $cmd = @"
 @echo off
@@ -3936,6 +3955,7 @@ Write-PlayCfg $Iso
 Write-Host '  wrote generated\play.cfg'
 
 Step 'done'
+Progress 1 'Done'
 Add-InstallBreadcrumb      # [T] %LOCALAPPDATA%\rac-rs\installs.txt: a later set-up of either game finds this folder's tools
 $timings.GetEnumerator() | ForEach-Object { Write-Host ("  {0,-9} {1} s" -f $_.Key, $_.Value) }
 try {
