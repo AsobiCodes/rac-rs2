@@ -393,6 +393,18 @@ impl Core {
 
     fn error(&mut self, slot: usize, code: u32) {
         let idx = self.slots[slot].idx;
+        if code == err::RUNAWAY {
+            // once per sound: retail would hang the IOP thread here, so a runaway is a model fault worth a report
+            static SEEN: std::sync::Mutex<Vec<(u32, usize)>> = std::sync::Mutex::new(Vec::new());
+            let h = &self.slots[slot];
+            let key = (h.bank_handle, h.sound);
+            let mut seen = SEEN.lock().unwrap();
+            if !seen.contains(&key) {
+                seen.push(key);
+                let g: Vec<String> = h.bank.as_ref().map(|b| b.sounds[h.sound].grains.iter().map(|g| format!("{}:{}:{:02x?}", g.kind, g.delay, &g.p[..12])).collect()).unwrap_or_default();
+                eprintln!("snd989 RUNAWAY bank {:#x} sound {} idx {idx} regs {:?} grains {}", h.bank_handle, h.sound, h.regs, g.join(" "));
+            }
+        }
         self.errors.push(SndError { tick: self.tick, code, slot, idx });
     }
 
@@ -1670,7 +1682,7 @@ impl Core {
             *v = i.u16();
         }
         let ix = i.len();
-        self.rng = Rng250::from_state(t, ix).expect("savestate: R250 index");
+        self.rng = Rng250::from_state(t, ix).expect("savestate: R250 index").or_cold();
         let n = i.len();
         self.errors = (0..n).map(|_| SndError { tick: i.u32(), code: i.u32(), slot: i.len(), idx: i.i16() }).collect();
         let n = i.len();

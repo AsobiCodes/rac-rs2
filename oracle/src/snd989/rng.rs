@@ -55,6 +55,32 @@ impl Rng250 {
         Ok(())
     }
 
+    /// A cold boot has no IOP RAM to take the module's table from (R&C2's 989snd.irx is compressed on the disc). An all-zero
+    /// table only ever draws 0: a random-wait grain (26) then waits 0 every time and a looping sound runs to the
+    /// `MAX_GRAINS_PER_PASS` guard on every start (Aranos second visit, the final flight: 6 starts a field, 5 fields a second).
+    /// This is a fixed nonzero table instead (same for every run, so recordings still replay).
+    /// shortcut: not retail's table, so random sound choices differ from a PS2; read the module's table if its IRX gets decoded.
+    pub fn cold() -> Rng250 {
+        let mut t = [0u16; LEN];
+        let mut x: u32 = 0x1234_5678;
+        for v in t.iter_mut() {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            *v = (x >> 16) as u16;
+        }
+        // Kirkpatrick-Stoll: 16 words with one leading bit each keep the 16 bit columns independent (full period)
+        for b in 0..16 {
+            let k = 11 * b + 3;
+            let bit = 0x8000u16 >> b;
+            t[k] = (t[k] & (bit.wrapping_sub(1))) | bit;
+        }
+        Rng250 { t, i: 0 }
+    }
+
+    /// `self`, or `cold()` when the table is all zero (a cold boot's state saved before `cold` existed).
+    pub fn or_cold(self) -> Rng250 {
+        if self.t.iter().all(|&v| v == 0) { Rng250::cold() } else { self }
+    }
+
     pub fn state(&self) -> (&[u16; LEN], usize) {
         (&self.t, self.i)
     }
@@ -129,6 +155,16 @@ mod tests {
         let mut b = a.clone();
         assert_eq!(a.next_mod(7), (b.next() as i32) % 7);
         assert!(Rng250::from_state(t, LEN).is_err());
+    }
+
+    #[test]
+    fn the_cold_table_draws_random_waits() {
+        let mut r = Rng250::from_state([0; LEN], 0).unwrap().or_cold();
+        let zeros = (0..10_000).filter(|_| r.next_mod(101) == 0).count();
+        assert!((50..200).contains(&zeros), "grain 26 (p0 100) waits 0 about once in 101 draws, got {zeros}");
+        assert_eq!(Rng250::cold(), Rng250::cold(), "the same table every run");
+        let t = Rng250::from_state([7; LEN], 3).unwrap();
+        assert_eq!(t.clone().or_cold(), t, "a real table is kept");
     }
 
     #[test]

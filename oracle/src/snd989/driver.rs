@@ -385,7 +385,7 @@ impl Inner {
 
     /// `spuv` = the state's spu_voices.bin (empty = none: the voices playing at save time have no SPU2 state and end as silence).
     pub fn adopt_with(iop: &[u8], ee: &[u8], cold: bool, vb: u32, spuv: &[u8]) -> Inner {
-        let rng = rng_from_iop(iop).unwrap_or_else(|| Rng250::from_state([0; LEN], 0).unwrap());
+        let rng = rng_from_iop(iop).unwrap_or_else(Rng250::cold);
         let mut me = Inner::blank(rng);
         me.vb = vb;
         me.drv.core.tick = tick_of(vb);
