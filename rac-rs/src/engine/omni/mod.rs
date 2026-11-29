@@ -49,12 +49,13 @@ pub mod draw_demo;
 pub mod draw_map;
 pub mod draw_mask;
 pub mod draw_quads;
-mod draw_w2s;
+pub mod draw_w2s;
 pub mod events;
 pub mod frame_wait;
 pub mod return_stop;
 pub mod funcs;
 pub mod game;
+pub mod game_ext; // [b56 Q5] readers / spec presence for a game without R&C1's fixed words
 pub mod hooks;
 pub mod host;
 pub mod input;
@@ -145,6 +146,11 @@ static OMNI: OnceLock<Option<Omni>> = OnceLock::new();
 
 pub(crate) fn get() -> Option<&'static Omni> {
 	OMNI.get().and_then(Option::as_ref)
+}
+
+/// [b60 O] The number of the logic tick being run (0 before the first); a pack's per-field limits key on it.
+pub fn tick_no() -> u64 {
+	get().map_or(0, |o| o.ticks.load(Ordering::Relaxed))
 }
 
 /// `Retail::load`, after the machine exists and the PC hands are registered, before the recompiled table is built (hooks.rs registers hands).

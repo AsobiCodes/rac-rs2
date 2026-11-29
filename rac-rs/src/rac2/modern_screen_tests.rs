@@ -168,6 +168,21 @@ fn manager_keeps_the_constant_and_the_title() {
 	assert_eq!(manager(&ram, &s), 0x1fb_9000, "the constant word wins where it is set");
 }
 
+/// [b71 M3] USA: the boot title's string word "PR55" (0x35353250, masked to 25 bits a RAM address) and "cdro" are no manager; the
+/// in-game manager 0x1fb8000 and its segment forms are. PAL keeps every word.
+#[test]
+fn usa_manager_word_takes_only_ram_pointers() {
+	assert_eq!(mgr_word(0x3535_3250), 0x3535_3250, "PAL unchanged");
+	crate::disc_usa::tests::as_usa(|| {
+		for m in [0x3535_3250u32, 0x6f72_6463, 0x1fb_8001, 0x200_0000, 0x8_0000] {
+			assert_eq!(mgr_word(m), 0, "{m:#x}");
+		}
+		for m in [0x1fb_8000u32, 0x21fb_8000, 0x81fb_8000, 0x10_0000, 0] {
+			assert_eq!(mgr_word(m), m, "{m:#x}");
+		}
+	});
+}
+
 /// Level 1 (Oozla) keeps the menu manager at 0x1a910c: RAM of fg1 0025 with the pause root up (dumped 2026-11-12, the user's report
 /// "the new menu is missing") reads as the pause root through `manager`; with the constant alone it read as no menu.
 #[test]
@@ -272,4 +287,32 @@ fn the_finder_scans_once_for_a_miss_and_once_for_a_hit() {
 		let _ = f.find(&ram);
 	}
 	assert_eq!(f.scans, 5, "the memo expires after MISS_RECHECK calls");
+}
+
+#[test]
+fn the_arrows_reach_the_extra_achievements_tab_and_back() {
+	let cross = BIT[CROSS];
+	// From the last of 7 rows, Down selects the extra tab and the game does not see it; from another row nothing happens.
+	assert_eq!(extra_step(false, 6, 7, true, DOWN), (true, false, DOWN | RIGHT));
+	assert_eq!(extra_step(false, 6, 7, true, RIGHT), (true, false, DOWN | RIGHT));
+	assert_eq!(extra_step(false, 5, 7, true, DOWN), (false, false, 0));
+	assert_eq!(extra_step(false, 6, 7, false, DOWN), (false, false, 0), "no achievements: retail's wrap stays");
+	// Selected: Up goes back, Cross opens, Down stays, no press stays.
+	assert_eq!(extra_step(true, 6, 7, true, UP), (false, false, UP | LEFT));
+	assert_eq!(extra_step(true, 6, 7, true, cross), (true, true, cross));
+	assert_eq!(extra_step(true, 6, 7, true, DOWN), (true, false, DOWN | RIGHT));
+	assert_eq!(extra_step(true, 6, 7, true, 0), (true, false, 0));
+	assert_eq!(extra_step(true, 6, 7, true, BIT[TRIANGLE]), (false, false, 0));
+}
+
+#[test]
+fn an_arrow_the_extra_tab_ate_stays_eaten_until_released() {
+	let (e, out) = eat_held(0, DOWN | RIGHT, DOWN);
+	assert_eq!((e, out), (DOWN, 0), "the press field");
+	let (e, out) = eat_held(e, 0, DOWN);
+	assert_eq!((e, out), (DOWN, 0), "still held: the game must not see a late press");
+	let (e, out) = eat_held(e, 0, DOWN | BIT[CROSS]);
+	assert_eq!((e, out), (DOWN, BIT[CROSS]), "other buttons pass");
+	assert_eq!(eat_held(e, 0, 0), (0, 0), "released");
+	assert_eq!(eat_held(0, 0, DOWN), (0, DOWN), "a new press after the release goes through");
 }

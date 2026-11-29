@@ -128,7 +128,7 @@ pub static SKIPCUT: [UiRow; 1] = [row(
 /// Raised (the Modern camera lifts and the aim circle shows while strafing: today's feel) and Steady (the camera keeps its pose while
 /// strafing, as retail R&C2). R&C1's Shoulder / Off values are not offered (Shoulder is not ported; Off = Steady here, RMB still strafes).
 const STRAFES: &[T5] = &[["Raised", "Sur\u{e9}lev\u{e9}e", "Erh\u{f6}ht", "Elevada", "Rialzata"], ["Steady", "Stable", "Ruhig", "Estable", "Stabile"]];
-pub static AIMING: [UiRow; 1] = [row(
+pub static AIMING: [UiRow; 2] = [row( // [b60 R] + Reticle aiming
 	"strafe",
 	CH,
 	["Strafe aiming", "Vis\u{e9}e en d\u{e9}placement", "Zielen beim Strafen", "Apuntar al desplazarse", "Mira in movimento"],
@@ -143,7 +143,7 @@ pub static AIMING: [UiRow; 1] = [row(
 	0,
 	Cost::None,
 	None,
-)];
+), crate::modern_rows_aim::RETICLE]; // [b60 R] the Reticle aiming row (modern_rows_aim.rs)
 
 // ---- the retail invert words ---------------------------------------------------------------------------------------------------
 
@@ -188,14 +188,15 @@ pub fn word_of(reversed: bool) -> u32 {
 /// word (a loaded save brings its own). Nothing is written while the choice equals the word (retail untouched).
 pub fn sync(m: &mut ee_oracle::Machine) {
 	for a in 0..2 {
-		let cur = m.rd32(WORDS[a]);
+		let wa = crate::disc_usa::va(WORDS[a]); // [b70 U2] the word on the disc that runs
+		let cur = m.rd32(wa);
 		let p = PENDING[a].swap(-1, Ordering::Relaxed);
 		if p >= 0 && word_of(p != 0) != cur {
 			let w = word_of(p != 0);
 			for (i, b) in w.to_le_bytes().iter().enumerate() {
-				m.cpu.mem.wr8(WORDS[a] + i as u32, *b);
+				m.cpu.mem.wr8(wa + i as u32, *b);
 			}
-			crate::pc_rec::note_write(crate::pc_rec::Stage::After, WORDS[a], &w.to_le_bytes());
+			crate::pc_rec::note_write(crate::pc_rec::Stage::After, wa, &w.to_le_bytes());
 			eprintln!("rac2: {} {} (the game's camera word)", if a == 0 { "Left / Right" } else { "Up / Down" }, if p != 0 { "Reversed" } else { "Normal" });
 			MIRROR[a].store(p as u8, Ordering::Relaxed);
 		} else {
@@ -225,6 +226,7 @@ pub fn mouse_mode(o: &PcOptions, key: &str) -> i32 {
 
 /// `get` of these rows (modern_menu.rs `value`).
 pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
+	if let Some(v) = crate::modern_rows_aim::value(o, id) { return Some(v); } // [b60 R]
 	if let Some(v) = invert_value(id) {
 		return Some(v);
 	}
@@ -241,6 +243,7 @@ pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
 
 /// `set` of these rows; false = not one of them.
 pub fn apply(o: &mut PcOptions, id: &str, v: i32) -> bool {
+	if crate::modern_rows_aim::apply(o, id, v) { return true; } // [b60 R]
 	if invert_set(id, v) {
 		return true;
 	}

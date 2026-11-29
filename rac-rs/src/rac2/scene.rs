@@ -130,6 +130,12 @@ pub struct Moby {
 	/// minigame grid lines (classes 0xafa / 0xafc, state 0096): the game pulses +0x78 = 0xfe0000XX and the emulated picture's vertex colours are (XX, 0, 0)].
 	/// Drawn in this colour instead of the lit one: only the class's second-to-last packet, one-joint classes ([C] README format facts, `props::class_tint`); not R&C1's colour_start rule.
 	pub tint: Option<u32>,
+	/// [b70 X] The draw alpha +0x23 (0x80 = solid). Retail's moby draw (R&C1's kernel; Todano 0x31db04 / 0x31dbf4) skips a moby under 8 and
+	/// draws it with header alpha fade * +0x23 >> 7 through the blended moby pass (ALPHA 0x8044, TEST 0x5360b): the explosion domes
+	/// (class 0x70, 0x30 / 0x20) are see-through [C: rac2/notes_explosions.md]. The engine applies it as R&C1's (`Kind::Retail`).
+	pub alpha: u8,
+	/// [b70 X] Flag +0x34 bit 0x200: drawn additive (ALPHA_1 0x48, Cs * As + Cd, both faces), R&C1's `is_additive` [C: Todano 0x31e334..0x31e388].
+	pub additive: bool,
 	/// A shadow caster: drawn after the volumes and the darken (retail draws its casters on the deferred list after the volumes,
 	/// so they are never darkened themselves [C: R&C1 shadows.md "Frame position"]).
 	pub late: bool,
@@ -175,6 +181,10 @@ pub struct Scene {
 	/// [PC] The pause menu's root page is current in RAM after this field (modern_screen.rs `pause_up`, read only): the game
 	/// re-points its camera from that field on, before the GS flags the frozen run (host/freeze.rs holds the world from before it).
 	pub paused: bool,
+	/// [b59 T] The game's tie instance matrices this field (tie_move.rs; the same Arc while unchanged, None = no tie table).
+	pub tie_mats: Option<Arc<Vec<crate::tie_move::Mat>>>,
+	/// [b77 G2] Per tie record whether retail skips it this field (tie_hide.rs; the same Arc while unchanged).
+	pub tie_hide: Option<Arc<Vec<bool>>>,
 }
 
 /// The RAM addresses of the running level's render state (`Addrs`), found again whenever the level word changes or the camera
@@ -201,6 +211,10 @@ pub struct Resolver {
 	base: u32,
 	/// [b54] Units whose decode with the level file's textures failed (logged once).
 	file_bad: HashSet<u32>,
+	/// [b59 T] The tie matrix table of the last field (tie_move.rs).
+	tie_mats: crate::tie_move::Reader,
+	/// [b77 G2] The hidden tie flags of the last field (tie_hide.rs).
+	tie_hide: crate::tie_hide::Reader,
 }
 
 impl Resolver {
@@ -217,6 +231,14 @@ impl Resolver {
 			crate::gsfull::texreq::set_in_use(std::iter::empty());
 			crate::gsfull::texreq::level_reset();
 			(self.chrome, self.chrome_hdr) = (None, 0);
+		}
+		// [b76 T] USA: no level image in RAM yet (scope = boot ELF: the load of the level the word names has begun, its overlay is not
+		// in): no render state. The shape scan finds a stale block there and walks a garbage moby table [C: b75 sweep usa_l08: level
+		// word 8 from field ~1000, camera 1b9240 / moby table 1ae024 until the scope change at 1621, 6700 bogus "RAM class" lines,
+		// fields 1000..1500 47 s against PAL's 9 s; the real state 1be280 after it]. PAL: no scope, unchanged.
+		if crate::disc_usa::usa() && crate::disc_usa::scope() == crate::disc_usa::SCOPE_BOOT {
+			self.addrs = None;
+			return None;
 		}
 		if let Some(a) = self.addrs {
 			if m.rdf(a.basis + 0x3c) == 1024.0 && !crate::space_flight::stale(&m.cpu.mem.ram, &a) { // [b47 X5] found again when the flight starts / ends
@@ -464,7 +486,7 @@ fn log_tex0() -> bool {
 
 impl Scene {
 	pub fn read(m: &ee_oracle::Machine, res: &mut Resolver) -> Scene {
-		let level = m.rd32(ee_oracle::rc2::LEVEL) as i32;
+		let level = m.rd32(ee_oracle::rc2::level_addr()) as i32;
 		let none = Scene { level, ..Scene::default() };
 		let Some(addrs) = res.get(m, level) else { return none };
 		let Some(view) = View::read(m, &addrs) else { return none };
@@ -514,7 +536,7 @@ impl Scene {
 				a += addrs::MOBY_SIZE;
 			}
 		}
-		Scene { view: Some(view), level, chunk, mobies, ram_classes: res.ram_list.clone(), chrome: res.chrome, shadows, shadow_owners, field: 0, hero_group: hero_group(hero, &spawned), under: crate::under::flag(&m.cpu.mem.ram, level), fog_live: crate::under::fog_lagged(&m.cpu.mem.ram, level), movers, ship_fight: m.rd32(0x18c134) == 49 && m.rd32(0x18c13c) == 9, paused: false }
+		Scene { view: Some(view), level, chunk, mobies, ram_classes: res.ram_list.clone(), chrome: res.chrome, shadows, shadow_owners, field: 0, hero_group: hero_group(hero, &spawned), under: crate::under::flag(&m.cpu.mem.ram, level), fog_live: crate::under::fog_lagged(&m.cpu.mem.ram, level), movers, ship_fight: m.rd32(crate::disc_usa::va(0x18c134)) == 49 && m.rd32(crate::disc_usa::va(0x18c13c)) == 9, paused: false, tie_mats: res.tie_mats.read(&m.cpu.mem.ram, level), tie_hide: res.tie_hide.read(&m.cpu.mem.ram, level) }
 	}
 }
 
@@ -588,6 +610,11 @@ fn moby_at(m: &ee_oracle::Machine, res: &mut Resolver, a: u32, base: u32, from_r
 	if hide_class(m.rd32(a + 0xa8) >> 16) || retail_unseen(m.rd32(a + 0xa8) >> 16) {
 		return None;
 	}
+	// [b71 K] Retail's moby draw skips a moby whose draw alpha +0x23 is under 8 (Todano 0x31db04 [C]). [b72 F m2] Before any
+	// texture request (the metal map's `texreq::want` below, `ram_class`): a skipped moby asks for nothing.
+	if m.rd8(a + 0x23) < 8 {
+		return None;
+	}
 	let from_ram = from_ram || ram_forced(m.rd32(a + 0xa8) >> 16);
 	// Records spawned at run time (past the level's own) always come from RAM: Ratchet's helmet (0x50a) and boot pieces (0xa73)
 	// have level-file entries whose texture slots name the wrong level textures; the game drew them with TEX0 words it wrote into
@@ -625,7 +652,7 @@ fn moby_at(m: &ee_oracle::Machine, res: &mut Resolver, a: u32, base: u32, from_r
 		eprintln!("rac2: moby {a:#x} class {:#x} key {key:#x} hdr {hdr:#x} at {pos:?} joints {}", m.rd32(a + 0xa8) >> 16, pose.as_ref().map_or(0, |p| p.len()));
 	}
 	let amb = m.rd32(a + 0x3c);
-	Some(Moby { key, addr: a, pos, rows, scale, mask, pose: pose.map(Arc::new), light: ([amb as u8, (amb >> 8) as u8, (amb >> 16) as u8], m.rd32(a + 0x38)), tint: (m.rd32(a + 0x34) & 0x10 != 0).then(|| m.rd32(a + 0x78)), late: false, cut })
+	Some(Moby { key, addr: a, pos, rows, scale, mask, pose: pose.map(Arc::new), light: ([amb as u8, (amb >> 8) as u8, (amb >> 16) as u8], m.rd32(a + 0x38)), tint: (m.rd32(a + 0x34) & 0x10 != 0).then(|| m.rd32(a + 0x78)), alpha: m.rd8(a + 0x23), additive: m.rd16(a + 0x34) & 0x200 != 0, late: false, cut })
 }
 
 /// The first GS TEX0 in the AD data of a RAM class's metal packets (header +6 count, +7 first index; the game writes the

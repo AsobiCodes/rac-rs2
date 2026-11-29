@@ -65,7 +65,7 @@ const RC1_MC: McAddrs = McAddrs {
 
 /// libmc's addresses for the running disc (R&C2: rc2/mod.rs).
 pub fn mc_addrs() -> &'static McAddrs {
-    if crate::ver::rc2() { &crate::rc2::MC } else { &RC1_MC }
+    if crate::ver::rc2() { crate::rc2::mc() } else { &RC1_MC }
 }
 const MAX_FDS: usize = 3;
 const M_EXISTS: u16 = 0x8000;

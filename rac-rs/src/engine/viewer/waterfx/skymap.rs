@@ -86,8 +86,8 @@ pub(in crate::viewer) struct SkyMap {
 	ubuf: wgpu::Buffer,
 	/// The top-down pass's level uniforms (buffer and group 0).
 	level: std::cell::OnceCell<(wgpu::Buffer, wgpu::BindGroup)>,
-	/// The window as built: (level, world verts), centre x, y, camera height.
-	built: Cell<Option<((usize, usize), f32, f32, f32)>>,
+	/// The window as built: (level, world verts, hidden-tie changes), centre x, y, camera height.
+	built: Cell<Option<((usize, usize, u32), f32, f32, f32)>>,
 }
 
 impl SkyMap {
@@ -161,7 +161,7 @@ impl Gpu {
 			return;
 		}
 		let sm = self.waterfx.sky();
-		let key = (self.level, scene.world_verts.len());
+		let key = (self.level, scene.world_verts.len(), scene.tie_hid_gen); // [b77 K] a tie hidden / shown again redraws the map
 		let fits = sm.built.get().is_some_and(|(k, cx, cy, cz)| k == key && (pos[0] - cx).abs() < MOVE && (pos[1] - cy).abs() < MOVE && (pos[2] - cz).abs() < 100.0);
 		if !fits {
 			let (cx, cy) = ((pos[0] / SNAP).round() * SNAP, (pos[1] / SNAP).round() * SNAP);
@@ -207,7 +207,7 @@ impl Gpu {
 		// its view is no less a roof (`Scene::ties.draws` / `tfrags.draws` hold only the fragments in the camera's view).
 		let near = |c: [f32; 3], r: f32| (c[0] - cx).abs() < HALF + r && (c[1] - cy).abs() < HALF + r;
 		let mut tie_all: Vec<&Draw> = Vec::new();
-		for (i, c) in scene.tie_cull.iter().enumerate().filter(|(_, c)| near(c.centre, c.radius)) {
+		for (i, c) in scene.tie_cull.iter().enumerate().filter(|(i, c)| near(c.centre, c.radius) && scene.tie_hid.get(*i) != Some(&true) /* [PC] b77 K: hidden by the game */) {
 			tie_all.extend(&scene.tie_draws[scene.tie_ranges[i][0].start as usize..scene.tie_ranges[i][0].end as usize]);
 		}
 		let mut tf_all: Vec<&Draw> = Vec::new();

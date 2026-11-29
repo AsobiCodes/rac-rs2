@@ -46,50 +46,37 @@ impl Gpu {
 		let key = super::gpucache::TiePassKey { view: scene.clip_view.as_ref().map(super::gpucache::view_bits), mask: scene.occ.mask, far, cull };
 		let same_inputs = scene.tie_pass.as_ref() == Some(&key) && scene.tie_lod.len() == scene.tie_cull.len() && !scene.tie_stale.iter().any(|s| s.iter().any(|&b| b));
 		let check = super::gpucache::cull_check_on();
-		if same_inputs && !check {
+		// [PC] b68 T: `Gpu::move_tie` keeps the key; when none of the ties a game moved picks another LOD or draw state, only they are
+		// picked again (the draw list stays) and placed (`pack_feed::moved_picks`; Some(None): one did, the whole pass runs). Without
+		// a moved tie the pass is skipped as before.
+		let quick = (same_inputs && !check && !scene.tie_home.is_empty()).then(|| super::pack_feed::moved_picks(scene, |s, i| tie_choice(s, i, far, cull)));
+		if same_inputs && !check && quick.is_none() {
 			return;
 		}
+		let quick = quick.flatten();
 		let before = (same_inputs && check).then(|| (scene.ties.draws.iter().map(|d| (d.inst, d.cull, d.texture, d.start, d.count)).collect::<Vec<_>>(), scene.tie_lod.clone()));
-		scene.tie_lod.clear();
-		scene.tie_lod.resize(scene.tie_cull.len(), u8::MAX);
 		// The draw list and the job list keep their capacity from frame to frame.
 		let mut draws = std::mem::take(&mut scene.ties.draws);
-		draws.clear();
 		// [PC] perf: the vertex rewrites (tie, LOD, Q, moved, all) run on the frame worker pool after the pick loop.
 		let mut jobs: Vec<super::tiegpu::Job> = std::mem::take(&mut scene.tie_jobs);
 		let gcheck = super::tiegpu::check_on();
 		jobs.clear();
 		let sp_pick = super::profile::span("ct_pick");
-		for i in 0..scene.tie_cull.len() {
-			let c = scene.tie_cull[i];
-			let pick = match (&scene.clip_view, far) {
-				// [PC] Draw distance Medium / High (fardraw.rs): LOD 0, drawn farther. Culling Off: no draw distance at all.
-				(Some(v), Some(l)) => super::fardraw::tie(l, &c, v.view(c.centre)[2]).or(Some((0, 0.0)).filter(|_| !cull)),
-				(Some(v), None) => if cull { ties::tie_pick(&c, v.view(c.centre)[2]) } else { Some(ties::tie_pick_open(&c, v.view(c.centre)[2])) },
-				(None, _) => Some((0, 0.0)),
-			};
-			let Some((lod, q)) = pick else { continue };
-			if scene.clip_view.is_some() && !scene.occ.passes(c.occ) && (cull || !scene.occ.ever_visible(c.occ)) {
-				continue;
-			}
-			draws.extend_from_slice(&scene.tie_draws[scene.tie_ranges[i][lod].start as usize..scene.tie_ranges[i][lod].end as usize]);
-			scene.tie_lod[i] = lod as u8;
-			// Positions follow Q for fat vertices; colours follow Q too, and a relight leaves every range stale (BRIDGE-32).
-			let moved = scene.tie_fat[i][lod] && q != scene.tie_q[i][lod];
-			if moved || scene.tie_stale[i][lod] {
-				let all = scene.tie_stale[i][lod] || !scene.tie_full[i][lod];
-				// [PC] perf (lane D5b): a job inside the proven domain goes to the GPU rewrite (tiegpu.rs).
-				let mut job = (i, lod, q, moved, all, false);
-				if let Some(g) = scene.tie_gpu.as_mut() {
-					job = g.route(job, scene.tie_fat[i][lod], gcheck);
+		match quick {
+			Some(picks) => picks.into_iter().for_each(|(i, lod, q)| tie_job(scene, (i, lod, q), gcheck, &mut jobs)),
+			None => {
+				scene.tie_lod.clear();
+				scene.tie_lod.resize(scene.tie_cull.len(), u8::MAX);
+				draws.clear();
+				for i in 0..scene.tie_cull.len() {
+					let Some((lod, q)) = tie_choice(scene, i, far, cull) else { continue };
+					draws.extend_from_slice(&scene.tie_draws[scene.tie_ranges[i][lod].start as usize..scene.tie_ranges[i][lod].end as usize]);
+					scene.tie_lod[i] = lod as u8;
+					tie_job(scene, (i, lod, q), gcheck, &mut jobs);
 				}
-				jobs.push(job);
-				scene.tie_q[i][lod] = q;
-				scene.tie_stale[i][lod] = false;
-				scene.tie_full[i][lod] = true;
 			}
 		}
-		drop(sp_pick);
+		let mut moved = super::pack_feed::after_pick(sp_pick, scene, &mut jobs, gcheck); // [PC] b60 T: places the ties a game moved
 		if gcheck {
 			if let Some(g) = scene.tie_gpu.as_mut() {
 				for j in g.stress_jobs(&scene.tie_lod, &scene.tie_fat, 6) {
@@ -134,7 +121,7 @@ impl Gpu {
 				rewrite(verts, ranges[k].start + off, (j.0, j.1, j.2, j.3, j.4))
 			});
 			drop(sp_rw);
-			let ranges: Vec<std::ops::Range<usize>> = sel.iter().zip(ranges).filter(|(k, _)| !jobs[**k].5).map(|(_, r)| r).collect();
+			let ranges = super::pack_feed::with_writes(sel.iter().zip(ranges).filter(|(k, _)| !jobs[**k].5).map(|(_, r)| r).collect(), moved.as_mut());
 			let sp_wr = super::profile::span("ct_write");
 			// Adjacent ranges go up as one write (same bytes at the same offsets).
 			let raw = ranges.len();
@@ -159,7 +146,7 @@ impl Gpu {
 			if let Some(c) = cur {
 				flush(c);
 			}
-			drop(sp_wr);
+			super::pack_feed::after_writes(sp_wr, moved, scene.tie_home.len(), writes);
 			let sp_gp = super::profile::span("ct_gpu");
 			let mut tasks = 0;
 			if let Some(g) = scene.tie_gpu.as_mut() {
@@ -184,6 +171,48 @@ impl Gpu {
 		scene.tie_pass = Some(key);
 	}
 
+}
+
+/// BRIDGE-29 / REN-CULL-TIE: tie `i`'s pick of the pass, (LOD, Q), None = not drawn: by the view depth of its sphere centre
+/// (`ties::tie_pick`; with no clip view LOD 0 unmorphed [I]) under the draw distance `far` and Culling (`cull`), and its occlusion
+/// bytes against the frame's mask (REN-CULL-OCC, skipped with no clip view). A tie a game hides is never picked.
+pub(in crate::viewer) fn tie_choice(scene: &Scene, i: usize, far: Option<super::fardraw::Level>, cull: bool) -> Option<(usize, f32)> {
+	if super::pack_feed::tie_hidden(scene, i) {
+		return None; // [PC] b77 K: a tie the game hides (`Gpu::hide_tie`), also with Culling Off
+	}
+	let c = scene.tie_cull[i];
+	let pick = match (&scene.clip_view, far) {
+		// [PC] Draw distance Medium / High (fardraw.rs): LOD 0, drawn farther. Culling Off: no draw distance at all.
+		(Some(v), Some(l)) => super::fardraw::tie(l, &c, v.view(c.centre)[2]).or(Some((0, 0.0)).filter(|_| !cull)),
+		(Some(v), None) => if cull { ties::tie_pick(&c, v.view(c.centre)[2]) } else { Some(ties::tie_pick_open(&c, v.view(c.centre)[2])) },
+		(None, _) => Some((0, 0.0)),
+	};
+	let (lod, q) = pick?;
+	if scene.clip_view.is_some() && !scene.occ.passes(c.occ) && (cull || !scene.occ.ever_visible(c.occ)) {
+		return None;
+	}
+	Some((lod, q))
+}
+
+/// BRIDGE-29: the rewrite job of tie `i`'s picked range (LOD, Q) when it is due, routed (`TieGpu::route`) and pushed.
+fn tie_job(scene: &mut Scene, (i, lod, q): (usize, usize, f32), gcheck: bool, jobs: &mut Vec<super::tiegpu::Job>) {
+	// Positions follow Q for fat vertices; colours follow Q too, and a relight leaves every range stale (BRIDGE-32).
+	let moved = scene.tie_fat[i][lod] && q != scene.tie_q[i][lod];
+	if moved || scene.tie_stale[i][lod] {
+		let all = scene.tie_stale[i][lod] || !scene.tie_full[i][lod];
+		// [PC] perf (lane D5b): a job inside the proven domain goes to the GPU rewrite (tiegpu.rs).
+		let mut job = (i, lod, q, moved, all, false);
+		if let Some(g) = scene.tie_gpu.as_mut() {
+			job = g.route(job, scene.tie_fat[i][lod], gcheck);
+		}
+		jobs.push(job);
+		scene.tie_q[i][lod] = q;
+		scene.tie_stale[i][lod] = false;
+		scene.tie_full[i][lod] = true;
+	}
+}
+
+impl Gpu {
 	/// BRIDGE-27 / REN-CULL-SHRUB, first thing in `draw`: per shrub instance (class load-slot order) the view depth of its sphere
 	/// centre gives culled / opaque / faded (`ShrubCull::state`); a changed fade alpha is rewritten into the instance's vertex
 	/// colours, the draw lists are rebuilt and the far-LOD billboards of the frame are queued (pass 1 before pass 2).

@@ -71,8 +71,8 @@ pub fn shack_exit(fx: f32, fy: f32) -> bool {
 /// block+0x80, five rows from block+0x140, item 0x1a = Blitz Gun at the selected third cell]. (cursor, rows, a prompt is up).
 fn mod_view(ram: &[u8], ) -> Option<(usize, usize, bool)> {
 	let rd = |a: u32| ram.get(a as usize..a as usize + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
-	let level = rd(crate::modern_screen::LEVEL)?;
-	if rd(if level == 1 { v::MODE_L1 } else { v::MODE })? != v::VENDOR_MODE {
+	let level = rd(crate::disc_usa::va(crate::modern_screen::LEVEL))?;
+	if rd(if level == 1 { crate::disc_usa::va(v::MODE_L1) } else { crate::disc_usa::va(v::MODE) })? != v::VENDOR_MODE {
 		return None;
 	}
 	let w = crate::modern_vendor_find::words(ram, level)?;
@@ -104,7 +104,7 @@ impl VHover {
 	pub fn field(&mut self, ram: &[u8], field: u64, live: bool, b: u16) -> u16 {
 		// The Modern vendor / Ship Shack pages (modern_vendor.rs, modern_shack.rs) drive their own mouse: never two drivers on one screen.
 		let modern = v::shop().is_some() || crate::modern_shack::shop().is_some();
-		let shack = if modern { None } else { crate::modern_shack::read(ram, &|_| None, &|_| None) }; // [b48 Y4] the Classic Ship Shack
+		let shack = if modern { None } else { crate::modern_shack::read(ram, &|_| None, &|_| None, &|_| None) }; // [b48 Y4] the Classic Ship Shack
 		let shop = if modern {
 			None
 		} else if let Some(sh) = &shack {

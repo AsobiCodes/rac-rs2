@@ -31,6 +31,12 @@ pub fn set_far(f: Option<(f32, f32)>) {
 	FAR_CAP.store(c.to_bits(), Ordering::Relaxed);
 }
 
+/// [b75 M 7c] RAC2_CULL_TIME=1 times the Cut (`DrawView::time_cuts`; read once).
+fn time_on() -> bool {
+	static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	*S.get_or_init(|| std::env::var("RAC2_CULL_TIME").is_ok_and(|v| v.trim() == "1"))
+}
+
 fn far() -> Option<(f32, f32)> {
 	let s = f32::from_bits(FAR_SCALE.load(Ordering::Relaxed));
 	(s > 1.0).then(|| (s, f32::from_bits(FAR_CAP.load(Ordering::Relaxed))))
@@ -118,13 +124,44 @@ impl DrawView {
 		let b = a.basis;
 		let t = [m.rdf(a.half) / (m.rdf(a.proj) * addrs::CAM_PROJ_UNIT), m.rdf(a.half + 4) / (m.rdf(a.proj + 0x14) * addrs::CAM_PROJ_UNIT)];
 		let ok = t.iter().all(|x| x.is_finite() && *x > 0.0);
-		ok.then(|| DrawView {
+		let dv = ok.then(|| DrawView {
 			eye: m.rdv3(b + 0x30),
 			rows: [m.rdv3(b), m.rdv3(b + 0x10), m.rdv3(b + 0x20)],
 			t,
 			s: t.map(|x| (1.0 + x * x).sqrt()),
 			mask: std::array::from_fn(|i| m.rd8(b + MASK_OFF + i as u32)),
-		})
+		});
+		if let Some(v) = dv.as_ref().filter(|_| time_on()) {
+			v.time_cuts(m, a);
+		}
+		dv
+	}
+
+	/// [b75 M 7c] RAC2_CULL_TIME=1: the Cut of every moby the game left out (+0x31 = 0, live slot), timed once more per read (the
+	/// scene's own pass, scene.rs `moby_at`, pays the same), logged every 50 reads: what the side restore costs the game thread per field.
+	fn time_cuts(&self, m: &ee_oracle::Machine, a: &Addrs) {
+		static ACC: std::sync::Mutex<(u32, u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0, 0));
+		let (first, end) = (m.rd32(a.moby) & 0x01ff_ffff, m.rd32(a.moby + 8) & 0x01ff_ffff);
+		if first >= end || end - first >= 0x40_0000 {
+			return;
+		}
+		let t = std::time::Instant::now();
+		let (mut n, mut r) = (0u64, first);
+		while r < end {
+			if m.rd32(r + 0x24) & 0x01ff_ffff != 0 && m.rd8(r + 0x20) < 0x80 && m.rd8(r + 0x31) == 0 {
+				n += 1;
+				std::hint::black_box(self.cut(m, r));
+			}
+			r += addrs::MOBY_SIZE;
+		}
+		let ns = t.elapsed().as_nanos() as u64;
+		let mut g = ACC.lock().unwrap_or_else(|e| e.into_inner());
+		*g = (g.0 + 1, g.1 + n, g.2 + ns, g.3.max(ns));
+		if g.0 >= 50 {
+			let k = g.0 as f64;
+			eprintln!("rac2: moby cut timing: {:.0} cuts, {:.1} us per field (max {:.1} us, {} reads)", g.1 as f64 / k, g.2 as f64 / k / 1e3, g.3 as f64 / 1e3, g.0);
+			*g = (0, 0, 0, 0);
+		}
 	}
 
 	/// The cut of the moby record at `a` that the game did not draw; None = drawn by design rules (hidden, no draw distance) or by

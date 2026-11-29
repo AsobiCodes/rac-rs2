@@ -42,7 +42,7 @@ pub fn build(m: &Model) -> (Screen, ScreenMap) {
 			items.push(Item::Section(t(&m.menu.tabs[r.tab].sections[r.sec].title)));
 			map.item_row.push(None);
 		}
-		items.push(Item::Row(RowData { label: t(&r.row.label), dim: false, control: control(m, i) })); // hidden rows are not here
+		items.push(Item::Row(RowData { label: t(&r.row.label), dim: super::live::dim(r.row.id), control: control(m, i) })); // hidden rows are not here
 		map.item_row.push(Some(i));
 	}
 	let s = Screen {

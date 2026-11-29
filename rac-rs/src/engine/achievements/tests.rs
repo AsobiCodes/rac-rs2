@@ -382,14 +382,34 @@ fn the_cheat_latch_stays_on_and_f6_follows_the_switch() {
 	let t = Latch::new();
 	t.note(true, false);
 	assert!(t.cheated() && !t.owns_f6());
+	// [b60 S] R7: one cause value; the strongest wins and never goes back (own latch, no global state).
+	use super::CheatCause as C;
+	let c = Latch::new();
+	assert_eq!(c.cause(), C::None);
+	c.note_why(false, false, C::Debug);
+	assert_eq!(c.cause(), C::None, "off = no cause");
+	c.note_why(true, false, C::OldSave);
+	assert_eq!(c.cause(), C::OldSave);
+	c.note_why(true, true, C::Other);
+	assert_eq!(c.cause(), C::OldSave, "a weaker cause does not replace it");
+	c.note_why(true, true, C::Debug);
+	assert_eq!(c.cause(), C::Debug, "Debug mode wins over the old save");
+	c.note_why(true, false, C::OldSave);
+	assert_eq!(c.cause(), C::Debug);
+	assert_eq!(t.cause(), C::Debug, "note() = Debug");
 }
 
 #[test]
 fn the_hint_names_f6_only_while_it_opens_the_list_and_says_when_cheated() {
 	use super::screen::{hint_text, CHEAT_LINE};
-	assert_eq!(hint_text(3, 35, false, false), "F6  ACHIEVEMENTS  3/35");
-	assert_eq!(hint_text(3, 35, true, false), "ACHIEVEMENTS  3/35");
-	assert!(hint_text(3, 35, false, true).ends_with("OFF: DEBUG MODE"));
+	use super::CheatCause as C;
+	assert_eq!(hint_text(3, 35, false, C::None), "F6  ACHIEVEMENTS  3/35");
+	assert_eq!(hint_text(3, 35, true, C::None), "ACHIEVEMENTS  3/35");
+	assert!(hint_text(3, 35, false, C::Debug).ends_with("OFF: DEBUG MODE"));
+	assert!(hint_text(3, 35, false, C::OldSave).ends_with("OFF: OLD QUICK SAVE"));
+	assert!(hint_text(3, 35, false, C::Other).ends_with("OFF: STATE START"));
+	assert!(super::screen::cheat_line(C::OldSave).contains("OWN-PLAY") && !super::screen::cheat_line(C::OldSave).contains("DEBUG"));
+	assert_eq!(super::screen::cheat_line(C::Debug), CHEAT_LINE);
 	assert!(CHEAT_LINE.is_ascii() && CHEAT_LINE.contains("OFF") && CHEAT_LINE.contains("DEBUG"));
 }
 

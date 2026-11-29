@@ -68,8 +68,8 @@ impl Cpu {
     #[inline]
     pub fn snd_cd_finish(&mut self) {
         if std::mem::take(&mut self.snd_cd_pending) {
-            self.mem.wr32(super::SND_CD_BUSY, 0);
-            self.mem.wr32(super::SND_CD_BUSY + 0x10, 0);
+            self.mem.wr32(super::cd().snd_cd_busy, 0);
+            self.mem.wr32(super::cd().snd_cd_busy + 0x10, 0);
         }
     }
 
@@ -103,7 +103,7 @@ impl Cpu {
         } // [PC] ld lane: real clock for R&C2 saves
         // libcdvd N-command client, fno 1 = sceCdRead {lba, sectors, buf, mode..}: the read completes at once and the
         // end callback's effects are applied (result = command, busy flag and command cleared), as R&C1's hle.rs did.
-        if client == CD_NCMD_CLIENT && fno == 1 {
+        if client == cd().ncmd_client && fno == 1 {
             let (lba, n, buf) = (self.mem.rd32(send), self.mem.rd32(send + 4), self.mem.rd32(send + 8));
             if std::env::var("ORACLE_RPC").is_ok() || std::env::var("RAC2_CDLOG").is_ok() {
                 eprintln!("sceCdRead lba {lba:#x} sectors {n} buf {buf:#x} ra {:08x} icount {}", self.g(31) as u32, self.icount);
@@ -112,13 +112,13 @@ impl Cpu {
                 self.stop = Some(format!("sceCdRead lba {lba:#x} sectors {n}: outside the disc image (ORACLE_ISO)"));
                 return;
             }
-            let cmd = self.mem.rd32(CD_CMD);
-            self.mem.wr32(CD_RESULT, cmd);
-            self.mem.wr32(CD_BUSY, 0);
-            self.mem.wr32(CD_CMD, 0);
+            let cmd = self.mem.rd32(cd().cmd);
+            self.mem.wr32(cd().result, cmd);
+            self.mem.wr32(cd().busy, 0);
+            self.mem.wr32(cd().cmd, 0);
             return;
         }
-        if client == CD_NCMD_CLIENT && fno == 14 {
+        if client == cd().ncmd_client && fno == 14 {
             self.mem.wr32(recv, 0x14);
             return;
         }

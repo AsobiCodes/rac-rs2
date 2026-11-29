@@ -14,6 +14,9 @@
 //!   4 x depth for depth 0 and 1 (0x318 deeper; the item getter 0x42ee80 on level 26). Row records are 0x14 bytes: +4 text id
 //!   (Camera 0xba9), +0xc the page the row opens (the Camera page: id 29, parent = the Options record).
 //! - L keeps its last row after the menu closes (stale): the page id gates it.
+//! - [b71 M] USA (SCUS-97268 v2.00): the code forms L as `ori a0,a0,0xc160` (L = *B + 0x3c160: the manager's object is 0xb0 shorter
+//!   there, `modern_screen::mgr_off`) [C: 15 sites on each disc, b71/m/offs.py]; text ids are USA's (`modern_screen::untid`); the
+//!   manager word holds a boot string at the title (`modern_screen::mgr_word`).
 //!
 //! `decide` is the pure core (no RAM) so the tests need no game; `filter` is the game thread's call once per field.
 use rac_engine::input::binds::{BIT, CROSS};
@@ -81,7 +84,8 @@ fn base_at(ram: &[u8], a: u32) -> Option<u32> {
 	if w(0) >> 16 != 0x3c02 || w(4) >> 16 != 0x8c42 {
 		return None;
 	}
-	(8..28).step_by(4).any(|k| w(k) == 0x3c04_0003 && w(k + 4) == 0x3484_c210).then(|| (((w(0) & 0xffff) << 16) as i32 + imm(w(4))) as u32)
+	let ori = 0x3484_0000 | (crate::modern_screen::mgr_off(0x3c210) & 0xffff); // [b71 M] USA 0xc160
+	(8..28).step_by(4).any(|k| w(k) == 0x3c04_0003 && w(k + 4) == ori).then(|| (((w(0) & 0xffff) << 16) as i32 + imm(w(4))) as u32)
 }
 
 /// Scans the level's code (0x200000..0x600000) for both shapes.
@@ -108,14 +112,16 @@ pub fn snap(ram: &[u8], l: &Locs) -> Option<Snap> {
 	if page == 0 {
 		return None;
 	}
-	let list = rd(ram, l.base).wrapping_add(0x3c210);
+	let manager = crate::modern_screen::mgr_word(rd(ram, l.base)); // [b71 M] USA title: no pointer = 0
+	let list = manager.wrapping_add(crate::modern_screen::mgr_off(0x3c210));
 	let depth = rd(ram, list + 0x31c);
 	let idx = rd(ram, list + 0x1b8 + 4 * depth.min(15));
 	let table = rd(ram, list + 0x310 + 4 * depth.min(2));
 	let item = table.wrapping_add(idx.min(255) * 0x14);
 	let target = rd(ram, item + 0xc);
 	let (target_id, target_parent) = if target == 0 { (0, 0) } else { (rd(ram, target + 0xe4), rd(ram, target + 0xe0)) };
-	Some(Snap { page_id: rd(ram, page + 0xe4), depth, text: rd(ram, item + 4), target_id, target_parent, page, manager: rd(ram, l.base), base: l.base, g: l.g })
+	let text = crate::modern_screen::untid(rd(ram, item + 4)).unwrap_or(0); // [b71 M] PAL id (0 = no known text)
+	Some(Snap { page_id: rd(ram, page + 0xe4), depth, text, target_id, target_parent, page, manager, base: l.base, g: l.g })
 }
 
 /// Whether the press `pad` on this menu opens the modern page: the Options list current, its cursor on the Camera row, Cross down,
@@ -221,11 +227,19 @@ pub fn modern() -> bool {
 // blanks the readers for BACKOFF_FIELDS fields at most, however many callers ask in a field. BACKOFF_UNTIL = first tick that scans again.
 static TICK: AtomicU64 = AtomicU64::new(1);
 static BACKOFF_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// [b71 M3] The front end `LOCS` was found in (USA: the copy after Quit Game; PAL: always false).
+static LOCS_POST: AtomicBool = AtomicBool::new(false);
 const BACKOFF_FIELDS: u64 = 3;
 
 pub(crate) fn snap_now(ram: &[u8]) -> Option<Snap> {
 	let mut l = LOCS.lock().unwrap_or_else(|e| e.into_inner());
-	if !l.is_some_and(|x| g_at(ram, x.at) == Some(x.g)) {
+	// [b71 M3] USA: the front-end copy after Quit Game (linked at 0x34a990, `front_copy`) leaves the last level's G shape in place
+	// (Aranos: 0x34f7e8 -> G 0x1febc0, its page word 0) [C RAM b71/fo/q/dumps_qm 4300..5500: both shapes there, the copy's at
+	// 0x2d0f28 -> 0x1ee7c0 first]: the cached level G stayed "valid" and the title after Quit Game was never a menu (classic root).
+	// A flip of the loaded front end drops the cache. PAL: never flips here (its copy overwrites the level's shape).
+	let post = crate::disc_usa::usa() && crate::front_copy::post_quit(ram);
+	let flipped = LOCS_POST.swap(post, Ordering::Relaxed) != post;
+	if flipped || !l.is_some_and(|x| g_at(ram, x.at) == Some(x.g)) {
 		let t = TICK.load(Ordering::Relaxed);
 		if t < BACKOFF_UNTIL.load(Ordering::Relaxed) {
 			*l = None;

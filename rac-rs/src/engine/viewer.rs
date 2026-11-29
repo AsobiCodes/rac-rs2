@@ -984,7 +984,7 @@ pub struct Scene {
 	ties: Batch,
 	tie_draws: Vec<Draw>,
 	tie_ranges: Vec<[std::ops::Range<u32>; 3]>,
-	tie_cull: Vec<ties::TieCull>,
+	tie_cull: Vec<ties::TieCull>, /** [PC] b59 T, [b60 T]: each tie a game moved at run time (gpu/pack_feed.rs `move_tie`, tiegpu.rs `TieHome`) */ tie_home: HashMap<usize, tiegpu::TieHome>, /** [PC] b77 K: per tie whether a game hides it (gpu/pack_feed.rs `hide_tie`; empty = none) and a count of the changes */ tie_hid: Vec<bool>, tie_hid_gen: u32,
 	/// [PC] Dynamic shadows (sunshadow.rs): the LOD `Gpu::cull_ties` drew each tie with this frame (u8::MAX = not drawn), so a
 	/// tie casts with the very mesh it is seen as.
 	tie_lod: Vec<u8>,

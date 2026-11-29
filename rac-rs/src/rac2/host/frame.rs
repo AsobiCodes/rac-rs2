@@ -4,6 +4,8 @@
 //! engine's HUD list, the engine's draw; in window-shot runs the picture of each field asked for (`Shots`).
 
 mod metal_env;
+mod ov_drop; // [b56 P2]
+mod split; // [PC] F10 split view (build 69)
 mod world_build;
 
 use super::App;
@@ -26,6 +28,10 @@ pub(super) struct Stage {
 	level: Option<usize>,
 	classes: Classes,
 	tie_cols: TieCols,
+	/// [b59 T] The ties the game moves at run time (tie_move.rs).
+	tie_move: crate::tie_move::TieMove,
+	/// [b77 G2] The ties the game hides at run time (tie_hide.rs).
+	tie_hide: crate::tie_hide::TieHide,
 	/// The environment map and the classes with metal packets the engine's metal draw was given (frame/metal_env.rs).
 	metal: metal_env::Given,
 	/// The water textures of this level.
@@ -38,6 +44,8 @@ pub(super) struct Stage {
 	coll: Option<std::sync::Arc<rac_formats::physics::World>>,
 	/// [PC] The scene build in flight (frame/world_build.rs).
 	job: Option<world_build::Job>,
+	/// [PC] F10 split view (frame/split.rs): this field's props input, kept only while the split view is on.
+	split: Option<crate::props::Frame>,
 }
 
 impl Stage {
@@ -78,7 +86,7 @@ impl Stage {
 		let restore = crate::moby_cull::Restore {
 			culling_off: !crate::options::graphics().culling,
 			far: far.is_some(),
-			side: (blended.is_some() || fill).then(|| crate::moby_cull::Planes::of(&view, window, fill)),
+			side: (blended.is_some() || fill || crate::late_look::acted()).then(|| crate::moby_cull::Planes::of(&view, window, fill)),
 		};
 		super::framelog::sub(1);
 		let f = self.classes.frame(scene, &restore);
@@ -90,7 +98,10 @@ impl Stage {
 		g.set_props(Some(&f.props), &HashMap::new(), &f.fx_posed, &(), &[], &[], &[], &f.centres, &f.radii);
 		super::framelog::sub(3);
 		g.set_volumes_retail(&scene.shadows, &f.late, false);
+		self.split = split::keep(f); // [PC] F10 split view: the Classic half re-runs the props pick (frame/split.rs)
 		self.tie_cols.apply(g);
+		self.tie_move.apply(g, scene.tie_mats.as_ref()); // [b59 T] ties the game moved (the Siberius trucks)
+		self.tie_hide.apply(g, scene.tie_hide.as_ref()); // [b77 G2, K] ties the game hides (engine flag `Gpu::hide_tie`)
 		super::framelog::sub(4);
 		self.water.field(g, blended, scene.field, held);
 		super::framelog::sub(5);
@@ -135,7 +146,7 @@ impl Stage {
 		metal_env::log_held(t0, confirmed.is_some());
 		// [b49 U2] The held weapon's class id is the same for every weapon (its buffer's address): the key carries a fingerprint of the
 		// metal packets, so a weapon switch reloads them (the old weapon's glass / chrome blades stayed on the new one).
-		let mut classes: Vec<u32> = metal_env::keys(self.classes.decoded.iter().filter(|(_, c)| !c.metal.is_empty()).map(|(&id, c)| (id, &c.metal[..])));
+		let classes: Vec<u32> = metal_env::keys(self.classes.decoded.iter().filter(|(_, c)| !c.metal.is_empty()).map(|(&id, c)| (id, &c.metal[..])));
 		let metal_env::Step::Load(fresh) = self.metal.step(confirmed.as_ref().map(|c| (t0, c.1)), &classes) else { return };
 		let fresh = confirmed.filter(|_| fresh).map(|(t, v)| (t0, v, t));
 		let Some(t) = self.metal.picture(fresh, classes) else { return };
@@ -150,6 +161,13 @@ impl Stage {
 /// The overlay texels of a GS picture (premultiplied coverage alpha -> transmission).
 pub(super) fn px(f: &Frame) -> Vec<[u8; 4]> {
 	f.rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2], if f.overlay { 255 - p[3] } else { 0 }]).collect()
+}
+
+/// [b64 B1, b65 nit] The HUD pass's picture size: the window's while an upscaler runs (the engine's `Gpu::hud_height` then differs from
+/// the render height; at an upscaler ratio of 1.0 the two are the window's anyway), else the render size.
+fn hud_pass_size(g: &Gpu) -> (u32, u32) {
+	let upscaler_runs = g.hud_height() != g.config.height;
+	if upscaler_runs { g.win_size() } else { (g.config.width, g.config.height) }
 }
 
 /// The rectangle of the game's picture in a window `sw` x `sh` at `aspect` (centred, black bars around it).
@@ -192,15 +210,42 @@ fn hud(g: &mut Gpu, world: bool, quad: bool, aspect: f32, fill: bool) {
 	// [PC] HUD position / scale (hud_layout.rs): the cells over the native world, else the picture as the game draws it.
 	let placed = if world && quad && g.has_retail_overlay() { crate::hud_layout::quads(sw, sh, aspect, [x, y, w, h], &crate::options::get()) } else { None };
 	if let Some((ov, hd)) = placed {
+		// [b62] Sharp HUD: the overlay (the effects) is drawn whole, so its ultrawide margins are added here as below (review m3 of build 61).
+		if world && fill && !hd.is_empty() {
+			g.hud.extend(crate::wide_sides::quads(RETAIL_OV_TEX, sw, sh, [x, y, w, h]));
+		}
 		g.hud.extend(ov);
 		if g.has_retail_hd() {
 			g.hud.extend(hd);
 		}
 	} else if quad && g.has_retail_overlay() {
+		if world && fill { g.hud.extend(crate::wide_sides::quads(RETAIL_OV_TEX, sw, sh, [x, y, w, h])); } // [b59 W] ultrawide margins carry the overlay's edge
 		g.hud.push(rac_engine::overlay::Quad { tex: RETAIL_OV_TEX, rect: [x, y, w, h], uv: [0.0, 0.0, 1.0, 1.0], colour: [1.0; 4], angle: 0.0, corners: None });
 		if g.has_retail_hd() {
+			if world && fill { g.hud.extend(crate::wide_sides::quads(RETAIL_HD_TEX, sw, sh, [x, y, w, h])); } // [b60] the pause dimming and fades are in the sharp HUD picture
 			g.hud.push(rac_engine::overlay::Quad { tex: RETAIL_HD_TEX, rect: [x, y, w, h], uv: [0.0, 0.0, 1.0, 1.0], colour: [1.0; 4], angle: 0.0, corners: None });
 		}
+	}
+}
+
+/// [b56 P2] (pure move out of `redraw`) The HUD and the pages over the picture (Debug mode, modern Options / pause / title pages,
+/// achievements, fps meter) and the screen-spot corner request. `world` = the engine draws the world this redraw.
+#[allow(clippy::too_many_arguments)]
+fn pages(g: &mut Gpu, world: bool, ov_overlay: bool, aspect: f32, fill: bool, debug_on: bool, scene: &Scene, done: u64) {
+	hud(g, world, !world || ov_overlay, aspect, fill && world);
+	super::debug_route::frame(g, debug_on, scene); // [PC] Debug mode
+	// [PC] The modern Options page over the pause menu (host/menu.rs).
+	super::menu::step(g, world);
+	// [PC] The modern pause and title pages (host/screens.rs).
+	super::screens::step(g, world, aspect, done);
+	crate::ach::draw(&mut g.hud, g.config.width as f32, g.config.height as f32, scene.paused, rac_engine::ui::is_open()); // [b55 N5] achievements pop-up, hint, list
+	crate::aim_reticle::draw(&mut g.hud, g.config.width as f32, g.config.height as f32, scene.paused || !world); // [b58 R] reticle-aiming circle
+	rac_engine::viewer::profile::meter_draw(&mut g.hud, g.config.width as f32, g.config.height as f32); // [b50 V9] RAC_FPS_METER=1 (off: one check)
+	// Screen-spot textures (screenspot.rs): the frame buffer's first pages come from the presented picture's corner.
+	let (sw, sh) = (g.config.width as f32, g.config.height as f32);
+	let [px, py, pw, ph] = picture_rect(sw, sh, aspect);
+	if let Some(r) = crate::screenspot::request([px / sw, py / sh, pw / sw, ph / sh]) {
+		g.want_corner(r);
 	}
 }
 
@@ -213,33 +258,35 @@ impl App {
 	pub(super) fn redraw(&mut self) {
 		// A movie the game plays (movie.rs) is drawn over the frame.
 		super::framelog::begin();
+		let pk = rac_engine::viewer::profile::span("pk_movie"); // [b55 N2] sub-spans of `pick`: which part of stage 0 costs the 5-35 ms
 		self.movie_step();
-		let Some(g) = self.gpu.as_mut() else { return };
+		drop(pk);
+		let Some(g) = self.gpu.as_ref() else { return };
 		rac_engine::gscap_guard::frame();
 		// The sharp HUD's scale follows the picture's height in the window (the game's picture at 4:3 or 16:9).
-		rac_engine::gscap::set_hd_target(picture_rect(g.config.width as f32, g.config.height as f32, self.aspect)[3] as u32, crate::options::hud_sharp());
+		// [b62] At least the height that has the sharp HUD while the square HUD acts (hud_layout.rs `hd_height`: the 1280 x 720 picture).
+		// [b63 N1] "Too small" is the picture's height in the window (the shown size), not in the render size (render scale, upscalers).
+		let sharp = crate::options::hud_sharp();
+		// [b64 B1] The HUD pass's size (engine `Gpu::hud_height`: the window's while an upscaler runs, the render size without).
+		let (hw, hh) = hud_pass_size(g);
+		let pic_h = picture_rect(hw as f32, hh as f32, self.aspect)[3] as u32;
+		let (ww, wh) = g.win_size();
+		let win_h = picture_rect(ww as f32, wh as f32, self.aspect)[3] as u32;
+		rac_engine::gscap::set_hd_target(crate::hud_layout::hd_height(pic_h, win_h, self.aspect, sharp), sharp);
 		// Read before the picture is taken: the picture is this field's or a newer one.
 		let done = self.gs.done.load(Ordering::SeqCst);
-		let mut pic_no_world = None;
-		if let Some(f) = self.gs.take() {
-			pic_no_world = Some(f.no_world);
-			crate::hud_layout::note_frame(&f); // [PC] HUD position / scale: this picture's HUD guard (hud_layout.rs)
-			self.ov_hold.show(g, &f);
-			self.ov_overlay = f.overlay;
-			// A field the game draws no world in (a minigame over a black clear): the native draw leaves the level out (engine viewer/no_world.rs).
-			rac_engine::viewer::no_world::set(f.no_world);
-			if !f.frozen {
-				// The camera this live picture was drawn with, kept as long as the frozen run holds it (the views of the fields are
-				// kept for a while only).
-				self.ov_view = self.shared.views.lock().unwrap().of_picture(f.field);
-			}
-			self.layers_new = Some((f.overlay, f.frozen, f.field, f.layers));
-		}
+		let pic_no_world = self.take_picture();
+		let Some(g) = self.gpu.as_mut() else { return };
+		let pk = rac_engine::viewer::profile::span("pk_world"); // [b55 N2]
 		let new_world = self.shared.world.lock().unwrap().take();
 		self.stage.world_step(g, new_world, self.shots.is_some());
+		drop(pk);
+		let pk = rac_engine::viewer::profile::span("pk_view"); // [b55 N2]
 		let newest = self.shared.view.lock().unwrap().clone();
 		let game_field = newest.field;
 		super::framelog::note_field(game_field); if rac_engine::diag::on() { crate::diag_facts::publish(&newest); } // [b50 V9] steps per second + the RAC_DIAG facts
+		drop(pk);
+		let pk = rac_engine::viewer::profile::span("pk_sync"); // [b55 N2]
 		// [PC] The scene the newest GS picture was drawn with, not the game's newest (host/gs_sync.rs).
 		let (prime, newest) = self.sync.pick(newest, done, super::gs_sync::on());
 		if let Some(p) = &prime {
@@ -247,6 +294,8 @@ impl App {
 		}
 		let newest = self.freeze.scene(newest, self.gs.frozen_from.load(Ordering::SeqCst));
 		// [PC] Under a frozen screen the held scene's water stands still (engine viewer/water_hold.rs), its world whole (freeze.rs `no_world`).
+		drop(pk);
+		let pk = rac_engine::viewer::profile::span("pk_layers"); // [b55 N2]
 		let held = self.freeze.holding();
 		rac_engine::viewer::water_hold::set(held);
 		rac_engine::viewer::no_world::set(self.freeze.no_world(pic_no_world));
@@ -264,6 +313,8 @@ impl App {
 			let lava_view = layers_view(field).filter(|_| overlay && show && super::ov_layers::enabled());
 			self.ov_layers.lava.field(newest.level, field, lava_view.as_ref().map(|v| (&tris[..], v)), overlay && frozen);
 		}
+		drop(pk);
+		let pk = rac_engine::viewer::profile::span("pk_smooth"); // [b55 N2]
 		let ov_view = self.ov_view.or(newest.view);
 		let live_eyes = self.livecap.as_ref().map(|_| format!("{:?}", [done.saturating_sub(2), done.saturating_sub(1), done].map(|f| (f, views.get(f).map(|v| v.eye)))));
 		drop(views);
@@ -276,6 +327,7 @@ impl App {
 		let at = self.shots.as_ref().map(|_| k.min(sub - 1) as f32 / sub as f32);
 		let blend_on = crate::options::graphics().smoothing && (self.shots.is_none() || sub > 1);
 		let mut scene = self.smooth.scene(&newest, blend_on, at);
+		scene.view = crate::late_look::apply(scene.view, scene.field, self.smooth.blended().map_or(1.0, |b| b.1), held || scene.paused); // [b73 L2] R24: the mouse turn not drawn yet ([b74 M n2] none on a held / paused scene)
 		// [PC] The free camera (Debug mode, pc_freecam.rs) replaces the drawn view; nothing changes while it is off.
 		scene.view = crate::pc_freecam::apply(scene.view, scene.field);
 		let free = crate::pc_freecam::on();
@@ -285,7 +337,7 @@ impl App {
 		let culling_off = !crate::options::graphics().culling || free;
 		let far = crate::pc_devtools::far(crate::options::graphics().draw); // [PC] Debug mode's F3 A/B (pc_devtools.rs)
 		crate::moby_cull::set_far(far.map(|l| (l.scale(), l.cap())));
-		crate::moby_cull::set_want(if fill || blend_on { crate::moby_cull::SIDE } else { 0 } | if culling_off { crate::moby_cull::OFF } else { 0 } | if far.is_some() { crate::moby_cull::FAR } else { 0 });
+		crate::moby_cull::set_want(if fill || blend_on || crate::late_look::side() /* [b74 M n1] also while the mouse is in use */ { crate::moby_cull::SIDE } else { 0 } | if culling_off { crate::moby_cull::OFF } else { 0 } | if far.is_some() { crate::moby_cull::FAR } else { 0 });
 		// The GS picture (the last live one while the screen is frozen) was drawn with `ov_view`: its effects follow the smoothed
 		// camera (ov_warp.rs).
 		g.set_retail_overlay_warp(match (&ov_view, &scene.view.filter(|_| !free)) {
@@ -294,6 +346,7 @@ impl App {
 		});
 		let ok = self.native && self.stage.level.is_some_and(|l| l as i32 == scene.level);
 		self.shared.overlay.store(ok, Ordering::Relaxed);
+		drop(pk);
 		super::framelog::stage(0);
 		let cam = if ok { self.stage.field(g, &scene, self.smooth.blended(), fill, held) } else { None };
 		super::framelog::stage(1);
@@ -306,24 +359,13 @@ impl App {
 		// draws, never over the GS's whole picture.
 		g.modern_ok = cam.is_some();
 		self.aspect = scene.view.as_ref().map_or(self.aspect, |v| v.aspect());
-		hud(g, cam.is_some(), cam.is_none() || self.ov_overlay, self.aspect, fill && cam.is_some());
-		super::debug_route::frame(g, cam.is_some() && self.shared.playing.load(Ordering::Relaxed) && self.playing.is_none(), &scene); // [PC] Debug mode
-		// [PC] The modern Options page over the pause menu (host/menu.rs).
-		super::menu::step(g, cam.is_some());
-		// [PC] The modern pause and title pages (host/screens.rs).
-		super::screens::step(g, cam.is_some(), self.aspect, done);
-		rac_engine::viewer::profile::meter_draw(&mut g.hud, g.config.width as f32, g.config.height as f32); // [b50 V9] RAC_FPS_METER=1 (off: one check)
+		let debug_on = cam.is_some() && self.shared.playing.load(Ordering::Relaxed) && self.playing.is_none();
+		pages(g, cam.is_some(), self.ov_overlay, self.aspect, fill, debug_on, &scene, done);
 		let shot = k < sub && self.shots.as_ref().is_some_and(|s| s.want(done, k));
 		let live = self.livecap.as_ref().is_some_and(|l| l.want(done));
-		// Screen-spot textures (screenspot.rs): the frame buffer's first pages come from the presented picture's corner.
-		let (sw, sh) = (g.config.width as f32, g.config.height as f32);
-		let [px, py, pw, ph] = picture_rect(sw, sh, self.aspect);
-		if let Some(r) = crate::screenspot::request([px / sw, py / sh, pw / sw, ph / sh]) {
-			g.want_corner(r);
-		}
 		super::framelog::stage(2);
 		let snap = crate::pc_freecam::take_snap().filter(|_| self.shots.is_some());
-		let img = draw_marked(g, cam.as_ref().unwrap_or(&IDLE), shot || live || snap.is_some()); // [b51 G5]
+		let img = draw_marked(g, cam.as_ref(), self.stage.split.take(), shot || live || snap.is_some()); // [b51 G5]
 		super::framelog::stage(3);
 		if let Some(p) = g.take_corner(self.shots.is_some()) {
 			crate::screenspot::note_picture(p);
@@ -361,6 +403,44 @@ impl App {
 		self.gpu.as_ref().unwrap().window.request_redraw();
 	}
 
+	/// [b56 P2] (pure move out of `redraw`, + sub-spans) The newest GS picture, if a new one is there: handed to the engine (overlay
+	/// plane, sharp HUD), its camera and layers kept; returns its `no_world`.
+	fn take_picture(&mut self) -> Option<bool> {
+		let g = self.gpu.as_mut()?;
+		let _pk = rac_engine::viewer::profile::span("pk_take"); // [b55 N2]
+		let f = {
+			let _s = rac_engine::viewer::profile::span("pk_slot"); // [b56 P2] the slot lock shared with the GS thread
+			self.gs.take()?
+		};
+		// [b62] Only while the layout acts on this picture (Corners, a scale, the square HUD on the sharp HUD; review M4 of build 61).
+		let acts = crate::hud_layout::acts_now(self.aspect, f.hd.is_some());
+		crate::hud_layout::note_capture(&f); // [b63 N1 / N5] the frame's rows, whether the sharp HUD arrives
+		if self.ov_hold.note_due(&f, acts, crate::hud_layout::note_key()) {
+			// [PC] HUD position / scale / shape: this picture's HUD guard (hud_layout.rs). [b56 P2] Not again for the same sharp HUD content.
+			let _s = rac_engine::viewer::profile::span("pk_note");
+			crate::hud_layout::note_frame(&f);
+		} else if !acts {
+			crate::hud_layout::forget();
+		} else {
+			crate::hud_layout::note_still(f.field); // [b64 M2] a kept cut is bounded by fields, also on a still picture
+		}
+		self.ov_hold.show(g, &f);
+		self.ov_overlay = f.overlay;
+		// A field the game draws no world in (a minigame over a black clear): the native draw leaves the level out (engine viewer/no_world.rs).
+		rac_engine::viewer::no_world::set(f.no_world);
+		if !f.frozen {
+			// The camera this live picture was drawn with, kept as long as the frozen run holds it (the views of the fields are
+			// kept for a while only).
+			self.ov_view = self.shared.views.lock().unwrap().of_picture(f.field);
+		}
+		let no_world = f.no_world;
+		let mut f = f;
+		self.layers_new = Some((f.overlay, f.frozen, f.field, std::mem::take(&mut f.layers)));
+		let _s = rac_engine::viewer::profile::span("pk_drop"); // [b56 P2]
+		ov_drop::later(f);
+		Some(no_world)
+	}
+
 	/// The log lines of a saved window shot: what the scene held and what was drawn.
 	fn log_shot(&self, scene: &Scene, cam: Option<&Camera>) {
 		let (n, drawn, left) = &self.stage.drawn;
@@ -378,7 +458,12 @@ impl App {
 /// for the water rings and wakes (fx_movers.rs).
 /// [b51 G5] The draw, plus the RAC_DIAG mark key's picture (Insert). When a test shot, a live capture or a snapshot takes this
 /// frame's picture (`want`), the mark's row is written but its PNG is skipped.
-fn draw_marked(g: &mut Gpu, cam: &Camera, want: bool) -> Option<rac_engine::render::Image> {
+/// [PC] F10 split view: first the Classic half, drawn offscreen (frame/split.rs; `keep` = the props `Stage::field` kept for it).
+fn draw_marked(g: &mut Gpu, cam: Option<&Camera>, keep: Option<crate::props::Frame>, want: bool) -> Option<rac_engine::render::Image> {
+	if let Some(c) = cam {
+		split::run(g, keep, c);
+	}
+	let cam = cam.unwrap_or(&IDLE);
 	let mark = rac_engine::diag::shot_due();
 	let img = g.draw(cam, want || mark);
 	if mark && !want {

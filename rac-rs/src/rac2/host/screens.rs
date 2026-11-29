@@ -92,12 +92,62 @@ pub(super) fn step(g: &mut Gpu, world: bool, aspect: f32, done: u64) {
 	crate::modern_grid::set_ready(ready);
 	super::screens_qs::set_ready(ready);
 	crate::modern_map::set_ready(ready);
+	let before: Vec<(usize, [f32; 4])> = g.hud.iter().map(|q| (q.tex, q.rect)).collect(); // [b58 M1] the HUD before the pages
 	let drew = pages(g, ok, show, world, aspect, done);
 	// [PC] The last modern page kept over retail's short gaps (page changes, the close, transient cursor fields: screens_hold.rs);
 	// left as it is while the planet list is up.
 	if show || !ok {
 		super::screens_hold::frame(g, drew, ok && world, done);
 	}
+	// [b55 N4] The title's backdrop: retail's title is plain black behind its menu, R&C1's modern title has its scene. R&C2 lays the
+	// port's own animated galaxy painting (modern_map_art.rs, the Galactic Map's) under every modern page that is up without the
+	// world (title root, Options list, slot cards, the engine's Options page; "View game" keeps it: the picture there is black). The
+	// map frees it itself in the world; Classic menu style or refused UI pipes have no page, so nothing is placed.
+	// [b56 Q3] Why build 55 showed plain black: without the world the retail picture is the opaque quad `frame.rs hud` pushes after
+	// the black rect, so a painting spliced in FIRST lay under it. Now it goes on top of the retail quads (the modern page is drawn
+	// over the HUD by the UI pipe). Review minor 10: with the world, the painting is freed here unless the map page is the picture.
+	// [b57 M9] Only after the world has been away for a while (the title): a pause page's world-less fields in a level (a save loading,
+	// the hold's kept page) are no title and must not flash the painting.
+	let away = world_away(world);
+	if !world {
+		let page_up = g.ui_gpu.scene().is_some() || ui::is_open();
+		let at = painting_index(&before, &g.hud.iter().map(|q| (q.tex, q.rect)).collect::<Vec<_>>());
+		crate::modern_map_art::place_at(g, page_up && away, Some(at));
+	} else if !super::screens_map::showing() {
+		crate::modern_map_art::place(g, false, false);
+	}
+}
+
+/// [b58 M1] Where the painting goes in the HUD list: just above the quads that were there before the pages ran and are still there
+/// (the black rect, the debug layer), under what the pages pushed (the Load page's picture crop). A page that `retain`s retail's quads
+/// away (screens_load.rs `draw`) shortens the list below its old length, so `before.len()` alone put the painting ABOVE the crop (build
+/// 57 review B1: the save's planet picture stayed under the galaxy). Pure: quads as (tex, rect).
+fn painting_index(before: &[(usize, [f32; 4])], after: &[(usize, [f32; 4])]) -> usize {
+	if after.len() >= before.len() && after[..before.len()] == *before {
+		return before.len(); // nothing of the old list was removed
+	}
+	// The retail picture quads were removed: the old non-retail quads are the ones that remain, in order, at the start.
+	let kept = before.iter().filter(|(t, _)| *t != RETAIL_OV_TEX && *t != RETAIL_HD_TEX).count();
+	kept.min(after.len())
+}
+
+/// Display frames without the world after which the picture counts as the title's (not a level's short world-less gap).
+const AWAY_FRAMES: u32 = 12;
+static NO_WORLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX / 2);
+static SEEN_WORLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Window thread: true when this frame has no world and the world has been away for `AWAY_FRAMES` frames, or has never been drawn
+/// in this session (the title after the logos).
+fn world_away(world: bool) -> bool {
+	use std::sync::atomic::Ordering::Relaxed;
+	if world {
+		SEEN_WORLD.store(true, Relaxed);
+		NO_WORLD.store(0, Relaxed);
+		return false;
+	}
+	let n = NO_WORLD.load(Relaxed).saturating_add(1);
+	NO_WORLD.store(n, Relaxed);
+	!SEEN_WORLD.load(Relaxed) || n >= AWAY_FRAMES
 }
 
 /// The modern pages in draw order; true = one drew this frame. `ok`: the readers may read; `show`: the pages may draw; `done`: the
@@ -154,23 +204,42 @@ fn pages(g: &mut Gpu, ok: bool, show: bool, world: bool, aspect: f32, done: u64)
 		*lock() = None;
 		return true;
 	}
-	let facts = if ok { scr::facts() } else { None };
+	let facts = if ok && !crate::watchdog::root_tripped() { scr::facts() } else { None }; // [b60 S] a given-up page stays down (watchdog.rs)
 	let Some(f) = facts.filter(|f| f.kind == Kind::Title || world) else {
+		crate::watchdog::root(false, false);
 		*lock() = None;
 		return false;
 	};
-	draw(g, &f);
+	let empty = draw(g, &f);
+	crate::watchdog::root(true, empty);
 	true
 }
 
-fn draw(g: &mut Gpu, f: &Facts) {
-	let screen = modern_pages::build(f, scr::quit_state(), look());
+/// Draws the root page; true = its primitive list was empty (the watchdog's question, `watchdog.rs`).
+fn draw(g: &mut Gpu, f: &Facts) -> bool {
+	let (screen, ach) = crate::modern_ach::page(f, look(), modern_pages::build(f, scr::quit_state(), look())); // [b55 N5] the Achievements tab / page
+	let mut screen = screen;
+	if ach.is_none() && scr::extra_selected() {
+		// [b58 M4] the arrows reached the extra Achievements tab: it is the highlighted entry, the game's last row is not
+		if let Some(m) = screen.menu.get_mut(f.cur) {
+			m.selected = false;
+		}
+		if let Some(m) = screen.menu.get_mut(scr::PAUSE_IDS.len()) {
+			m.selected = true;
+		}
+	}
 	let (layout, prims) = page_draw::frame(&screen, &FontMeasure);
+	let prims = match &ach {
+		Some(a) => crate::modern_ach::with_ach(prims, &layout, a), // [b55 N5]
+		None => prims,
+	};
+	let empty = prims.is_empty();
 	g.ui_gpu.set_scene(prims); // valid for the next draw only: every frame while the page is up
 	g.hud.retain(|q| q.tex != RETAIL_OV_TEX && q.tex != RETAIL_HD_TEX);
 	let mut s = lock();
 	let hover = s.as_ref().and_then(|s| s.hover);
 	*s = Some(Shown { screen, layout, win: g.win_size(), hover });
+	empty
 }
 
 /// The page's widget under a window point.
@@ -205,11 +274,14 @@ impl App {
 		let Some(s) = g.as_mut() else { return false };
 		match event {
 			WindowEvent::CursorMoved { position, .. } => {
+				if crate::modern_ach::hover(hit(s, position.x as f32, position.y as f32)) { // [b56 Q1] the open Achievements page: hover focuses a card
+					return false;
+				}
 				let PageHit::Menu(i) = hit(s, position.x as f32, position.y as f32) else {
 					s.hover = None;
 					return false;
 				};
-				if s.hover != Some(i) && s.screen.menu.get(i).is_some_and(|m| m.live) {
+				if s.hover != Some(i) && s.screen.menu.get(i).is_some_and(|m| m.live) && !crate::modern_ach::is_extra(i) { // [b55 N5]
 					s.hover = Some(i);
 					scr::request(i, false, false);
 				}
@@ -218,6 +290,8 @@ impl App {
 			WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
 				let Some((x, y)) = self.ui_pos else { return true };
 				match (button, hit(s, x, y)) {
+					(b, h) if crate::modern_ach::click(*b == MouseButton::Left, *b == MouseButton::Right, h) => {} // [b56 Q1] the open Achievements page
+					(MouseButton::Left, PageHit::Menu(i)) if crate::modern_ach::is_extra(i) => crate::ach::open(), // [b55 N5] the Achievements tab
 					(MouseButton::Left, PageHit::Menu(i)) if s.screen.menu.get(i).is_some_and(|m| m.live) => scr::request(i, true, false),
 					(MouseButton::Left, PageHit::Button(k)) => scr::answer(k == 0),
 					(MouseButton::Right, _) if s.screen.dialog.is_some() => scr::answer(false),
@@ -226,6 +300,10 @@ impl App {
 				}
 				true // a click on the page never reaches the game (the left button is the game's Circle)
 			}
+			WindowEvent::MouseWheel { delta, .. } if crate::modern_ach::wheel(match delta { // [b56 Q1] the open Achievements page: the wheel moves the focus
+				winit::event::MouseScrollDelta::LineDelta(_, y) => *y,
+				winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32,
+			}) => true,
 			WindowEvent::KeyboardInput { event, .. } if s.screen.dialog.is_some() && event.state == ElementState::Pressed => match event.physical_key {
 				PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
 					scr::answer(true);
@@ -255,5 +333,21 @@ mod tests {
 		assert_eq!(cleared(true, false), 0..LOAD);
 		assert!(!cleared(true, false).contains(&LOAD));
 		assert!(cleared(true, true).is_empty(), "with the world each page clears below the one that drew");
+	}
+
+	#[test]
+	fn the_painting_goes_under_the_pictures_crop_not_over_it() {
+		let (ov, hd, black) = (RETAIL_OV_TEX, RETAIL_HD_TEX, 99usize);
+		let r = [0.0; 4];
+		let before = [(black, r), (ov, r), (hd, r)];
+		// Load page: retail's quads removed, the crop (OV + HD, other rects) pushed: the painting at 1, under both.
+		let crop = [(black, r), (ov, [1.0; 4]), (hd, [1.0; 4])];
+		assert_eq!(painting_index(&before, &crop), 1);
+		// Nothing removed (fade, no picture): on top of the retail quads, as build 56 Q3.
+		assert_eq!(painting_index(&before, &before), 3);
+		let more = [(black, r), (ov, r), (hd, r), (7usize, [2.0; 4])];
+		assert_eq!(painting_index(&before, &more), 3);
+		// Removed, nothing pushed.
+		assert_eq!(painting_index(&before, &[(black, r)]), 1);
 	}
 }

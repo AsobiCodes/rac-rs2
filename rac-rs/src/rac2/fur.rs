@@ -18,8 +18,14 @@ pub const BODY_TEXTURE: u64 = 0x184c_3738_16d4_613f;
 
 /// The dark brows (fur, though their colour reads as leather), as R&C1.
 static ADD: [[u16; 4]; 1] = [[80, 4, 114, 24]];
-/// The eyeball with its orange rim, a band along the mouth line (the lips' shells would cover the teeth), a margin around the nose.
-static CUT: [[u16; 4]; 3] = [[156, 104, 184, 138], [76, 81, 116, 90], [101, 67, 116, 79]];
+/// The eyeball with its orange rim, a band along the mouth line (the lips' shells would cover the teeth), a margin around the nose,
+/// then the face under the glass visor (`VISOR`).
+static CUT: [[u16; 4]; 5] = [[156, 104, 184, 138], [76, 81, 116, 90], [101, 67, 116, 79], VISOR[0], VISOR[1]];
+/// [b77 F] The face under the helmet's see-through visor: no fur. Every fur armor wears a helmet whose visor is a separate,
+/// blended part of the hero model; the shells are drawn at the end of the world pass (engine viewer/furfx.rs) and no blended
+/// draw writes depth, so shells grown from these texels painted the face over the visor (video_v02_findings.md D). Texels:
+/// the face column above the mouth line and the cheek above it (read in the gs / PC pairs, b77/f).
+pub const VISOR: [[u16; 4]; 2] = [[72, 0, 116, 81], [20, 50, 76, 81]];
 /// The face, R&C1's zones (same face layout): long cheek tufts, short skin-shaded muzzle and nose bridge, NO fur on the eye socket
 /// (the shells would grow over the eye), short brows.
 static ZONES: [FurZone; 5] = [
@@ -56,7 +62,29 @@ static SPEC: FurSpec = FurSpec { rows: &ROWS, parts: &PARTS };
 
 /// `Pack::fur`.
 pub fn spec() -> Option<&'static FurSpec> {
-	Some(&SPEC)
+	static TRY: std::sync::OnceLock<Option<&'static FurSpec>> = std::sync::OnceLock::new();
+	Some(TRY.get_or_init(|| std::env::var("RAC2_FUR_VISOR").ok().and_then(|v| visor_try(&v))).unwrap_or(&SPEC))
+}
+
+/// RAC2_FUR_VISOR=x0,y0,x1,y1;.. (dev, b77 F): these rectangles replace `VISOR` in every row (leaked once), to find the texels
+/// under the visor without a rebuild.
+fn visor_try(v: &str) -> Option<&'static FurSpec> {
+	let rects: Vec<[u16; 4]> = v.split(';').filter_map(|r| {
+		let n: Vec<u16> = r.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+		(n.len() == 4).then(|| [n[0], n[1], n[2], n[3]])
+	}).collect();
+	// [b77 K, review A m3] Only a row whose cut list holds `VISOR` at 3.. takes the rects (a shorter or other list stays: no panic).
+	let rows: Vec<FurRow> = ROWS.iter().map(|r| {
+		let c = r.mask.cut;
+		if c.get(3..3 + VISOR.len()) != Some(&VISOR[..]) {
+			return *r;
+		}
+		let mut cut: Vec<[u16; 4]> = c[..3].to_vec();
+		cut.extend_from_slice(&rects);
+		cut.extend_from_slice(&c[3 + VISOR.len()..]);
+		FurRow { mask: FurMask { cut: Vec::leak(cut), ..r.mask }, ..*r }
+	}).collect();
+	Some(Box::leak(Box::new(FurSpec { rows: Vec::leak(rows), parts: &PARTS })))
 }
 
 static NOTED: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
@@ -113,8 +141,9 @@ mod tests {
 		h.sort();
 		h.dedup();
 		assert_eq!(h.len(), 7);
-		assert_eq!(rows[2].mask.cut[..3], CUT[..]);
-		assert!(rows[2].mask.cut.len() > 3 && rows[3].mask.cut.len() > 3);
+		assert_eq!(rows[2].mask.cut[..CUT.len()], CUT[..]);
+		assert_eq!(rows[3].mask.cut[..CUT.len()], CUT[..]);
+		assert!(rows[2].mask.cut.len() > CUT.len() && rows[3].mask.cut.len() > CUT.len());
 	}
 
 	/// Eye, mouth line and nose carry no fur, the eye socket's length is 0, cheeks and the forehead keep theirs.
@@ -127,9 +156,11 @@ mod tests {
 		for (x, y, what) in [(170, 120, "eyeball"), (160, 108, "eye rim"), (182, 133, "eye rim"), (100, 86, "mouth"), (80, 85, "mouth"), (110, 72, "nose")] {
 			assert_eq!(at(x, y)[0], 0, "{what} {x},{y}");
 		}
-		assert_eq!(at(96, 40)[1], 0, "eye socket length");
-		assert_eq!(at(48, 70)[0], 255, "cheek is fur");
-		assert!((at(48, 70)[1] as f32) > 1.3 * rac_engine::furspec::ZONE_ONE, "cheek tufts");
+		for (x, y, what) in [(96, 40, "eye socket"), (90, 15, "brow"), (100, 62, "muzzle"), (48, 70, "cheek")] {
+			assert_eq!(at(x, y)[0], 0, "{what} {x},{y} is under the visor");
+		}
+		assert_eq!(at(48, 92)[0], 255, "jaw below the mouth line is fur");
+		assert!((at(48, 92)[1] as f32) > 1.3 * rac_engine::furspec::ZONE_ONE, "jaw tufts");
 		assert_eq!(at(200, 230), [255, 128, 128, 255], "body keeps the part's look");
 	}
 }

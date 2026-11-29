@@ -4,6 +4,7 @@
 pub mod binds;
 pub mod glyph_text;
 pub mod kbm;
+pub mod lxpad;
 pub mod pad;
 pub mod pspad;
 mod xinput;

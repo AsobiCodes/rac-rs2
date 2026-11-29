@@ -1,0 +1,453 @@
+{
+  "format": 1,
+  "about": "Ratchet & Clank 2's binding for mods (build 56 Q5): only the words that are fixed in every level and proven in rac2/notes_gamefacts.md (all tagged [C] there). Build 58 O adds the hero record, the moby table and the moby struct (window addresses mapped by rac2/omni_dyn.rs). No hook points, no hero skeleton yet: those need R&C2 research (see scratch_rc2_b42/b56/handoff_Q5.md).",
+  "game": "rac2",
+  "discs": [
+    "pal"
+  ],
+  "hooks": [],
+  "bases": {},
+  "fields": [
+    {
+      "name": "bolts",
+      "type": "i32",
+      "address": {
+        "pal": "0x001A7A80",
+        "ntsc": "0x001A7A80"
+      },
+      "about": "The player's bolts (notes_gamefacts.md: fixed, persistent; the HUD keeps per-level copies, do not write those)."
+    },
+    {
+      "name": "rac2.level",
+      "type": "i32",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7A78",
+        "ntsc": "0x001A7A78"
+      },
+      "about": "The level word: 0..26 (the level WAD number)."
+    },
+    {
+      "name": "rac2.max_health",
+      "type": "i32",
+      "address": {
+        "pal": "0x001A7A88",
+        "ntsc": "0x001A7A88"
+      },
+      "about": "Nanotech capacity (4 at the start, +1 steps)."
+    },
+    {
+      "name": "rac2.hero.health",
+      "type": "i32",
+      "address": {
+        "pal": "0x0018C36C",
+        "ntsc": "0x0018C36C"
+      },
+      "about": "The hero's current health; 0 = dead. The game clamps heals to max_health."
+    },
+    {
+      "name": "hero.position.x",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E00010",
+        "ntsc": "0x40E00010"
+      },
+      "about": "Where the hero is (the controlled moby's record +0x10, metres; Clank's in his sections). Not readable when no hero exists (loading, the title).",
+      "readonly": true
+    },
+    {
+      "name": "hero.position.y",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E00014",
+        "ntsc": "0x40E00014"
+      },
+      "about": "Hero position y.",
+      "readonly": true
+    },
+    {
+      "name": "hero.position.z",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E00018",
+        "ntsc": "0x40E00018"
+      },
+      "about": "Hero position z (up).",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.facing.x",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000C0",
+        "ntsc": "0x40E000C0"
+      },
+      "about": "[b60] The hero's facing as a unit vector in world space (= draw basis row 0 of the hero record) [I: row 0 is the ground axis, forward in the follow camera of state 0012; the sign was seen in two states only].",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.facing.y",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000C4",
+        "ntsc": "0x40E000C4"
+      },
+      "about": "[b60] The hero's facing as a unit vector in world space (= draw basis row 0 of the hero record) [I: row 0 is the ground axis, forward in the follow camera of state 0012; the sign was seen in two states only].",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.facing.z",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000C8",
+        "ntsc": "0x40E000C8"
+      },
+      "about": "[b60] The hero's facing as a unit vector in world space (= draw basis row 0 of the hero record) [I: row 0 is the ground axis, forward in the follow camera of state 0012; the sign was seen in two states only].",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_x.x",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000C0",
+        "ntsc": "0x40E000C0"
+      },
+      "about": "The hero's draw basis, row 0 (record +0xc0..0xc8): the model's x axis in world space, unit length. [b60] The facing is row 0 (see rac2.hero.facing.*): measured with world_to_screen on states 0357 / 0012, row 0 lies on the ground and row 1 is the sideways axis.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_x.y",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000C4",
+        "ntsc": "0x40E000C4"
+      },
+      "about": "Row 0 y.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_x.z",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000C8",
+        "ntsc": "0x40E000C8"
+      },
+      "about": "Row 0 z.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_y.x",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000D0",
+        "ntsc": "0x40E000D0"
+      },
+      "about": "Basis row 1 (record +0xd0): the model's y axis.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_y.y",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000D4",
+        "ntsc": "0x40E000D4"
+      },
+      "about": "Row 1 y.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_y.z",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000D8",
+        "ntsc": "0x40E000D8"
+      },
+      "about": "Row 1 z.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_z.x",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000E0",
+        "ntsc": "0x40E000E0"
+      },
+      "about": "Basis row 2 (record +0xe0): the model's z axis (up when upright).",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_z.y",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000E4",
+        "ntsc": "0x40E000E4"
+      },
+      "about": "Row 2 y.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.axis_z.z",
+      "type": "f32",
+      "address": {
+        "pal": "0x40E000E8",
+        "ntsc": "0x40E000E8"
+      },
+      "about": "Row 2 z.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.class",
+      "type": "u16",
+      "address": {
+        "pal": "0x40E000AA",
+        "ntsc": "0x40E000AA"
+      },
+      "about": "The controlled moby's class id: 0 Ratchet, 0x57 Clank (Clank's sections), 0x27d Giant Clank.",
+      "readonly": true
+    },
+    {
+      "name": "hero.state",
+      "type": "i32",
+      "address": {
+        "pal": "0x0018C134",
+        "ntsc": "0x0018C134"
+      },
+      "about": "The hero's state number (R&C1's numbering does not carry over 1:1; notes_gamefacts.md).",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.group",
+      "type": "i32",
+      "address": {
+        "pal": "0x0018C13C",
+        "ntsc": "0x0018C13C"
+      },
+      "about": "The hero's state group (0x11 under water, 0x12 surface, 0x14 / 0x19 death groups).",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.prev_state",
+      "type": "i32",
+      "address": {
+        "pal": "0x0018C140",
+        "ntsc": "0x0018C140"
+      },
+      "about": "The state before the current one.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.hero.prev_group",
+      "type": "i32",
+      "address": {
+        "pal": "0x0018C144",
+        "ntsc": "0x0018C144"
+      },
+      "about": "The group before the current one.",
+      "readonly": true
+    },
+    {
+      "name": "omni.hero.moby",
+      "type": "u32",
+      "address": {
+        "pal": "0x0018C130",
+        "ntsc": "0x0018C130"
+      },
+      "about": "The controlled moby's pointer cell (0 while no hero exists). Read it as struct(\"moby\", addr)."
+    },
+    {
+      "name": "omni.hero.health",
+      "type": "i32",
+      "address": {
+        "pal": "0x0018C36C",
+        "ntsc": "0x0018C36C"
+      },
+      "about": "The hero's current health (same word as rac2.hero.health)."
+    },
+    {
+      "name": "omni.hero.max_health",
+      "type": "i32",
+      "address": {
+        "pal": "0x001A7A88",
+        "ntsc": "0x001A7A88"
+      },
+      "about": "Nanotech capacity (same word as rac2.max_health)."
+    },
+    {
+      "name": "rac2.hero.moby",
+      "type": "u32",
+      "address": {
+        "pal": "0x0018C130",
+        "ntsc": "0x0018C130"
+      },
+      "about": "Same word as omni.hero.moby. The loader's omni.has answers false for every name that starts with \"omni.\" and is not one of its own entries, so a script asks omni.has about this name (and reads either)."
+    },
+    {
+      "name": "rac2.hero.max_health",
+      "type": "i32",
+      "address": {
+        "pal": "0x001A7A88",
+        "ntsc": "0x001A7A88"
+      },
+      "about": "Same word as omni.hero.max_health and rac2.max_health (omni.has asks this name)."
+    },
+    {
+      "name": "rac2.weapon.slot",
+      "type": "i32",
+      "address": {
+        "pal": "0x0018C184",
+        "ntsc": "0x0018C184"
+      },
+      "about": "The equipped weapon as a slot index into the item map (0x1395e8), not R&C1's weapon id.",
+      "readonly": true
+    },
+    {
+      "name": "rac2.bolts_total",
+      "type": "i32",
+      "address": {
+        "pal": "0x001A7A94",
+        "ntsc": "0x001A7A94"
+      },
+      "about": "Lifetime bolts earned (only rises).",
+      "readonly": true
+    }
+  ],
+  "structs": {
+    "moby": {
+      "about": "A moby record (0x100 bytes): the hero, an enemy, a crate, an effect. R&C2's layout where it is proven [C]; the class id sits at +0xaa (R&C1: +0xa6).",
+      "fields": [
+        {
+          "name": "x",
+          "offset": "0x10",
+          "type": "f32",
+          "about": "World position x, metres."
+        },
+        {
+          "name": "y",
+          "offset": "0x14",
+          "type": "f32",
+          "about": "World position y."
+        },
+        {
+          "name": "z",
+          "offset": "0x18",
+          "type": "f32",
+          "about": "World position z (up)."
+        },
+        {
+          "name": "state",
+          "offset": "0x20",
+          "type": "u8",
+          "readonly": true,
+          "about": "Slot byte: 0xff ends the walk, 0xfd and above is a deleted slot."
+        },
+        {
+          "name": "class_ptr",
+          "offset": "0x24",
+          "type": "u32",
+          "readonly": true,
+          "about": "Class header address."
+        },
+        {
+          "name": "scale",
+          "offset": "0x2c",
+          "type": "f32",
+          "readonly": true,
+          "about": "Draw scale."
+        },
+        {
+          "name": "class",
+          "offset": "0xaa",
+          "type": "i16",
+          "readonly": true,
+          "about": "The class id."
+        },
+        {
+          "name": "row0_x",
+          "offset": "0xc0",
+          "type": "f32",
+          "readonly": true,
+          "about": "Draw basis row 0 x (rows at +0xc0 / 0xd0 / 0xe0)."
+        },
+        {
+          "name": "row0_y",
+          "offset": "0xc4",
+          "type": "f32",
+          "readonly": true,
+          "about": "Row 0 y."
+        },
+        {
+          "name": "row0_z",
+          "offset": "0xc8",
+          "type": "f32",
+          "readonly": true,
+          "about": "Row 0 z."
+        },
+        {
+          "name": "row1_x",
+          "offset": "0xd0",
+          "type": "f32",
+          "readonly": true,
+          "about": "Row 1 x."
+        },
+        {
+          "name": "row1_y",
+          "offset": "0xd4",
+          "type": "f32",
+          "readonly": true,
+          "about": "Row 1 y."
+        },
+        {
+          "name": "row1_z",
+          "offset": "0xd8",
+          "type": "f32",
+          "readonly": true,
+          "about": "Row 1 z."
+        },
+        {
+          "name": "row2_x",
+          "offset": "0xe0",
+          "type": "f32",
+          "readonly": true,
+          "about": "Row 2 x."
+        },
+        {
+          "name": "row2_y",
+          "offset": "0xe4",
+          "type": "f32",
+          "readonly": true,
+          "about": "Row 2 y."
+        },
+        {
+          "name": "row2_z",
+          "offset": "0xe8",
+          "type": "f32",
+          "readonly": true,
+          "about": "Row 2 z."
+        }
+      ]
+    }
+  },
+  "mobys": {
+    "about": "The moby table of the level that runs (window cells: start, end, end of the spawned records; see rac2/omni_dyn.rs). No enemy test and no target registry are known for R&C2: queries with `enemy` or the registry answer -1.",
+    "cells": "0x40E10000",
+    "start_word": "0x0",
+    "pool_start_word": "0x0",
+    "end_word": "0x8",
+    "stride": "0x100",
+    "state": "0x20",
+    "dead_from": "0xfd",
+    "tail": "0xff",
+    "class": "0xaa",
+    "pos": "0x10",
+    "flags": "0x34",
+    "registered_flag": "0x1000",
+    "has_component_flag": "0x20",
+    "class_ptr": "0x24",
+    "class_type": "0x46",
+    "enemy_type": 5,
+    "pvar": "0x78",
+    "registry": "0x40E10000",
+    "max_slots": 8192,
+    "enemies": false
+  }
+}

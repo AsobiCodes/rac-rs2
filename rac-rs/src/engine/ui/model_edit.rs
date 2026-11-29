@@ -21,7 +21,8 @@ impl Model {
 	/// lands on that default writes nothing, so the game keeps the choice it cannot run now (review R28 m2: the options file keeps
 	/// `upscaler=fsr1` / `dlss` on a PC without the DLLs).
 	fn put(&mut self, i: usize, v: i32, sound: bool) {
-		if !self.valid(i, v) || self.value(i) == v {
+		// [b59 M] A dimmed row (ui/live.rs `set_dim`) keeps its value.
+		if !self.valid(i, v) || self.value(i) == v || self.rows.get(i).is_some_and(|r| super::live::dim(r.row.id)) {
 			return;
 		}
 		self.vals[i] = v;

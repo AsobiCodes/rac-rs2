@@ -56,6 +56,82 @@ pub(super) fn mossy(level: usize, t: &Texture) -> bool {
 	is_swamp(level) && t.w >= GROUND_MIN && t.h >= GROUND_MIN
 }
 
+/// How a texture's detail is spread (`leaf_detail`): the mean luminance step between neighbouring texels (bytes), and the share of its
+/// 8 x 8 texel blocks that are flat (luminance range under `FLAT_RANGE`). Grass and leaves are noisy everywhere; painted metal,
+/// sand and stone are smooth with a few hard edges.
+pub(super) fn detail(t: &Texture) -> (f32, f32, f32) {
+	let (w, h) = (t.w, t.h);
+	if w < 8 || h < 8 {
+		return (0.0, 0.0, 0.0);
+	}
+	let l = |x: usize, y: usize| {
+		let p = t.rgba[(y % h) * w + x % w];
+		0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
+	};
+	let mut step = 0.0;
+	// The edge profile of the tile's interior only: the step across the wrap-around border is a seam, not a panel edge. A grass tile
+	// with dirt patches ends in a mismatched border (a "line" of 6 - 13 on Barlow's 18 / 23 / 24 / 28), a metal panel's rim at the
+	// border is the same thing, so the border cannot tell them apart; the panel's own ribs and borders inside the tile can.
+	let (mut rows, mut cols) = (vec![0.0f32; h - 1], vec![0.0f32; w - 1]);
+	for y in 0..h {
+		for x in 0..w {
+			let (dx, dy) = ((l(x, y) - l(x + 1, y)).abs(), (l(x, y) - l(x, y + 1)).abs());
+			step += dx + dy;
+			if y + 1 < h {
+				rows[y] += dy / (w - 1) as f32;
+			}
+			if x + 1 < w {
+				cols[x] += dx / (h - 1) as f32;
+			}
+		}
+	}
+	// Hard straight edges (panel borders, ribs, rivets in a row): one row or column carries far more edge than the average.
+	let peak = |v: &[f32]| v.iter().cloned().fold(0.0, f32::max) / (v.iter().sum::<f32>() / v.len() as f32).max(0.05);
+	let line = peak(&rows).max(peak(&cols));
+	let (mut flat, mut blocks) = (0usize, 0usize);
+	for by in 0..h / 8 {
+		for bx in 0..w / 8 {
+			let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+			for y in 0..8 {
+				for x in 0..8 {
+					let v = l(bx * 8 + x, by * 8 + y);
+					lo = lo.min(v);
+					hi = hi.max(v);
+				}
+			}
+			blocks += 1;
+			flat += (hi - lo < FLAT_RANGE) as usize;
+		}
+	}
+	(step / (2 * w * h) as f32, flat as f32 / blocks.max(1) as f32, line)
+}
+
+/// A block of 8 x 8 texels counts as flat under this luminance range (bytes).
+const FLAT_RANGE: f32 = 14.0;
+
+/// The ground textures of a level without terrain mip chains (R&C2's plain meshes) the planner may plant on: with the earthy blue share
+/// of grass and soil (blue at most `BLUE_MAX` of green: grey-green metal and stone sit at 0.8-0.9), not hard-edged (`detail().2`, the
+/// interior edge line, under `LINE_MAX`: panel borders, ribs and rivets make painted metal, whose olive tints pass the green test) and
+/// not featureless (`FEATURELESS_STEP` / `FEATURELESS_FLAT`: grass is noisy, a smudge of flat dark olive is a floor or a shadow).
+/// Measured over the 27 levels of R&C2 (RAC2_VEG_CENSUS, handoff_N3.md / handoff_Q6.md; test `grass_rule_on_measured_textures`):
+/// interior line of every grass texture (Barlow's dirt-patched 18 / 23 / 24 / 28 included) is at most 3.7 (16:2), of every painted-metal
+/// texture that passes the blue test at least 5.1.
+pub(super) fn grass_like(t: &Texture, mean: [f32; 3]) -> bool {
+	let (step, flat, line) = detail(t);
+	grass_measures(mean, step, flat, line)
+}
+
+/// `grass_like` on the measures (`detail`'s step, flat share and line peak) and the texture's mean colour (bytes).
+pub(super) fn grass_measures(mean: [f32; 3], step: f32, flat: f32, line: f32) -> bool {
+	mean[2] <= BLUE_MAX * mean[1].max(1.0) && line < LINE_MAX && !(step < FEATURELESS_STEP && flat > FEATURELESS_FLAT)
+}
+
+const LINE_MAX: f32 = 4.0;
+const BLUE_MAX: f32 = 0.78;
+/// A texture with a mean neighbour step under this and more than this share of flat 8 x 8 blocks has no grain at all.
+const FEATURELESS_STEP: f32 = 0.85;
+const FEATURELESS_FLAT: f32 = 0.85;
+
 /// Earthy ground (bytes): olive, khaki and sandy browns, where green is not far under red and clearly over blue. Not the bluish
 /// metal and rock, not the orange of lava and glow, not the red-brown of dirt.
 fn soil(c: [f32; 4]) -> bool {
@@ -311,5 +387,61 @@ mod tests {
 		assert_eq!(tuft_cover(TUFT_FROM), 0.0);
 		assert_eq!(tuft_cover(1.0), 1.0);
 		assert!((tuft_cover(TUFT_FROM + TUFT_RISE * 0.5) - 0.5).abs() < 1e-5);
+	}
+
+	/// A 32 x 32 grass-like tile: a deterministic grain of `amp` bytes around `base`; `seam`: a smooth ramp down the tile, so the last row differs strongly
+	/// from the first (a dirt-patched tile that does not wrap); `rib`: a hard bright row in the middle (a panel border).
+	fn tile(base: [u8; 3], amp: i32, seam: bool, rib: bool) -> Texture {
+		let (w, h) = (32usize, 32usize);
+		let rgba = (0..w * h)
+			.map(|n| {
+				let (x, y) = (n % w, n / w);
+				let g = ((x * 7 + y * 13 + x * y) % 9) as i32 * amp / 8 - amp / 2;
+				let k = if seam { (y * 60 / (h - 1)) as i32 } else if rib && y == 16 { 90 } else { 0 };
+				let c = |v: u8| (v as i32 + g + k).clamp(0, 255) as u8;
+				[c(base[0]), c(base[1]), c(base[2]), 255]
+			})
+			.collect();
+		Texture { w, h, rgba }
+	}
+
+	#[test]
+	fn the_border_seam_is_no_panel_line_but_a_rib_is() {
+		let grass = tile([90, 95, 69], 12, false, false);
+		let seamed = tile([90, 95, 69], 12, true, false);
+		let panel = tile([90, 95, 69], 12, false, true);
+		let (l0, l1, l2) = (detail(&grass).2, detail(&seamed).2, detail(&panel).2);
+		assert!(l1 < LINE_MAX && (l1 - l0).abs() < 0.5, "a mismatched border is no panel edge: {l0} {l1}");
+		assert!(l2 > LINE_MAX * 1.5, "a rib in the middle is: {l2}");
+		let mean = [90.0, 95.0, 69.0];
+		assert!(grass_like(&seamed, mean) && !grass_like(&panel, mean));
+		assert!(!grass_like(&tile([49, 53, 37], 0, false, false), [49.0, 53.0, 37.0]), "a featureless dark olive smudge");
+	}
+
+	/// The measured textures of R&C2 (census RAC2_VEG_CENSUS, probe RAC2_VEG_PROBE: handoff_Q6.md): (level:tex, mean colour, `detail`
+	/// step, flat share, interior line peak, planted?).
+	#[test]
+	fn grass_rule_on_measured_textures() {
+		#[rustfmt::skip]
+		let table: &[(&str, [f32; 3], f32, f32, f32, bool)] = &[
+			// Real grass, Barlow's dirt-patched ones (the seam made them "metal" in build 55) and the plain olive meadow.
+			("4:18", [85.0, 88.0, 67.0], 2.4, 0.46, 1.8, true), ("4:23", [85.0, 89.0, 68.0], 1.9, 0.64, 1.7, true),
+			("4:24", [88.0, 92.0, 71.0], 2.3, 0.43, 1.7, true), ("4:28", [87.0, 90.0, 67.0], 1.8, 0.66, 1.9, true),
+			("4:27", [93.0, 100.0, 68.0], 1.0, 1.00, 1.4, true), ("4:29", [90.0, 95.0, 69.0], 2.2, 0.53, 1.8, true),
+			("6:16", [99.0, 107.0, 57.0], 6.2, 0.00, 1.3, true), ("9:11", [77.0, 92.0, 56.0], 3.7, 0.09, 1.5, true),
+			("12:69", [93.0, 99.0, 57.0], 3.4, 0.06, 1.5, true), ("18:29", [80.0, 87.0, 34.0], 4.7, 0.00, 1.3, true),
+			("16:0", [48.0, 56.0, 22.0], 2.8, 0.18, 1.4, true), ("16:2", [69.0, 75.0, 53.0], 2.3, 0.29, 3.7, true),
+			// Painted metal (olive / grey-green with panel ribs), sand and flat dark floor: no blades.
+			("9:44", [84.0, 94.0, 68.0], 2.9, 0.31, 6.4, false), ("9:45", [76.0, 88.0, 67.0], 3.1, 0.29, 5.5, false),
+			("9:46", [92.0, 102.0, 70.0], 2.7, 0.39, 6.1, false), ("18:1", [43.0, 49.0, 37.0], 0.9, 0.93, 13.4, false),
+			("18:2", [43.0, 58.0, 44.0], 1.6, 0.59, 11.0, false), ("18:20", [90.0, 88.0, 62.0], 0.8, 0.91, 7.6, false),
+			("14:65", [113.0, 120.0, 107.0], 1.0, 0.70, 15.8, false), ("0:29", [113.0, 120.0, 106.0], 1.1, 0.70, 14.2, false),
+			("8:18", [160.0, 151.0, 131.0], 2.9, 0.06, 2.9, false), ("21:36", [112.0, 114.0, 98.0], 2.6, 0.43, 5.7, false),
+			("21:35", [108.0, 111.0, 93.0], 1.8, 0.99, 1.3, false), ("21:34", [49.0, 53.0, 37.0], 0.7, 1.00, 1.3, false),
+			("16:43", [49.0, 53.0, 37.0], 0.7, 1.00, 1.8, false),
+		];
+		for &(name, mean, step, flat, line, want) in table {
+			assert_eq!(grass_measures(mean, step, flat, line), want, "texture {name}");
+		}
 	}
 }

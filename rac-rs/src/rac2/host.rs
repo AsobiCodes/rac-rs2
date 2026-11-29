@@ -379,6 +379,41 @@ impl App {
 	}
 }
 
+/// [b56 Q3] The RedrawRequested arm of `window_event` (a pure move: it was 156 lines long, the limit is 150).
+impl App {
+	fn on_redraw_requested(&mut self, el: &ActiveEventLoop) {
+		// pc_options.txt changed (twice a second; options.rs) and an asked quit (engine/quit.rs: a menu's Quit to Desktop).
+		crate::options::poll();
+		if rac_engine::quit::take() {
+			self.quit(el);
+			return;
+		}
+		crate::pc_controls::tick();
+		// [PC] nav lane, dev: RAC2_INPUT_FEED `ui` / `click` entries through the real window-event path (pc_devfeed.rs).
+		let gate = crate::pc_devfeed::pending(); // [b48 Y5] the field a locked feed run asks for
+		let field = gate.unwrap_or_else(|| self.shared.view.lock().map_or(0, |v| v.field));
+		if let Some(id) = self.gpu.as_ref().map(|g| g.window.id()).filter(|_| gate.is_some() || !crate::pc_devfeed::locked() || crate::pc_devfeed::lockstep_locked()) {
+			for ev in crate::pc_devfeed::ui_events(field) {
+				self.window_event(el, id, ev);
+			}
+		}
+		// [b45 P1] A changed render scale / upscaler / aspect box applies before anything reads the frame size (R&C1: handler.rs).
+		if let Some(g) = &mut self.gpu {
+			g.rscale_sync();
+		}
+		self.sync_display_mode();
+		self.display_res_frame(); // [b45 P2] Resolution row (host/display_res.rs)
+		self.poll_input(gate); // [b48 Y5]
+		self.update_cursor();
+		self.show_save_note();
+		if self.shared.over.load(Ordering::Relaxed) || self.gs.dead.load(Ordering::Relaxed) {
+			el.exit();
+			return;
+		}
+		self.redraw();
+	}
+}
+
 impl ApplicationHandler for App {
 	fn resumed(&mut self, el: &ActiveEventLoop) {
 		if self.gpu.is_some() {
@@ -496,6 +531,12 @@ impl ApplicationHandler for App {
 						}
 						return;
 					}
+					if crate::ach::key(k, event.state == ElementState::Pressed, event.repeat) { // [b55 N5] F6 / the list's keys
+						if event.state == ElementState::Released {
+							self.held.remove(&k);
+						}
+						return;
+					}
 					if k == KeyCode::F1&& event.state == ElementState::Pressed && !event.repeat {
 						self.native = !self.native;
 						self.shared.native.store(self.native, Ordering::Relaxed);
@@ -535,37 +576,7 @@ impl ApplicationHandler for App {
 					crate::pc_vendor_hover::left(true); // [b46 U1] the release is taken in poll_input, when the click's latch ends too
 				}
 			}
-			WindowEvent::RedrawRequested => {
-				// pc_options.txt changed (twice a second; options.rs) and an asked quit (engine/quit.rs: a menu's Quit to Desktop).
-				crate::options::poll();
-				if rac_engine::quit::take() {
-					self.quit(el);
-					return;
-				}
-				crate::pc_controls::tick();
-				// [PC] nav lane, dev: RAC2_INPUT_FEED `ui` / `click` entries through the real window-event path (pc_devfeed.rs).
-				let gate = crate::pc_devfeed::pending(); // [b48 Y5] the field a locked feed run asks for
-				let field = gate.unwrap_or_else(|| self.shared.view.lock().map_or(0, |v| v.field));
-				if let Some(id) = self.gpu.as_ref().map(|g| g.window.id()).filter(|_| gate.is_some() || !crate::pc_devfeed::locked() || crate::pc_devfeed::lockstep_locked()) {
-					for ev in crate::pc_devfeed::ui_events(field) {
-						self.window_event(el, id, ev);
-					}
-				}
-				// [b45 P1] A changed render scale / upscaler / aspect box applies before anything reads the frame size (R&C1: handler.rs).
-				if let Some(g) = &mut self.gpu {
-					g.rscale_sync();
-				}
-				self.sync_display_mode();
-				self.display_res_frame(); // [b45 P2] Resolution row (host/display_res.rs)
-				self.poll_input(gate); // [b48 Y5]
-				self.update_cursor();
-				self.show_save_note();
-				if self.shared.over.load(Ordering::Relaxed) || self.gs.dead.load(Ordering::Relaxed) {
-					el.exit();
-					return;
-				}
-				self.redraw();
-			}
+			WindowEvent::RedrawRequested => self.on_redraw_requested(el), // [b56 Q3] split out of window_event (size limit)
 			_ => {}
 		}
 	}
@@ -630,6 +641,7 @@ fn world_loader(iso: String, shared: Arc<Shared>) -> std::sync::mpsc::Sender<cra
 /// The window. `shots`: window-shot run into that folder (lockstep, `o` gives the fields, pictures, pad).
 pub fn run(iso: &str, o: Opts, shots: Option<String>) -> Result<(), String> {
 	framelog::init();
+	rac_engine::viewer::bgpool::frame_pool_init(); // [b55 N1] the frame worker pool, this (render) thread = worker 0 (bgpool.rs)
 	rac_engine::pack::set(&crate::pack_bind::RAC2);
 	let lockstep = shots.is_some();
 	let rec_pad = match (&o.replay, &shots) {
@@ -689,6 +701,8 @@ pub fn run(iso: &str, o: Opts, shots: Option<String>) -> Result<(), String> {
 	let el = EventLoop::new().map_err(|e| e.to_string())?;
 	el.set_control_flow(ControlFlow::Poll);
 	rac_engine::input::pad::set_left_stick(crate::pc_stickdz::left_stick);
+	#[cfg(target_os = "linux")]
+	rac_engine::input::pad::set_hid_reader(rac_engine::input::lxpad::state, rac_engine::input::lxpad::connected); // [b57 I] evdev pad on Linux, as R&C1
 	let mut app = App { gpu: None, stage: frame::Stage::default(), gs, shared: shared.clone(), held: HashSet::new(), mouse: [false; 5], focused: false, test_window: std::env::var_os("RAC_TEST_WINDOW").is_some_and(|v| v == "hidden"), cursor: cursor::Cursor::default(), native, ov_overlay: false, aspect: 4.0 / 3.0, shots: shot_set, smooth: Default::default(), sub_at: (0, 0), freeze: Default::default(), ov_hold: Default::default(), ov_layers: Default::default(), layers_new: None, ov_view: None, pace: Pace::new(), iso: iso.to_string(), playing: None, movie_audio: None, sync: Default::default(), livecap: livecap::LiveCap::from_env(), ui_pos: None, fullscreen: false };
 	el.run_app(&mut app).map_err(|e| e.to_string())?;
 	rac_engine::gscap_guard::quit();

@@ -83,6 +83,12 @@ pub fn f3(ram: &[u8], a: usize) -> [f32; 3] {
 
 /// The line test on the machine: Some(None) no hit, Some(Some(six floats)) a hit, None cannot test.
 pub fn cast(c: &mut Cpu, usa: bool, from: [f32; 3], to: [f32; 3]) -> Option<Option<[f32; 6]>> {
+	if let Some(f) = super::game_ext::cast_fn() {
+		return f(c, from, to); // [b59 O] the pack's own line test
+	}
+	if !super::game_ext::has_seg_collide(super::game::get()) {
+		return None; // [b56 Q5] no line test on this game: "cannot test"
+	}
 	let level = events::live_level(c)?;
 	let entry = entry(c, native_host::level_word(c))?;
 	let g = super::game::get();
@@ -97,7 +103,8 @@ pub fn cast(c: &mut Cpu, usa: bool, from: [f32; 3], to: [f32; 3]) -> Option<Opti
 	c.mem.ram[end as usize..end as usize + 16].copy_from_slice(&vec_bytes(to));
 	// The hero moby (the hero cell's pointer): the moby the ray does not hit.
 	let cell = g.hero_cell as usize;
-	let hero = u32::from_le_bytes(c.mem.ram[cell..cell + 4].try_into().ok()?) as u64;
+	// [b58 O] (review O1) no hero cell = no hero to skip: 0, not RAM word 0.
+	let hero = if cell == 0 { 0 } else { u32::from_le_bytes(c.mem.ram[cell..cell + 4].try_into().ok()?) as u64 };
 	let hit = native_host::run_at(
 		c,
 		entry,
@@ -152,6 +159,8 @@ unsafe extern "C" fn raycast_cb(user: *mut c_void, from3: *const f32, to3: *cons
 
 /// Fills the `raycast` entry of the host.
 pub fn fill(h: &mut super::cabi::Host) {
-	h.raycast = Some(raycast_cb);
+	if super::game_ext::bound("raycast") {
+		h.raycast = Some(raycast_cb); // [b57 A] see game_ext::set_unbound
+	}
 }
 

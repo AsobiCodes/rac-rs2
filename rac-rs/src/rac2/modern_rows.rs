@@ -420,7 +420,7 @@ pub static SCREEN: [UiRow; 6] = [
 	),
 ];
 
-pub static HUD: [UiRow; 3] = [
+pub static HUD: [UiRow; 4] = [
 	row(
 		"hud",
 		CH,
@@ -437,6 +437,7 @@ pub static HUD: [UiRow; 3] = [
 		Cost::None,
 		None,
 	),
+	crate::modern_rows_hud::HUDSHAPE, // [b62] square HUD (hud_layout.rs)
 	crate::modern_rows_hud::HUDPOS, // [PC] v0.1 lane hud (modern_rows_hud.rs)
 	crate::modern_rows_hud::HUDSCALE,
 ];

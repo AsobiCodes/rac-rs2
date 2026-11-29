@@ -154,12 +154,13 @@ impl Game {
 	}
 }
 
+/// [b72 I] `modern_grid::item_tab_ok` (the anchors' text ids of the running disc; the PAL ids found no table on USA).
 fn item_ok(ram: &[u8], a: u32) -> bool {
-	rd16(ram, a + 22 * REC_SIZE + 8) == 0xa78 && rd(ram, a + 22 * REC_SIZE + 0x80) == 5000 && rd16(ram, a + 26 * REC_SIZE + 8) == 0xa7a && rd16(ram, a + 39 * REC_SIZE + 8) == 0xa96
+	crate::modern_grid::item_tab_ok(ram, a)
 }
 
 fn rec_of(ram: &[u8], items: u32, item: u32) -> u32 {
-	let slot = rd8(ram, crate::modern_vendor::SLOT_MAP + item);
+	let slot = rd8(ram, crate::disc_usa::va(crate::modern_vendor::SLOT_MAP) + item);
 	items + if slot == 0 { item } else { slot } * REC_SIZE
 }
 
@@ -167,16 +168,16 @@ fn name_of(ram: &[u8], items: u32, texts: &Texts, item: u32) -> String {
 	if item == 0 {
 		return String::new();
 	}
-	texts.get(ram, rd16(ram, rec_of(ram, items, item) + 8)).unwrap_or_default()
+	crate::modern_grid::ram_text(ram, texts, rd16(ram, rec_of(ram, items, item) + 8)).unwrap_or_default() // [b72 I] an id of the running disc
 }
 
 fn cell_of(ram: &[u8], items: u32, texts: &Texts, weapon: bool, item: u32, icon: u32) -> Cell {
 	if item == 0 {
 		return Cell::default();
 	}
-	let owned = rd8(ram, OWNED + item) != 0;
+	let owned = rd8(ram, crate::disc_usa::va(OWNED) + item) != 0;
 	let max = rd16(ram, rec_of(ram, items, item) + 0x8e);
-	let ammo = (weapon && owned && max > 0).then(|| (rd(ram, crate::modern_vendor::AMMO + 4 * item), max));
+	let ammo = (weapon && owned && max > 0).then(|| (rd(ram, crate::disc_usa::va(crate::modern_vendor::AMMO) + 4 * item), max));
 	Cell { item, owned, name: name_of(ram, items, texts, item), ammo, icon, extra: Default::default() }
 }
 
@@ -184,7 +185,7 @@ fn cell_of(ram: &[u8], items: u32, texts: &Texts, weapon: bool, item: u32, icon:
 /// (`Snap::base`; level 1 keeps both 0x40 higher [C RAM of fg1 0025 with Quick Select up, 2026-11-12: 0x1a91a0 = 0, 0x1a91e0 = the
 /// ring]); with the fixed word the page stayed classic on Oozla.
 pub fn ring_ptr_at(base: u32) -> u32 {
-	RING_PTR.wrapping_add(base.wrapping_sub(crate::modern_screen::MANAGER))
+	crate::disc_usa::va(RING_PTR).wrapping_add(base.wrapping_sub(crate::disc_usa::va(crate::modern_screen::MANAGER)))
 }
 
 /// The ring's eight slots (None: the array pointer does not look like RAM).
@@ -208,10 +209,10 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 		return None;
 	}
 	let (texts, tables, items) = g.locate(ram)?;
-	crate::modern_grid_icons::want(rd(ram, LEVEL));
-	let c = manager.wrapping_add(CURSOR);
+	crate::modern_grid_icons::want(rd(ram, crate::disc_usa::va(LEVEL)));
+	let c = manager.wrapping_add(crate::modern_screen::mgr_off(CURSOR)); // [b71 M] USA -0xb0
 	let sel = sel_of(rd(ram, c), rd(ram, c + 4), rd(ram, c + 8), rd(ram, c + 12), rd(ram, c + 16))?;
-	let ring_cursor = rd(ram, manager.wrapping_add(RING_CURSOR));
+	let ring_cursor = rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(RING_CURSOR)));
 	if ring_cursor > 7 {
 		return None;
 	}
@@ -220,9 +221,9 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	let weapons = WEAPONS.iter().enumerate().map(|(k, &i)| cell_of(ram, items, &texts, true, i, icon(tables.weapons, k, i))).collect();
 	let hand = HAND.iter().enumerate().map(|(k, &i)| cell_of(ram, items, &texts, false, i, icon(tables.gadgets[0], k, i))).collect();
 	let tabs = PAUSE_IDS.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
-	let site = site_id(rd(ram, LEVEL)).and_then(|id| texts.get(ram, id)).unwrap_or_default();
+	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| texts.get(ram, id)).unwrap_or_default();
 	let equip = texts.get(ram, T_EQUIP).map(|t| decode(t.as_bytes())).unwrap_or_default();
-	Some(Facts { weapons, hand, hand_label: texts.get(ram, T_HAND).unwrap_or_default(), sel, ring, ring_cursor, tabs, site, bolts: rd(ram, BOLTS) as i32, equip })
+	Some(Facts { weapons, hand, hand_label: texts.get(ram, T_HAND).unwrap_or_default(), sel, ring, ring_cursor, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, equip })
 }
 
 /// The next D-pad press that brings the grid cursor from `cur` toward `to` (group, cell). Inside a group: column, then row (the
@@ -398,7 +399,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if seq != g.seq {
 		g.seq = seq;
 		if let Some(req) = lock(&REQ).take() {
-			g.walk = QWalk { req, at: crate::modern_jump::at(crate::modern_jump::manager(ram), CURSOR), ..QWalk::default() };
+			g.walk = QWalk { req, at: crate::modern_jump::at(crate::modern_jump::manager(ram), crate::modern_screen::mgr_off(CURSOR)), ..QWalk::default() };
 		}
 	}
 	// [PC] nav lane: a tab clicked on the tab bar (modern_tabs.rs): back to the root first.

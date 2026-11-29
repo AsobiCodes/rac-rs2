@@ -118,3 +118,54 @@ fn platinum_bolt_counters_follow_the_retail_helpers() {
 	ram[0x1396c8] = 9;
 	assert_eq!(platinum(&ram), (4, 9, 0));
 }
+
+/// [b72 I] An Items cell table {icon, 0, 0, item, 0} at `a`.
+fn put_items(ram: &mut [u8], a: usize) {
+	for (k, &it) in ITEMS.iter().enumerate() {
+		let e = a + 10 * k;
+		ram[e..e + 2].copy_from_slice(&(0xea60u16 + k as u16).to_le_bytes());
+		ram[e + 6..e + 8].copy_from_slice(&(it as u16).to_le_bytes());
+	}
+}
+
+#[test]
+fn items_table_at_the_pal_distance_or_searched_after_the_weapons_table() {
+	// PAL: Weapons + 0x4170 (Aranos 0x282998 -> 0x286b08); USA: + 0x43d0 (0x282978 -> 0x286d48) [C RAM b71/m/d_pa_* 3450].
+	let w = 0x10_0000u32;
+	let mut ram = vec![0u8; 0x12_0000];
+	put_items(&mut ram, (w + 0x4170) as usize);
+	assert_eq!(items_near(&ram, w), Some(w + 0x4170));
+	let mut ram = vec![0u8; 0x12_0000];
+	put_items(&mut ram, (w + 0x43d0) as usize);
+	assert_eq!(items_near(&ram, w), None, "PAL: a miss at +0x4170 is None (no search)");
+	crate::disc_usa::tests::as_usa(|| assert_eq!(items_near(&ram, w), Some(w + 0x43d0)));
+	assert_eq!(items_near(&vec![0u8; 0x12_0000], w), None);
+}
+
+#[test]
+fn long_text_takes_pal_ids_and_moves_them_on_usa() {
+	// One record: the USA id of PAL 0xfd6 (Platinum Bolt description) = 0xfd6 + 8050.
+	crate::disc_usa::tests::as_usa(|| {
+		let ram = texts_ram(&[(0xfd6 + 8050, b"Bolts")]);
+		let t = Texts::find(&ram).expect("table");
+		assert_eq!(long_text(&ram, &t, 0xfd6), "Bolts");
+		assert_eq!(text_in(&ram, t.start, t.n, 0xfd6), ""); // the raw id is no record on USA
+	});
+	let ram = texts_ram(&[(0xfd6, b"Bolts")]);
+	let t = Texts::find(&ram).expect("table");
+	assert_eq!(long_text(&ram, &t, 0xfd6), "Bolts"); // PAL: the id itself
+}
+
+/// [b72 I] A text table at 0x10_0000 that `Texts::find` takes: the anchors Weapons / Gadgets (ids of the disc that runs) first.
+fn texts_ram(recs: &[(u32, &[u8])]) -> Vec<u8> {
+	let mut ram = vec![0u8; 0x1c_0000];
+	let tid = crate::modern_screen::tid;
+	let all: Vec<(u32, &[u8])> = [(tid(0xb62), &b"Weapons"[..]), (tid(0xb63), &b"Gadgets"[..])].into_iter().chain(recs.iter().copied()).collect();
+	for (k, (id, s)) in all.iter().enumerate() {
+		let (r, p) = (0x10_0000 + 16 * k, 0x10_1000 + 0x100 * k);
+		ram[r..r + 4].copy_from_slice(&(p as u32).to_le_bytes());
+		ram[r + 4..r + 8].copy_from_slice(&id.to_le_bytes());
+		ram[p..p + s.len()].copy_from_slice(s);
+	}
+	ram
+}

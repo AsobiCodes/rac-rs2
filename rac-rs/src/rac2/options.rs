@@ -82,6 +82,7 @@ fn apply(o: &PcOptions, old: Option<&PcOptions>) {
 		rac_engine::viewer::picture_adjust::init(o);
 	}
 	if old.is_none() {
+		rac_engine::viewer::fgen_choice::guess_card_from_name(true); // [b57 G, rac-rs2#5] an RTX 20 / 30 offers FSR frame generation under DLSS from the first start
 		rac_engine::viewer::fgen_choice::init(o);
 		rac_engine::viewer::resolution::init(o);
 	}
@@ -285,6 +286,28 @@ pub fn cold_language() {
 	}
 }
 
+/// [b70 U2] After the disc is known (`crate::register`, before the game's first field): the USA disc has English only (its
+/// AUDIO.WAD / SCENE*.WAD hold one language [I from the file sizes, b70 handoff_U2.md]), so a remembered `lang=` (or COLD_LANG)
+/// is not used there and the console reports English; the file keeps the remembered language for the PAL disc. PAL: nothing.
+pub fn disc_language() {
+	if !crate::disc_usa::usa() {
+		return;
+	}
+	ee_oracle::cold::set_language(Lang::En.osd());
+	if get().lang.is_some_and(|l| l != Lang::En) {
+		eprintln!("rac2: PC options: the USA disc has English only: the remembered language is not used");
+	}
+}
+
+/// [b72 V] The language of the PC words (menus, controls page): English on the USA disc (its texts are English only), else `lang=`.
+pub fn ui_lang() -> Option<Lang> {
+	ui_lang_for(crate::disc_usa::usa(), get().lang)
+}
+
+fn ui_lang_for(usa: bool, file: Option<Lang>) -> Option<Lang> {
+	if usa { Some(Lang::En) } else { file }
+}
+
 /// The word as last seen by `watch_language` (u32::MAX: nothing seen yet).
 static SEEN_WORD: Mutex<u32> = Mutex::new(u32::MAX);
 
@@ -297,6 +320,9 @@ pub const LANG_WATCH_FROM: u64 = 4;
 /// first look (the player picked a language on the title's Options page, FUN_002d6730 case 9) is remembered in the file as
 /// `lang=`, so the next cold boot starts in it (parity row 57).
 pub fn watch_language(word: u32, field: u64) {
+	if crate::disc_usa::usa() {
+		return; // [b72 V] English only: nothing to remember
+	}
 	let prev = std::mem::replace(&mut *SEEN_WORD.lock().unwrap_or_else(|e| e.into_inner()), word);
 	if prev == u32::MAX {
 		eprintln!("rac2: language word {word} at field {field} (first look)");

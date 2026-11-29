@@ -2,8 +2,9 @@
 //! the same look as R&C1's (`rac1/modern_menu/pause.rs` root page: the pause shell with the tab bar, "PAUSED", the planet and the
 //! bolts chip; `title.rs` root page: the left column of big buttons plus the host's "Quit to Desktop" and its question). The rows
 //! are the game's own texts; the words below are R&C1's PC words (not retail text, same native-speaker review note).
-//! Only the two ROOT pages are modern: every sub page (Weapons, Gadgets, Quick Select, Items, Help, Options, Special; New Game,
-//! Load, title Options) stays the game's classic picture (handoff.md lists the facts each one needs).
+//! Built here: the two ROOT pages (pause, title). The sub pages (Weapons, Gadgets, Quick Select, Items, Help, Options, Galactic Map, Ship
+//! Shack, vendors, New Game / Load) are their own modern builders (`modern_grid_page.rs`, `modern_qs_page.rs`, ...); only the Help sub pages and
+//! the Special page stay the game's classic picture (see `PARITY_AUDIT.md` section 4).
 use crate::modern_screen::{Facts, Kind, Quit, QUIT_ROW};
 use rac_engine::ui::input::{Device, GlyphSet};
 use rac_engine::ui::keycaps::{self, Cap};

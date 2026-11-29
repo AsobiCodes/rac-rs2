@@ -355,7 +355,9 @@ pub fn sp_check(c: &mut Cpu, before: u64, what: &str) {
 /// Fills the ABI 1.1 entries of the host.
 pub fn fill(h: &mut Host) {
 	h.ram_ptr = Some(ram_ptr_cb);
-	h.call_game = Some(call_game_cb);
+	if super::game_ext::bound("call_game") {
+		h.call_game = Some(call_game_cb); // [b57 A] a pack may declare it unbound (the capability query then says false)
+	}
 	h.relocate = Some(relocate_cb);
 	h.relocate_level = Some(relocate_level_cb);
 	h.loaded_level = Some(loaded_level_cb);

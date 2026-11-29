@@ -202,6 +202,7 @@ pub fn save(m: &ee_oracle::Machine, field: u64, gs: &std::sync::Arc<rac_engine::
 	};
 	let h = hash(img.ram());
 	let cam = crate::modcam_hand::export();
+	let own = !rac_engine::achievements::cheated(); // [b58 A] a quick save of a cheated session never counts as own play (review A1)
 	gs.snap.request(field);
 	note(format!("quick save queued (field {field})"));
 	let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
@@ -210,7 +211,7 @@ pub fn save(m: &ee_oracle::Machine, field: u64, gs: &std::sync::Arc<rac_engine::
 	let h = std::thread::Builder::new().name("qsave".into()).spawn(move || {
 		let _ = std::fs::create_dir_all(states_dir());
 		let r = match gs.snap.take(std::time::Duration::from_secs(10)) {
-			Some((vram, vu1)) => img.write(&dir, &vram, Some(vu1)).inspect(|_| write_cam(&dir, cam)),
+			Some((vram, vu1)) => img.write(&dir, &vram, Some(vu1)).inspect(|_| write_cam(&dir, cam)).inspect(|_| write_own(&dir, own)),
 			None => Err("the GS pipe did not hand over its state".into()),
 		};
 		match r {
@@ -276,6 +277,61 @@ pub fn load_cam(dir: &str) {
 /// F9 hands its process id to the child through this variable; the child waits for it to end before it touches anything.
 const PARENT_ENV: &str = "RAC2_PARENT_PID";
 
+/// [b57 A] True once `wait_for_parent` saw `RAC2_PARENT_PID`: this process is an F9 child.
+static F9_CHILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [b57 A] The achievements gate for a state start: counts as the player's OWN play only when this process is an F9 child AND the
+/// state dir sits inside the player's own quick-save folder (`states_dir()`, where F5 writes). A state from the command line, a dev
+/// switch (RAC2_STATE=<dir>, `last` included), a replay or a tour run stays "cheated" (loading someone else's state must not unlock).
+pub fn own_quick_load(state: &str) -> bool {
+	let (child, base) = (F9_CHILD.load(std::sync::atomic::Ordering::Relaxed), states_dir());
+	let own = own_rule(child, state, &base);
+	if !own && markerless_rule(child, state, &base) && !OLD_SAVE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+		eprintln!("rac2-play: achievements: the quick save {state} has no own-play marker (made before build 58, in a cheated session or copied in): achievements are off for this session");
+	}
+	own
+}
+
+/// [b58 A] The marker F5 writes into a quick save made in a session that was NOT cheated (review A1: a state start -> F5 -> F9 must not
+/// turn the foreign progress into "own"; a state copied in from elsewhere has no marker either).
+const OWN_FILE: &str = "own_play.txt";
+
+fn write_own(dir: &std::path::Path, own: bool) {
+	if own {
+		let _ = std::fs::write(dir.join(OWN_FILE), "made in a session without cheats or foreign states
+");
+	} else {
+		// [b59 S] a folder that still holds an older marker must not stay "own" (review R2b)
+		let _ = std::fs::remove_file(dir.join(OWN_FILE));
+	}
+}
+
+/// [b59 S] Review R2: the F9 child loaded a quick save from the player's folder that has NO own-play marker (written before build 58,
+/// by a cheated session, or copied in): achievements stay off for the session and the list says why (`modern_ach::BANNER_OLD_SAVE`).
+static OLD_SAVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [b59 S] True after `own_quick_load` found a markerless quick save of the player's own folder.
+pub fn markerless_quick_save() -> bool {
+	OLD_SAVE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// [b59 S] The reason rule (pure): F9 child + state in the quick-save folder + no marker.
+fn markerless_rule(child: bool, state: &str, base: &std::path::Path) -> bool {
+	child && is_in_dir(state, base) && !std::path::Path::new(state).join(OWN_FILE).is_file()
+}
+
+/// The rule: F9 child + the state sits in the quick-save folder + its marker file exists.
+fn own_rule(child: bool, state: &str, base: &std::path::Path) -> bool {
+	child && is_in_dir(state, base) && std::path::Path::new(state).join(OWN_FILE).is_file()
+}
+
+/// True when `state` is a (sub)folder of `base` (pure path compare, no file access).
+fn is_in_dir(state: &str, base: &std::path::Path) -> bool {
+	let norm = |p: &std::path::Path| -> Vec<String> { p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect() };
+	let (s, b) = (norm(std::path::Path::new(state)), norm(base));
+	!b.is_empty() && s.len() > b.len() && s[..b.len()] == b[..] && !s.iter().any(|c| c == "..")
+}
+
 /// How long a restarted child waits for its parent to exit (the parent leaves as soon as F9 spawned it: seconds at most).
 const PARENT_WAIT_MS: u32 = 20_000;
 
@@ -286,6 +342,8 @@ pub fn wait_for_parent() -> bool {
 	let Some(pid) = std::env::var(PARENT_ENV).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|&p| p != 0 && p != std::process::id()) else {
 		return false;
 	};
+	// [b57 A] Remember the fact before the variable goes (ach gate: `own_quick_load`).
+	F9_CHILD.store(true, std::sync::atomic::Ordering::Relaxed);
 	// Not inherited by what this process starts in turn (a later F9 sets its own).
 	unsafe { std::env::remove_var(PARENT_ENV) };
 	let t = std::time::Instant::now();
@@ -366,6 +424,49 @@ mod tests {
 		std::fs::write(d.join("regs.bin"), b"x").unwrap();
 		assert_eq!(missing_file(&d), Some("eeMemory.bin"), "regs.bin alone is not a state");
 		let _ = std::fs::remove_dir_all(&d);
+	}
+
+	/// [b57 A] Only a state inside the player's quick-save folder can be "own"; the F9 flag is checked by `own_quick_load` on top.
+	#[test]
+	fn own_quick_state_must_sit_in_the_quick_save_folder() {
+		let base = std::path::Path::new("C:/p/player/states");
+		assert!(is_in_dir("C:/p/player/states/q1730000000123_4567", base));
+		assert!(is_in_dir("c:\\P\\player\\states\\q1", base), "case + separators");
+		assert!(!is_in_dir("C:/p/player/states", base), "the folder itself is no state");
+		assert!(!is_in_dir("C:/elsewhere/states/q1", base), "someone else's state");
+		assert!(!is_in_dir("C:/p/player/states/../x/q1", base), "no .. tricks");
+		// This process is no F9 child: even a state in the folder is not own.
+		assert!(!own_quick_load(&states_dir().join("q1").to_string_lossy()));
+	}
+
+	/// [b58 A] Review A1: only a quick save written by a session without cheats carries the marker; the rule needs child + folder + marker.
+	#[test]
+	fn a_quick_save_is_own_only_with_the_marker_from_an_uncheated_session() {
+		let base = std::env::temp_dir().join(format!("rac2_states_own_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&base);
+		let (own, cheated, foreign) = (base.join("q1_10"), base.join("q2_20"), base.join("q3_30"));
+		for d in [&own, &cheated, &foreign] {
+			std::fs::create_dir_all(d).unwrap();
+		}
+		write_own(&own, true); // F5 in a clean session
+		write_own(&cheated, false); // F5 after a state start / Debug mode: no marker
+		let s = |p: &std::path::Path| p.to_string_lossy().to_string();
+		assert!(own_rule(true, &s(&own), &base), "the player's own save, F9 child");
+		assert!(!own_rule(true, &s(&cheated), &base), "F5 in a cheated session: the F9 child stays cheated");
+		assert!(!own_rule(true, &s(&foreign), &base), "a state copied into the folder has no marker");
+		assert!(!own_rule(false, &s(&own), &base), "not an F9 child");
+		// [b59 S] R2: the reason rule fires for the markerless save only; a false write removes an old marker
+		assert!(markerless_rule(true, &s(&cheated), &base) && markerless_rule(true, &s(&foreign), &base));
+		assert!(!markerless_rule(true, &s(&own), &base) && !markerless_rule(false, &s(&cheated), &base));
+		write_own(&own, false);
+		assert!(!own_rule(true, &s(&own), &base), "write_own(false) removes the marker");
+		write_own(&own, true);
+		let outside = std::env::temp_dir().join(format!("rac2_states_own_out_{}", std::process::id()));
+		std::fs::create_dir_all(&outside).unwrap();
+		write_own(&outside, true);
+		assert!(!own_rule(true, &s(&outside), &base), "the marker alone is not enough outside the folder");
+		let _ = std::fs::remove_dir_all(&base);
+		let _ = std::fs::remove_dir_all(&outside);
 	}
 
 	#[test]

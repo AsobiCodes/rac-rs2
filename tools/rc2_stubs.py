@@ -93,7 +93,7 @@ impl Cpu {
 # step takes about 40 ms, with the native translation about 10 ms (measured, 24-thread PC, the 60-per-second budget is 16.7 ms).
 # So they are cut out of the player's own disc image here and translated by tools/vu/vu0gen.py, exactly as R&C1's setup does it.
 # name -> (size in bytes, file offsets of its 0x800-byte chunks in the boot ELF, SHA-256 of the assembled microcode, micro address)
-BOOT_NAMES = ('SCES_516.07',)
+BOOT_NAMES = ('SCES_516.07', 'SCUS_972.68')      # [v0.2.0] PAL, USA v2.00: both discs hold the two programs at the same boot-ELF offsets (the SHA-256 below proves the code)
 VU0 = {
     'prog0': (2624, [0x1010, 0x1818], '47ea7d1c2c42b850a770a7af39932ee552d423ec8f7bc5860186d0b3fa89dde6', 0),
     'prog9hi': (752, [0xf970], 'f92033827dd132fa121e9303eecd4742fe79a39424cba78ddcdb2834c8c42be9', 0xc80),

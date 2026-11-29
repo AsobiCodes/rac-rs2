@@ -117,10 +117,17 @@ impl ShadowAddrs {
 	}
 }
 
+/// [b70] The half screen height at basis - 0x7c: 224.0 (PAL, 512 x 448), 208.0 on the USA disc (512 x 416) [C b70 RAM dumps of
+/// New Game -> Aranos field 3000 on both discs (`b70\c\find_cam.py`): PAL basis 0x1bd580 holds 256 / 224, USA 0x1bd4c0 256 / 208,
+/// every other test passes on both; with 224 only, the USA exe found no camera and drew the emulated PS2 picture, ~3x slower].
+pub fn half_y(v: Option<f32>) -> bool {
+	v == Some(224.0) || (crate::disc_usa::usa() && v == Some(208.0))
+}
+
 impl Addrs {
 	/// Aranos' fixed addresses (the constants above).
 	pub fn aranos() -> Addrs {
-		Addrs { basis: CAM_BASIS, proj: CAM_PROJ, half: CAM_HALF, core: CORE_BASE, moby: MOBY_TABLE, shadow: Some(ShadowAddrs { records: 0x1fb6a0, gate: 0x1b1ebc }) }
+		Addrs { basis: crate::disc_usa::va(CAM_BASIS), proj: crate::disc_usa::va(CAM_PROJ), half: crate::disc_usa::va(CAM_HALF), core: crate::disc_usa::va(CORE_BASE), moby: crate::disc_usa::va(MOBY_TABLE), shadow: Some(ShadowAddrs { records: crate::disc_usa::va(0x1fb6a0), gate: crate::disc_usa::va(0x1b1ebc) }) }
 	}
 
 	/// Looks for the render state in a RAM image: a 16-aligned block in the overlay's data area whose +0x3c word is 1024.0,
@@ -133,7 +140,7 @@ impl Addrs {
 		let mut found = None;
 		let mut p = 0x1a0000u32;
 		while p < 0x200000 && (p as usize) + 0x40 <= ram.len() {
-			if w(p + 0x3c) == Some(0x4480_0000) && f(p - 0x80) == Some(256.0) && f(p - 0x7c) == Some(224.0) {
+			if w(p + 0x3c) == Some(0x4480_0000) && f(p - 0x80) == Some(256.0) && half_y(f(p - 0x7c)) {
 				let unit = (0..3).all(|r| {
 					let v: Option<Vec<f32>> = (0..3).map(|k| f(p + r * 16 + k * 4)).collect();
 					v.is_some_and(|v| (v.iter().map(|x| x * x).sum::<f32>().sqrt() - 1.0).abs() < 0.02)

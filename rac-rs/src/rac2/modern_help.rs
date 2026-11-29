@@ -77,15 +77,15 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 		}
 	}
 	let texts = g.texts?;
-	let cur = rd(ram, manager.wrapping_add(CURSOR)) as usize;
+	let cur = rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(CURSOR))) as usize; // [b71 M] USA -0xb0
 	if cur >= NAMES.len() {
 		return None;
 	}
 	let rows = NAMES.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
 	let descs = DESCS.iter().map(|&id| texts.get(ram, id).unwrap_or_default()).collect();
 	let tabs = PAUSE_IDS.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
-	let site = site_id(rd(ram, LEVEL)).and_then(|id| texts.get(ram, id)).unwrap_or_default();
-	Some(Facts { rows, descs, cur, tabs, site, bolts: rd(ram, BOLTS) as i32 })
+	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| texts.get(ram, id)).unwrap_or_default();
+	Some(Facts { rows, descs, cur, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32 })
 }
 
 static GAME: Mutex<Option<Game>> = Mutex::new(None);
@@ -138,7 +138,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 		if let Some((row, pick, back)) = lock(&REQ).take() {
 			let mut d = Drive::default();
 			(d.target, d.confirm, d.back) = (Some(row), pick, back);
-			d.at = crate::modern_jump::at(crate::modern_jump::manager(ram), CURSOR); // [PC] nav lane: one-field moves
+			d.at = crate::modern_jump::at(crate::modern_jump::manager(ram), crate::modern_screen::mgr_off(CURSOR)); // [PC] nav lane: one-field moves
 			g.drive = d;
 		}
 	}

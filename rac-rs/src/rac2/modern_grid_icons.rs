@@ -86,6 +86,7 @@ fn load(iso: &str, level: u32) -> Result<usize, String> {
 		})
 		.collect();
 	let mut owned = owned;
+	owned.extend(crate::modern_ach_icons::extra_pics().iter().cloned()); // [b56 Q3] the achievement cards' icons (Q1: modern_ach_icons.rs)
 	// The extra frames: the weapon mod icons (sheet 0xea98, frames 0..3) and the collectibles (sheet 0xeaa2, frames 0..4).
 	for (sheet, first, n) in [(MOD_SHEET, MOD_BASE, 3usize), (COLLECT_SHEET, COLLECT_BASE, 4)] {
 		for k in 0..n {

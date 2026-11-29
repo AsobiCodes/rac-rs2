@@ -110,6 +110,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 	};
 	// The retail sound driver's SPU2 writes of each field play on the SPU2 voice mixer (spumix.rs). No device, RAC2_NOSOUND=1
 	// or a lockstep run: the game runs silent.
+	crate::mods_omni::init(&mut m.cpu); // [b56 Q5] script mods (omni loader): nothing happens without a mod folder
 	let mut audio = if r.lockstep || std::env::var_os("RAC2_NOSOUND").is_some() { None } else { rac_engine::audio::Audio::new() };
 	if audio.is_some() {
 		m.record_sound();
@@ -134,9 +135,11 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		// [PC] The free camera freezes the game on request (pc_freecam.rs; nothing without Debug mode).
 		crate::pc_freecam::hold(&shared.quit);
 		let t_loop0 = Instant::now();
+		crate::disc_usa::rescope(&m.cpu.mem.ram); // [b70 U2] USA: the level now in RAM picks the address scope (PAL: nothing)
 		crate::pc_rec::begin_field(field);
 		let (b, s) = r.pad(&shared, field);
 		let (b, s) = field_pad(&mut m.cpu.mem.ram, &mut ctl, field, live, b, s);
+		let (b, s) = crate::ach::pad(b, s); // [b55 N5] the achievements list open: a neutral pad for the game
 		// The Modern camera's input of this field (modcam_ui.rs; the camera hand reads it back with `current()`); its aim, the
 		// right mouse button / the feed, is R2. With the Classic camera and a replay `b` stays exactly what the replay holds.
 		crate::modcam_ui::note_stick([s[0], s[1]]);
@@ -159,9 +162,11 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 			break;
 		}
 		crate::ramdump::set_field(field);
+		crate::movie_overlay::gate_front(&mut m.cpu); // [b58 Q] the host stub at 0x350f90 only while the front-end copy is there
 		crate::pc_debug::pre_field(&mut m, field);
 		crate::pc_prompts::begin_field(&mut m.cpu.mem, field as u32, live); // [PC] the prompts' device of this field (pc_prompts.rs)
 		crate::modern_vendor_hand::rec_sync(); // [PC] Buy all pending: to pc.bin, or as recorded in a replay (pc_rec.rs)
+		crate::mods_omni::pad(&mut m.cpu); // [b56 Q5] the mods' on_pad (inert without mods)
 		let tf = Instant::now();
 		if let Err(e) = m.frame() {
 			eprintln!("rac2-play: field {field}: {e} (pc {:08x})", m.cpu.pc);
@@ -169,14 +174,18 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 			break;
 		}
 		crate::scan_timing::field(field as u64, tf.elapsed(), m.cpu.icount);
+		crate::disc_usa::rescope(&m.cpu.mem.ram); // [b70 U2] a level load inside this field: the after-field readers see its scope
+		crate::mods_omni::tick(&mut m.cpu); // [b56 Q5] events + the mods' on_frame (inert without mods)
+		crate::aim_shot::after_field(&m.cpu.mem.ram); // [b58 R] reticle-aiming circle shown or not (reads only)
 		field += 1;
 		// [PC] Language remembered (parity row 57, R&C1 pcext `watch_language`): a change of the game's word after the boot's own
 		// write is saved as `lang=` (options.rs).
 		if field > crate::options::LANG_WATCH_FROM {
-			crate::options::watch_language(m.rd8(crate::addrs::LANG) as u32, field);
+			crate::options::watch_language(m.rd8(crate::disc_usa::va(crate::addrs::LANG)) as u32, field);
 			// [PC] The Subtitles row and the game's Subtitles byte, both ways (subs_sync.rs).
 			if live {
 				crate::subs_sync::watch(&mut m);
+				if crate::modern_rows_game::fast_travel_ready() { crate::fast_travel::field(&mut m); } // [b56 Q4] Fast travel (default off: nothing written) [b57 M] acts as Off until the row is ready
 			}
 			crate::pc_rec::apply_mem(crate::pc_rec::Stage::After, &mut m.cpu.mem); // a replay: the recorded Subtitles byte (pc_rec.rs)
 		}
@@ -211,6 +220,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 			eprintln!("game: field {field} at {:.1}s, last field {:.1} ms, rec {} fns", t0.elapsed().as_secs_f64(), tf.elapsed().as_secs_f64() * 1e3, m.cpu.rec.as_ref().map_or(0, |t| t.len()));
 		}
 		let t_frame = tf.elapsed();
+		crate::ach::field(&m.cpu.mem.ram, live && !r.lockstep && field > 120 && !crate::pc_rec::replaying() && !crate::movie::playing(), r.state.as_deref().is_some_and(|s| !crate::states::own_quick_load(s))); // [b57 A] F9 child of the player's own quick save = real play (M1); // [b55 N5] [b56 Q1] achievements: the detector reads the RAM after a real-play field (not a replay / lockstep / scripted / movie / boot field); a savestate start latches 'cheated'
 		let overlay = feed.field(&m, &shared, r.lockstep, field);
 		let t_send0 = Instant::now();
 		if tx.send(FieldIn { field, jobs: rx.try_iter().collect(), crtc: Crtc::from_regs(&m.cpu.mem.gs), overlay, grab: (shared.native.load(Ordering::Relaxed) && !crate::movie::playing()).then_some(crate::addrs::GRAB), space: crate::space_flight::in_flight(&m.cpu.mem.ram) }).is_err() { // [b46 U4]

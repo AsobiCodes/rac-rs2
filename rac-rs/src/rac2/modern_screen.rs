@@ -17,8 +17,9 @@
 //!   records 0xb62 "Weapons" / 0xb63 next to each other (`Texts`). Planet names 0xb45 + level for levels 0..=23 [C names, order I],
 //!   0x1b23 Wupash Nebula (25), 0x1b22 Jamming Array (26).
 use crate::modern_open;
+pub use text_ids::{tid, untid};
 use rac_engine::input::binds::{BIT, CIRCLE, CROSS, DPAD, TRIANGLE};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 pub const UP: u16 = BIT[DPAD];
@@ -29,6 +30,40 @@ pub const START: u16 = 0x800;
 /// Menu manager word and the pause cursor's offset in its object [C].
 pub const MANAGER: u32 = 0x1a90cc;
 pub const PAUSE_CURSOR_OFF: u32 = 0x39160 + 0x4ac;
+/// [b71 M] The lowest PAL offset in the menu manager's object proven to sit 0xb0 lower on USA (the weapons cursor).
+pub const MGR_MOVED_FROM: u32 = 0x39b90;
+
+/// [b71 M] An offset in the menu manager's object (PAL) on the disc that runs. On USA the object is 0xb0 shorter from the weapons
+/// cursor up: every `lui rX,3; ori/addiu` offset the code forms from 0x39ba0 to 0x3fbd0 (52 offsets) is 0xb0 lower, 0x38000 /
+/// 0x39160 / 0x39620 are the same [C b71/m/offs.py on both pause dumps], and the pause pages' cursors read as on PAL at -0xb0
+/// (weapons 0x39b90, gadgets 0x3a098, items 0x3a558, Quick Select 0x3ad3c / 0x3ad80, list 0x3c210, help 0x3c3c8, sound 0x3db28) while
+/// the root cursor 0x3960c is unmoved [C RAM b71/m/mgrcmp.py, fields 3100..3600]. PAL: `pal` unchanged.
+#[inline]
+pub fn mgr_off(pal: u32) -> u32 {
+	if crate::disc_usa::usa() && pal >= MGR_MOVED_FROM { pal - 0xb0 } else { pal }
+}
+
+/// [b71 M] A word that should hold a menu manager pointer: on USA a value that is no RAM pointer counts as 0 (at the title USA's
+/// [0x1a9054] holds the boot string "...IOPRP255.IMG" where PAL's [0x1a90cc] is 0 [C RAM tdump 520 / 600 / 760]). PAL: `m` unchanged.
+/// [b71 M3] (corrected 2026-11-28: was a test of `m & 0x1ff_ffff` only) The word there is "PR55" = 0x35353250 at fields 520..960
+/// of the boot title [C RAM b70\c\tdump_usa, b71\m\d_ng_usa, `b71\m\m3_words.py`]: masked to 25 bits it is 0x1353250, a "pointer",
+/// so `gate` called the USA title a Pause and the card box's title test failed (the classic root and boxes of build 71's find-out
+/// f71). A pointer is now word aligned, below 32 MB after its segment bits, with a segment the EE uses (kuseg 0, uncached 2 / 3,
+/// kseg0 8, kseg1 0xa).
+#[inline]
+pub fn mgr_word(m: u32) -> u32 {
+	if crate::disc_usa::usa() && !is_ram_ptr(m) { 0 } else { m }
+}
+
+/// [b71 M3] Pure: `m` is a pointer into the EE's 32 MB of RAM above the kernel (see `mgr_word`).
+pub fn is_ram_ptr(m: u32) -> bool {
+	m & 3 == 0 && matches!(m >> 28, 0 | 2 | 3 | 8 | 0xa) && (0x10_0000..0x200_0000).contains(&(m & 0x0fff_ffff))
+}
+
+/// [b71 M] The menu manager word [`MANAGER`] on the disc that runs (`mgr_word`).
+pub fn manager_word(ram: &[u8]) -> u32 {
+	mgr_word(rd(ram, crate::disc_usa::va(MANAGER)))
+}
 pub const TITLE_CURSOR: u32 = 0x1ff6ae8;
 /// The title's state word (= G at the title): 4 once the panels show.
 pub const TITLE_STATE: u32 = 0x1f2840;
@@ -71,8 +106,8 @@ pub struct Facts {
 /// word is not (the title's own manager, 0x1fb8000 at 0x1a8dac [C fg1 0000]), also during the logos: the title's G (= 0x1f2840, no
 /// level's G is there [C fg1 levels 1-12, 22, 24-26]) and the title state word keep it out, so `gate` still sees the title.
 pub fn manager(ram: &[u8], s: &modern_open::Snap) -> u32 {
-	let m = rd(ram, MANAGER);
-	if m != 0 || s.g == TITLE_STATE || rd(ram, TITLE_STATE) == 4 {
+	let m = manager_word(ram);
+	if m != 0 || s.g == title_state_addr(ram) || rd(ram, title_state_addr(ram)) == 4 {
 		m
 	} else {
 		s.manager
@@ -84,7 +119,7 @@ pub fn manager(ram: &[u8], s: &modern_open::Snap) -> u32 {
 /// still the current page (mode word 6; the Save page's two exits set the state word to 1) [C RAM dumps hf1/fo2/dumps_no 830..1300,
 /// dumps_yes 1000..1450]: the modern root stayed drawn over the first ~8 s of the intro.
 pub fn title_state(ram: &[u8]) -> u32 {
-	title_state_of(rd(ram, TITLE_STATE), rd(ram, TITLE_MODE))
+	title_state_of(rd(ram, title_state_addr(ram)), rd(ram, crate::front_copy::addr(crate::disc_usa::va(TITLE_MODE), ram))) // [b58 Q] the copy after Quit Game keeps it 0x10 higher
 }
 
 /// Pure half of `title_state`.
@@ -111,7 +146,13 @@ pub fn gate(page_id: u32, parent: u32, manager: u32, title_state: u32) -> Option
 /// re-points its camera at [C: fg1 0357 RAM dumps, Esc at 300: page 2 / parent 0 from field 302 to 330, the camera's re-point at
 /// 302, the GS's frozen run from 304]: host/freeze.rs holds the world from that field on.
 pub fn pause_up(ram: &[u8]) -> bool {
-	modern_open::snap_now(ram).is_some_and(|s| matches!(gate(s.page_id, rd(ram, s.page + 0xe0), manager(ram, &s), rd(ram, TITLE_STATE)), Some(Kind::Pause)))
+	modern_open::snap_now(ram).is_some_and(|s| matches!(gate(s.page_id, rd(ram, s.page + 0xe0), manager(ram, &s), rd(ram, title_state_addr(ram))), Some(Kind::Pause)))
+}
+
+/// [b71 C] Where the title state word / the title's G is in `ram`: the USA copy of the front end after Quit Game moves it by -0x4000
+/// (0x1f27c0 -> 0x1ee7c0 [C b71\h dumps, front_copy RUNS_USA]); the PAL copy leaves it in place.
+pub fn title_state_addr(ram: &[u8]) -> u32 {
+	crate::front_copy::addr(crate::disc_usa::va(TITLE_STATE), ram)
 }
 
 fn rd(ram: &[u8], a: u32) -> u32 {
@@ -142,7 +183,7 @@ fn rec_ok(ram: &[u8], a: u32) -> bool {
 
 impl Texts {
 	fn anchor_ok(ram: &[u8], a: u32) -> bool {
-		rd(ram, a + 4) == 0xb62 && rd(ram, a + 20) == 0xb63 && rec_ok(ram, a)
+		rd(ram, a + 4) == tid(0xb62) && rd(ram, a + 20) == tid(0xb63) && rec_ok(ram, a) // [b71 M] USA 0x2be7 / 0x2be8
 	}
 
 	/// The text table column of the language word: 0 English, 1 French, 2 German, 3 Spanish, 4 Italian (0 or > 5 = English) [C: boot
@@ -190,6 +231,7 @@ impl Texts {
 
 	/// `get` for long texts (descriptions): reads up to `n` bytes of the record's string.
 	pub fn get_n(&self, ram: &[u8], id: u32, n: usize) -> Option<String> {
+		let id = tid(id); // [b71 M] the pack names PAL ids
 		let a = (0..self.n).map(|k| self.start + 16 * k).find(|&a| rd(ram, a + 4) == id)?;
 		let p = (rd(ram, a) & 0x1ff_ffff) as usize;
 		ram.get(p..(p + n).min(ram.len())).map(decode)
@@ -197,7 +239,7 @@ impl Texts {
 }
 
 fn lang_of(ram: &[u8]) -> u8 {
-	ram.get(LANG_WORD as usize).copied().unwrap_or(0)
+	ram.get(crate::disc_usa::va(LANG_WORD) as usize).copied().unwrap_or(0)
 }
 
 /// [b50 V4] What `Texts::find` remembers between calls (it is called by every page reader on every cache miss).
@@ -218,7 +260,7 @@ const MISS_RECHECK: u32 = 300;
 
 impl Finder {
 	fn key(ram: &[u8]) -> [u32; 4] {
-		[lang_of(ram) as u32, rd(ram, LEVEL), rd(ram, TITLE_STATE), rd(ram, MANAGER)]
+		[lang_of(ram) as u32, rd(ram, crate::disc_usa::va(LEVEL)), rd(ram, title_state_addr(ram)), manager_word(ram)]
 	}
 
 	pub fn find(&mut self, ram: &[u8]) -> Option<Texts> {
@@ -348,6 +390,47 @@ impl Drive {
 	}
 }
 
+/// [b58 M4] The extra Achievements tab (modern_ach.rs `page`, the entry after the game's seven rows) holds the selection.
+static EXTRA_SEL: AtomicBool = AtomicBool::new(false);
+
+/// [b59 M1] Buttons the extra tab's moves ate: kept from the game until they are released (a held arrow is no new press).
+static EATEN: AtomicU16 = AtomicU16::new(0);
+
+/// Pure: (eaten buttons still held, the pad the game gets) from the old eaten set, this field's new mask and the pad.
+pub fn eat_held(eaten: u16, mask: u16, b: u16) -> (u16, u16) {
+	let e = (eaten | mask) & b;
+	(e, b & !e)
+}
+
+/// True while the extra Achievements tab is the selected entry of the pause root (host/screens.rs draws it so).
+pub fn extra_selected() -> bool {
+	EXTRA_SEL.load(Ordering::Relaxed)
+}
+
+/// Pure: the extra tab's selection from the pad's new presses. Returns (selected, open the list, buttons the game must not see).
+/// Down / Right from the last row (cursor `cur` of `rows`) selects it, Up / Left goes back to that row, Cross opens the list,
+/// any other press leaves it. Nothing without the achievements (`avail` false).
+pub fn extra_step(sel: bool, cur: usize, rows: usize, avail: bool, new: u16) -> (bool, bool, u16) {
+	let (up, down, cross) = (UP | LEFT, DOWN | RIGHT, BIT[CROSS]);
+	if !avail {
+		return (false, false, 0);
+	}
+	if !sel {
+		return if rows > 0 && cur + 1 == rows && new & down != 0 { (true, false, down) } else { (false, false, 0) };
+	}
+	if new & up != 0 {
+		(false, false, up)
+	} else if new & cross != 0 {
+		(true, true, cross)
+	} else if new & down != 0 {
+		(true, false, down)
+	} else if new & (BIT[CIRCLE] | BIT[TRIANGLE] | START) != 0 {
+		(false, false, 0)
+	} else {
+		(true, false, 0)
+	}
+}
+
 /// The pause root's pad: Left / Right walk the rows like Up / Down (the tab bar runs across), Circle is kept from the game (a
 /// mouse click is the game's Circle in R&C2's keyboard table; the root ignores it [C handler 0x38a540], this keeps it so).
 pub fn pause_pad(b: u16) -> u16 {
@@ -462,7 +545,7 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	// [PC] The page the menu is on, for the window's hold over retail's short gaps (host/screens_hold.rs); no RAM write.
 	let parent = |p: u32| if p == 0 { 0 } else { rd(ram, p + 0xe4) };
 	// [b45 P3] B13: with the game mode word, so the vendor / Ship Shack / Galactic Map pages are held over short gaps too.
-	let mode = rd(ram, if rd(ram, LEVEL) == 1 { crate::modern_vendor::MODE_L1 } else { crate::modern_vendor::MODE });
+	let mode = rd(ram, if rd(ram, crate::disc_usa::va(LEVEL)) == 1 { crate::disc_usa::va(crate::modern_vendor::MODE_L1) } else { crate::disc_usa::va(crate::modern_vendor::MODE) });
 	crate::host::screens_hold::note(s.as_ref().map_or(0, |s| s.page_id), s.as_ref().map_or(0, |s| parent(rd(ram, s.page + 0xe0))), mgr != 0, mode);
 	if crate::modern_card_box::active() {
 		return None; // [b57 NG] a title dialog is up: its own modern box (modern_card_box.rs) or retail's picture, never a frozen root
@@ -480,15 +563,15 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	let texts = texts(ram, g)?;
 	let (ids, cur): (&[u32], u32) = match kind {
 		Kind::Pause => (&PAUSE_IDS, rd(ram, mgr.wrapping_add(PAUSE_CURSOR_OFF))),
-		Kind::Title => (&TITLE_IDS, rd(ram, TITLE_CURSOR)),
+		Kind::Title => (&TITLE_IDS, rd(ram, crate::disc_usa::va(TITLE_CURSOR))),
 	};
 	let rows = ids.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
 	if cur as usize >= rows.len() {
 		return None;
 	}
-	let level = rd(ram, LEVEL);
+	let level = rd(ram, crate::disc_usa::va(LEVEL));
 	let site = site_id(level).and_then(|id| texts.get(ram, id)).unwrap_or_default();
-	Some(Facts { kind, cur: cur as usize, rows, site, bolts: rd(ram, BOLTS) as i32 })
+	Some(Facts { kind, cur: cur as usize, rows, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32 })
 }
 
 fn texts(ram: &[u8], g: &mut Game) -> Option<Texts> {
@@ -516,6 +599,8 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let Some(f) = f else {
 		*lock(&FACTS) = None;
 		*lock(&QUIT) = Quit::default();
+		EXTRA_SEL.store(false, Ordering::Relaxed);
+		EATEN.store(0, Ordering::Relaxed);
 		(g.drive, g.seq, g.last) = (Drive::default(), SEQ.load(Ordering::Relaxed), b);
 		crate::modern_tabs::root_gone(modern_open::page_id_now(ram).is_some()); // [PC] nav lane
 		return (b, s);
@@ -524,6 +609,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if seq != g.seq {
 		g.seq = seq;
 		if let Some((row, pick, back)) = lock(&REQ).take() {
+			EXTRA_SEL.store(false, Ordering::Relaxed); // [b58 M4] a click on a row takes the selection back
 			g.drive = Drive { target: Some(row), confirm: pick, back, at: cursor_at(ram, f.kind), ..Drive::default() };
 		}
 	}
@@ -533,6 +619,22 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 			g.drive = Drive { target: Some(tab), confirm: true, at: cursor_at(ram, f.kind), direct: true, ..Drive::default() };
 		}
 	}
+	// [b58 M4] The extra Achievements tab under the pause root's seven rows is reached with the arrows too.
+	let b = if f.kind == Kind::Pause && !g.drive.busy() {
+		let (sel, open, mask) = extra_step(EXTRA_SEL.load(Ordering::Relaxed), f.cur, f.rows.len(), rac_engine::achievements::available(), new);
+		EXTRA_SEL.store(sel, Ordering::Relaxed);
+		if open {
+			EXTRA_SEL.store(false, Ordering::Relaxed);
+			crate::ach::open();
+		}
+		let (e, out) = eat_held(EATEN.load(Ordering::Relaxed), mask, b); // [b59 M1] until released
+		EATEN.store(e, Ordering::Relaxed);
+		out
+	} else {
+		EXTRA_SEL.store(false, Ordering::Relaxed);
+		EATEN.store(0, Ordering::Relaxed);
+		b
+	};
 	let mut out = match f.kind {
 		Kind::Pause => pause_pad(b),
 		Kind::Title => {
@@ -562,6 +664,10 @@ fn cursor_at(ram: &[u8], kind: Kind) -> u32 {
 		0
 	}
 }
+
+/// [b71 M] PAL text ids -> the disc that runs.
+#[path = "modern_text_ids.rs"]
+pub mod text_ids;
 
 #[cfg(test)]
 #[path = "modern_screen_tests.rs"]

@@ -151,3 +151,50 @@ fn gadget_group_shapes_skip_the_hole_cell() {
 	assert_eq!(b.cells.len(), 5 + 2 + 3);
 	assert!(b.cells.iter().all(|c| c.0 != (0, 3)));
 }
+
+/// [b72 I] Records 22 / 26 / 39 of an item table at `a` with the name ids `ids` and record 22's price 5000.
+fn put_item_tab(ram: &mut [u8], a: usize, ids: [u16; 3]) {
+	for (r, id) in [22usize, 26, 39].into_iter().zip(ids) {
+		let rec = a + r * 0xe0;
+		ram[rec + 8..rec + 10].copy_from_slice(&id.to_le_bytes());
+	}
+	ram[a + 22 * 0xe0 + 0x80..a + 22 * 0xe0 + 0x84].copy_from_slice(&5000u32.to_le_bytes());
+}
+
+#[test]
+fn item_table_anchors_are_the_running_discs_text_ids() {
+	// USA records hold 0xa78 + 10346 = 0x32e2 etc. [C RAM b71/m/d_pa_usa 3450: table 0x2624f0].
+	let a = 0x10_0000usize;
+	let mut pal = vec![0u8; 0x11_0000];
+	put_item_tab(&mut pal, a, [0xa78, 0xa7a, 0xa96]);
+	let mut usa = vec![0u8; 0x11_0000];
+	put_item_tab(&mut usa, a, [0x32e2, 0x32e4, 0x3300]);
+	assert!(item_tab_ok(&pal, a as u32));
+	assert!(!item_tab_ok(&usa, a as u32));
+	assert_eq!(find_items(&pal), Some(a as u32));
+	crate::disc_usa::tests::as_usa(|| {
+		assert!(item_tab_ok(&usa, a as u32));
+		assert!(!item_tab_ok(&pal, a as u32));
+	});
+}
+
+#[test]
+fn ram_text_looks_an_id_up_as_it_is() {
+	// 0xa50 is in the PAL run 0xa46..0xaa9 (+10346): `Texts::get` moves it on USA (to 0x32ba), `ram_text` does not.
+	for usa in [false, true] {
+		let run = || {
+			let mut ram = vec![0u8; 0x1c_0000];
+			let tid = crate::modern_screen::tid;
+			for (k, (id, s)) in [(tid(0xb62), &b"Weapons"[..]), (tid(0xb63), &b"Gadgets"[..]), (0xa50, &b"Name"[..])].iter().enumerate() {
+				let (r, p) = (0x10_0000 + 16 * k, 0x10_1000 + 0x100 * k);
+				ram[r..r + 4].copy_from_slice(&(p as u32).to_le_bytes());
+				ram[r + 4..r + 8].copy_from_slice(&id.to_le_bytes());
+				ram[p..p + s.len()].copy_from_slice(s);
+			}
+			let t = Texts::find(&ram).expect("table");
+			assert_eq!(ram_text(&ram, &t, 0xa50).as_deref(), Some("Name"));
+			assert_eq!(t.get(&ram, 0xa50).is_none(), usa);
+		};
+		if usa { crate::disc_usa::tests::as_usa(run) } else { run() }
+	}
+}

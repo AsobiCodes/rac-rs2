@@ -86,7 +86,7 @@ fn real_addr(user: *mut c_void, c: &Cpu, addr: u32, len: u32) -> Option<u32> {
 	if !super::window::in_window(addr) {
 		return Some(addr);
 	}
-	super::window::translate(state(user).ntsc, super::native_host::level_word(c), addr, len)
+	super::window::translate_ram(state(user).ntsc, super::native_host::level_word(c), &c.mem.ram, addr, len) // [b58 O]
 }
 
 unsafe extern "C" fn read_cb(user: *mut c_void, addr: u32, out: *mut u8, len: u32) -> i32 {

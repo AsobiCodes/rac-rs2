@@ -357,6 +357,8 @@ pub struct Wall {
 	hw: Vec<u8>,
 	stamps: Vec<(u32, u32, u8)>,
 	vu0d: Vec<u8>,
+	/// [b76 M, review b75 A M-n3] VU0 micro memory (`Mem::vu0m`, 4 KB): written back only when the call changed it (`restore_vu0m`).
+	vu0m: Vec<u8>,
 	diag: Diag,
 }
 
@@ -424,6 +426,23 @@ impl Wall {
 		}
 	}
 
+	/// [b76 M, review b75 A M-n3] VU0 micro memory: the segment test's code never uploads a VU0 program (no MPG / VIF0 kick in it
+	/// [I: none seen; the Diag line reports `vu0m 0`]), but a callee might. Saved like `vu0d`.
+	pub fn save_vu0m(&mut self, vu0m: &[u8]) {
+		self.vu0m.clear();
+		self.vu0m.extend_from_slice(vu0m);
+	}
+
+	/// Writes the saved micro memory back when the call changed it; true = it had (the caller then bumps `Mem::vu0m_gen`, so no
+	/// cache keyed on the program, `skinff` `ok_gen`, keeps what was made from the probe's copy).
+	pub fn restore_vu0m(&self, vu0m: &mut [u8]) -> bool {
+		if vu0m.len() != self.vu0m.len() || *vu0m == self.vu0m[..] {
+			return false;
+		}
+		vu0m.copy_from_slice(&self.vu0m);
+		true
+	}
+
 	/// Bytes the restore set holds (tests, logs).
 	pub fn saved_bytes(&self) -> usize {
 		self.res.len() + self.key.len() + self.slot.len() + self.stack.len() + self.spr.len() + self.hw.len() + self.stamps.len() * 5
@@ -485,6 +504,14 @@ pub fn point_seg_dist(a: V3, b: V3, p: V3) -> f32 {
 pub const DIAG_PROBES: u32 = 300;
 
 /// `RAC2_CAM_DIAG=1` [once].
+/// [b76 M] A probe left something the restore set does not cover and the probe put it back (`cast_once`): logged, first 20 only.
+fn probe_leak(what: &str) {
+	static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+	if N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+		eprintln!("rac2: modcam probe: {what}");
+	}
+}
+
 pub fn diag_on() -> bool {
 	static D: OnceLock<bool> = OnceLock::new();
 	*D.get_or_init(|| std::env::var("RAC2_CAM_DIAG").is_ok_and(|v| v == "1"))
@@ -641,6 +668,11 @@ impl<'a> RetailProbe<'a> {
 			return None;
 		}
 		self.wall.save_vu0(&self.c.mem.vu0d);
+		self.wall.save_vu0m(&self.c.mem.vu0m);
+		// [b76 M, review b75 A M-n3] A stop the call raises (an HLE / syscall stop inside the probe) is the probe's, not the game's.
+		// [b77 K1, review b76 A nit] The whole stop is kept and put back both ways: one the call raises is cleared, a pending game
+		// stop the call cleared (or replaced) comes back.
+		let stop_before = self.c.stop.clone();
 		self.wall.diag.begin(self.c);
 		// From here the clock and the event state are held (see `Clock`): the segment test kicks the SPR DMA, and a pending VIF1/DMA
 		// stop or an interrupt line must not fire inside it.
@@ -673,6 +705,18 @@ impl<'a> RetailProbe<'a> {
 		let wrote = self.wall.diag.on.then(|| self.wall.diag.wrote(self.c));
 		self.wall.restore(&mut self.c.mem.ram, &mut self.c.mem.spr, &mut self.c.mem.hw);
 		self.wall.restore_vu0(&mut self.c.mem.vu0d);
+		if self.wall.restore_vu0m(&mut self.c.mem.vu0m) {
+			self.c.mem.vu0m_changed();
+			probe_leak("VU0 micro memory changed by the call: written back");
+		}
+		if self.c.stop != stop_before {
+			match (&stop_before, self.c.stop.take()) {
+				(None, Some(why)) => probe_leak(&format!("the call stopped the machine ({why}): stop cleared, the game goes on")),
+				(Some(_), now) => probe_leak(&format!("the call changed a pending stop ({now:?}): the game's stop put back")),
+				(None, None) => {}
+			}
+			self.c.stop = stop_before;
+		}
 		regs.restore(self.c);
 		clock.release(self.c);
 		if let Some(w) = wrote {

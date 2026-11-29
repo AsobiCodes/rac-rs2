@@ -765,7 +765,7 @@ impl SunShadow {
 					Some(l) if l < 3 => l as usize,
 					_ => 0,
 				};
-				let tie_in = |i: usize, t: &crate::ties::TieCull| c.touches(t.centre, t.radius) && !seen_out(t.centre, t.radius) && !hidden(t.occ) && !box_out(c, scene.sun_bb.ties.get(i).and_then(|b| b[ilod(i)].as_ref()));
+				let tie_in = |i: usize, t: &crate::ties::TieCull| scene.tie_hid.get(i) != Some(&true) /* [PC] b77 K: hidden by the game */ && c.touches(t.centre, t.radius) && !seen_out(t.centre, t.radius) && !hidden(t.occ) && !box_out(c, scene.sun_bb.ties.get(i).and_then(|b| b[ilod(i)].as_ref()));
 				let ties = omni::ix(scene.tie_cull.len(), pr.map(|r| &r.tie[..])).map(|i| (i, &scene.tie_cull[i])).filter(|(i, t)| tie_in(*i, t)).flat_map(|(i, _)| {
 					let lod = ilod(i);
 					scene.tie_draws[scene.tie_ranges[i][lod].start as usize..scene.tie_ranges[i][lod].end as usize].iter()

@@ -70,6 +70,10 @@ static IN_60: AtomicBool = AtomicBool::new(false);
 
 /// Registers the hooks (before the recompiled table is built). NOT CALLED while the row is hidden; each Hand is inert while Off.
 pub fn register() {
+	// The USA disc (SCUS-97268) runs NTSC from its SYSTEM.CNF already: no PAL flag to undo, no hook.
+	if ee_oracle::ver::rc2_usa() {
+		return;
+	}
 	ee_oracle::rec::register_hand(&HOOKS);
 }
 
@@ -78,6 +82,7 @@ fn wanted() -> bool {
 	static ENV: OnceLock<Option<bool>> = OnceLock::new();
 	ENV.get_or_init(|| std::env::var("RAC2_VIDEO60").ok().map(|v| matches!(v.trim(), "1" | "on")))
 		.unwrap_or(false)
+		&& !ee_oracle::ver::rc2_usa()
 }
 
 /// The PAL flag the boot gives the game for a row value: None = leave the disc's 1 (retail), Some(0) = the NTSC console's value.

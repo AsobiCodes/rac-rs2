@@ -32,7 +32,7 @@ pub fn dying(_state: i32, group: i32) -> bool {
 /// `dying` read from EE RAM (None when the words are out of range).
 pub fn dying_in(ram: &[u8]) -> bool {
 	let rd = |a: u32| ram.get(a as usize..a as usize + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-	matches!((rd(HERO_STATE), rd(HERO_GROUP)), (Some(s), Some(g)) if dying(s, g))
+	matches!((rd(crate::disc_usa::va(HERO_STATE)), rd(crate::disc_usa::va(HERO_GROUP))), (Some(s), Some(g)) if dying(s, g))
 }
 
 #[cfg(test)]

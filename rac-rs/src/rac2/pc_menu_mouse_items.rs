@@ -45,7 +45,7 @@ pub fn cursor(ram: &[u8], page_id: u32, parent_id: u32, manager: u32) -> Option<
 	if page_id != PAGE_ITEMS || parent_id != 2 || manager == 0 {
 		return None;
 	}
-	let m = |o: u32| rd(ram, manager.wrapping_add(CURSOR + o)) as usize;
+	let m = |o: u32| rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(CURSOR) + o)) as usize; // [b71 M] USA -0xb0
 	let (live, col, row, group) = (m(0), m(4), m(8), m(16));
 	if live != 1 || group > 3 || col >= COLS[group] {
 		return None;

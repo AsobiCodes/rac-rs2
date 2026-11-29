@@ -28,7 +28,7 @@ pub(super) fn lib_name() -> &'static str {
 }
 
 /// RAC_OMNI_DLL=path, else the loader library next to the exe.
-fn dll_path() -> Option<PathBuf> {
+pub(super) fn dll_path() -> Option<PathBuf> {
 	if let Some(p) = std::env::var_os("RAC_OMNI_DLL") {
 		return Some(PathBuf::from(p));
 	}

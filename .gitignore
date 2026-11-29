@@ -2,7 +2,9 @@
 /build/
 /player/
 /toolchain/
-/bundled/
+/bundled/*
+!/bundled/omniloader.dll
+!/bundled/omniloader.dll.json
 /Play.cmd
 *.iso
 /oracle/rc2gen/

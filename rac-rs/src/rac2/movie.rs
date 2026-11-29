@@ -25,6 +25,11 @@ use std::sync::{Condvar, Mutex};
 pub const ENTRY: u32 = 0x351140;
 pub const END: u32 = 0x35122c;
 pub const HASH: u64 = 0x8a27_4045_f9b9_034f;
+/// [b70 U2] The same player in the USA boot ELF (SCUS_972.68 v2.00) [C b70/u2/relocs.py: the loose search of the USA boot ELF;
+/// U1's cold rule `ret 34fca0`]: entry, end and the raw FNV of its words (test `disc_usa_tests::movie_player_on_both_discs`).
+pub const ENTRY_USA: u32 = 0x34fca0;
+pub const END_USA: u32 = 0x34fd8c;
+pub const HASH_USA: u64 = 0x8638_a583_b377_a53b;
 
 /// What ends a movie early. Retail's loop (FUN_00351230) reads mode word 0x1a74f8, 0x1a7a90, planet word 0x1a7a78 and the pad
 /// (0x1383a0 held, 0x1383a4 newly pressed). [C]
@@ -104,8 +109,14 @@ impl Request {
 	}
 
 	pub fn movie(&self) -> rac_engine::fmv::Movie {
-		rac_engine::fmv::Movie { lba: self.lba, bytes: self.bytes as u64, fps: 25.0 }
+		rac_engine::fmv::Movie { lba: self.lba, bytes: self.bytes as u64, fps: movie_fps() as f32 }
 	}
+}
+
+/// [b70] The disc's movie picture rate: PAL PSS 25 fps (MPEG frame_rate_code 3), USA 29.97 (code 4, 30000 / 1001)
+/// [C rac2/notes_usa.md, b70 U1 pss_rate.py on both discs' intro movie].
+pub fn movie_fps() -> f64 {
+	if crate::disc_usa::usa() { 30000.0 / 1001.0 } else { 25.0 }
 }
 
 #[derive(Default)]
@@ -130,11 +141,12 @@ fn st() -> std::sync::MutexGuard<'static, State> {
 }
 
 static HOOKS: [ee_oracle::rec::Hand; 1] = [ee_oracle::rec::Hand { entry: ENTRY, end: END, hash: HASH, est: 0, f: movie_call }];
+static HOOKS_USA: [ee_oracle::rec::Hand; 1] = [ee_oracle::rec::Hand { entry: ENTRY_USA, end: END_USA, hash: HASH_USA, est: 0, f: movie_call }];
 
 /// Registers the hooks with the oracle's table (idempotent): the boot copy of the player here, the copies in the level overlays
 /// (movie_overlay.rs, a relocatable hand).
 pub fn register() {
-	ee_oracle::rec::register_hand(&HOOKS);
+	ee_oracle::rec::register_hand(crate::disc_usa::pick(&HOOKS, &HOOKS_USA)); // [b70 U2] the boot copy of the disc that runs
 	crate::movie_overlay::register();
 }
 
@@ -260,7 +272,7 @@ pub fn movie_call(c: &mut Cpu) -> bool {
 }
 
 fn movie_call_in(c: &mut Cpu) -> bool {
-	let skip = rule_override().unwrap_or_else(|| Skip::from_words(c.mem.rd32(0x1a74f8) as i32, c.mem.rd32(0x1a7a90), c.mem.rd32(0x1a7a78) as i32));
+	let skip = rule_override().unwrap_or_else(|| Skip::from_words(c.mem.rd32(crate::disc_usa::va(0x1a74f8)) as i32, c.mem.rd32(crate::disc_usa::va(0x1a7a90)), c.mem.rd32(crate::disc_usa::va(0x1a7a78)) as i32));
 	if intro_skipped(skip, crate::options::intro_skip()) {
 		// [PC] Skip intro (`intro=skip`, parity row 58): the boot logos report "skipped" (v0 1) without playing, as when no window
 		// services movies; the game then goes on to the title as after a skip.
@@ -277,7 +289,7 @@ fn movie_call_in(c: &mut Cpu) -> bool {
 		c.s(2, v0);
 		return true;
 	}
-	let r = Request { lba: c.g(4) as u32, bytes: c.g(5) as u32, track: c.g(8) as u8, flag: c.g(9) as u32, skip, subs: c.mem.rd32(0x1b888c) };
+	let r = Request { lba: c.g(4) as u32, bytes: c.g(5) as u32, track: c.g(8) as u8, flag: c.g(9) as u32, skip, subs: c.mem.rd32(crate::disc_usa::va(0x1b888c)) };
 	let mut v0 = 1;
 	if std::env::var_os("RAC2_LOG").is_some() {
 		eprintln!("rac2-play: movie hook: field {} entry {:08x} ra {:08x} sp {:08x} lba {} serviced {} rust stack at {:p}", ee_oracle::cold::FIELD.load(std::sync::atomic::Ordering::Relaxed), c.pc, c.g(31), c.g(29), r.lba, st().serviced, &v0);
@@ -307,8 +319,8 @@ fn subs_of(c: &mut Cpu, base: u32) -> Option<crate::movie_subs::Script> {
 	if base == 0 {
 		return None;
 	}
-	let (lang, on, wide) = (c.mem.rd8(LANG) as u32, c.mem.rd8(SUBS_ON) != 0, c.mem.rd8(WIDE) != 0);
-	let screen_h = c.mem.rd32(SCREEN_H) as i32;
+	let (lang, on, wide) = (c.mem.rd8(crate::disc_usa::va(LANG)) as u32, c.mem.rd8(crate::disc_usa::va(SUBS_ON)) != 0, c.mem.rd8(crate::disc_usa::va(WIDE)) != 0);
+	let screen_h = c.mem.rd32(crate::disc_usa::va(SCREEN_H)) as i32;
 	let s = crate::movie_subs::read(&c.mem.ram, base, lang, on, wide, screen_h);
 	eprintln!("rac2-play: movie subtitles: {} lines (language word {lang}, Subtitles {})", s.lines.len(), if on { "on" } else { "off" });
 	// Every line's display-frame window (count from the movie's start; movie frame ~ count * 25 / field rate + 1).

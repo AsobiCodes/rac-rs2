@@ -507,6 +507,8 @@ pub struct Cam {
 	cold: bool,
 	/// The field of the last seed since `reset` (`seeded`).
 	seeded: Option<u32>,
+	/// [b75 M] The inputs of this field's wall test (pivot, yaw, written pitch, boom goal; `boom_at`), None when `boom` did not run.
+	at: Option<(V3, f32, f32, f32)>,
 }
 
 impl Cam {
@@ -541,6 +543,7 @@ impl Cam {
 			age: 0,
 			cold: false,
 			seeded: None,
+			at: None,
 		}
 	}
 
@@ -629,10 +632,16 @@ impl Cam {
 	pub fn trace(&self) -> [f32; 3] {
 		self.tr
 	}
+	/// [b75 M] This field's wall test inputs (pivot, yaw, written pitch, boom goal) for the late look's wall planes
+	/// (`late_look::walls_of`); None = the boom did not run this field.
+	pub fn boom_at(&self) -> Option<(V3, f32, f32, f32)> {
+		self.at
+	}
 
 	/// One field. `Some(pose)` = write it into the camera record; `None` = leave retail's pose.
 	pub fn step(&mut self, i: &PoseIn, p: &mut dyn Probe) -> Option<Pose> {
 		self.field = i.field;
+		self.at = None;
 		let jumped = self.seen && len3(sub(i.hero, self.hero_last)) > JUMP;
 		self.seen = true;
 		self.hero_last = i.hero;
@@ -1024,6 +1033,7 @@ impl Cam {
 			(self.len + RELEASE).min(safe)
 		};
 		self.tr = [base, safe, rise_goal];
+		self.at = Some((pivot, yaw, pitch, goal_len));
 		let e = fr.eye(pivot, yaw, pitch, self.len);
 		// After a seed the rows start on retail's view and fade to the orbit's (`modcam_look.rs`); the eye is the orbit's.
 		let (ry, rp) = self.look.apply(yaw, pitch);

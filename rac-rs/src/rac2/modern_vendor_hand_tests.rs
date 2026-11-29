@@ -149,3 +149,12 @@ fn no_request_no_change() {
 	assert!(!tick(&mut a.cpu));
 	assert!(a.cpu.mem.ram == before, "no request: no RAM write");
 }
+
+#[test]
+fn checks_follow_the_disc_text_ids() {
+	assert_eq!(checks_with(|id| id)[1], (0x618, 0x2404_0bdc));
+	assert_eq!(checks_with(|id| id)[2], (0x818, 0x2404_0bdd));
+	// USA: 0xbdc -> 0x2c61, 0xbdd -> 0x2c62 [C handoff_V finding 1]
+	let u = checks_with(|id| id + 0x2c61 - 0xbdc);
+	assert_eq!((u[1], u[2]), ((0x618, 0x2404_2c61), (0x818, 0x2404_2c62)));
+}

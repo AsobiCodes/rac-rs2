@@ -1019,7 +1019,7 @@ impl Gpu {
         v.copy_from_slice(bytemuck::cast_slice(&self.rb.slice(..).get_mapped_range().ok()?));
         self.rb.unmap();
         if let (Some((w, rows, sl)), Some(rbh)) = (hdn, self.hd_rb.as_ref()) {
-            let px: Vec<[u8; 4]> = bytemuck::cast_slice(&sl.get_mapped_range().ok()?).to_vec();
+            let px: Vec<[u8; 4]> = crate::gscap::hd_buf(bytemuck::cast_slice(&sl.get_mapped_range().ok()?)); // [b56 P2] a reused buffer when the host gave one back
             rbh.unmap();
             self.hd_out = Some((w, rows, px));
         }
@@ -1041,7 +1041,7 @@ impl Gpu {
         v.copy_from_slice(bytemuck::cast_slice(&self.rb.slice(..).get_mapped_range().ok()?));
         self.rb.unmap();
         if let (Some((w, rows)), Some(rbh)) = (hd, self.hd_rb.as_ref()) {
-            let px: Vec<[u8; 4]> = bytemuck::cast_slice(&rbh.slice(0..w as u64 * rows as u64 * 4).get_mapped_range().ok()?).to_vec();
+            let px: Vec<[u8; 4]> = crate::gscap::hd_buf(bytemuck::cast_slice(&rbh.slice(0..w as u64 * rows as u64 * 4).get_mapped_range().ok()?)); // [b56 P2]
             rbh.unmap();
             self.hd_out = Some((w, rows, px));
         }
@@ -1290,7 +1290,7 @@ impl Gs {
             }
             let px = g.submit(Some((2, STAGE as u64 * PLANE))).unwrap_or_default();
             o.px = bytemuck::allocation::cast_vec(px);
-            o.hd = g.hd_out.take().map(|(w, rows, rgba)| Hd { w, rows, rgba });
+            o.hd = g.hd_out.take().map(|(w, rows, rgba)| Hd { w, rows, rgba, seq: 0 });
             if let Some(h) = &o.hd {
                 static SHOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
                 if SHOWN.swap(h.w << 16 | h.rows, std::sync::atomic::Ordering::Relaxed) != h.w << 16 | h.rows {
@@ -1315,7 +1315,7 @@ impl Gs {
         let hd = g.hd_out.take();
         let Some((tag, mut o)) = self.pend_o.take() else { return };
         o.px = bytemuck::allocation::cast_vec(px);
-        o.hd = hd.map(|(w, rows, rgba)| Hd { w, rows, rgba });
+        o.hd = hd.map(|(w, rows, rgba)| Hd { w, rows, rgba, seq: 0 });
         if let Some(h) = &o.hd {
             static SHOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
             if SHOWN.swap(h.w << 16 | h.rows, std::sync::atomic::Ordering::Relaxed) != h.w << 16 | h.rows {

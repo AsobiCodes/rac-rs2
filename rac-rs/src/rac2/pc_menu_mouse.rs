@@ -54,7 +54,7 @@ pub fn list_of(ram: &[u8], page_id: u32, depth: u32, manager: u32) -> Option<Lis
 	if !LIST_PAGES.contains(&page_id) || depth > 1 || manager == 0 {
 		return None;
 	}
-	let l = manager.wrapping_add(LIST_OFF);
+	let l = manager.wrapping_add(crate::modern_screen::mgr_off(LIST_OFF)); // [b71 M] USA 0x3c160
 	let n = row_ids(ram, rd(ram, l + 0x310 + 4 * depth))?.len();
 	let cur = rd(ram, l + 0x1b8 + 4 * depth) as usize;
 	(cur < n).then_some(List { cur: cur as u8, n: n as u8 })

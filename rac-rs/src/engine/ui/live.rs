@@ -20,6 +20,24 @@ static ANY_WITHDRAWN: AtomicBool = AtomicBool::new(false);
 /// Row notes found out at run time (`set_note`).
 static NOTES: Mutex<Vec<(&'static str, &'static super::T5)>> = Mutex::new(Vec::new());
 
+/// [b59 M] Rows shown dimmed: they have no effect right now, keep their value and cannot be changed (`set_dim`).
+static DIM: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// Row `id` is dimmed from now on (`on`) or normal again. Default: no row is dim (R&C1's pictures stay as they are).
+pub fn set_dim(id: &'static str, on: bool) {
+	let mut d = DIM.lock().unwrap_or_else(|e| e.into_inner());
+	d.retain(|e| *e != id);
+	if on {
+		d.push(id);
+	}
+}
+
+/// Whether row `id` is dimmed (ui/screen.rs draws its label dim; model_edit.rs `put` refuses to change it).
+pub fn dim(id: &str) -> bool {
+	let d = DIM.lock().unwrap_or_else(|e| e.into_inner());
+	!d.is_empty() && d.contains(&id)
+}
+
 /// Value `v` of row `id` is offered from now on (`on`) or withdrawn (not offered: skipped, read as the row's default).
 pub fn offer(id: &'static str, v: i32, on: bool) {
 	let mut w = WITHDRAWN.lock().unwrap_or_else(|e| e.into_inner());
@@ -118,6 +136,16 @@ mod tests {
 		let _ = get("live watched row", 0);
 		assert!(seen("live watched row"));
 		assert!(!seen("live watched row"), "cleared by the first call");
+	}
+
+	#[test]
+	fn a_row_can_be_dimmed_and_normal_again() {
+		assert!(!dim("live dim row"));
+		set_dim("live dim row", true);
+		set_dim("live dim row", true);
+		assert!(dim("live dim row") && !dim("live other row"));
+		set_dim("live dim row", false);
+		assert!(!dim("live dim row"));
 	}
 
 	#[test]
