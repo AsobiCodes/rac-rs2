@@ -3,6 +3,8 @@
 //! with the pack, in the game's languages (`LANGS`, five today); the engine only picks one. Tables are `'static`.
 
 pub const LANGS: usize = 5;
+/// Command and live label index for restoring an ActionBind row on its selected device.
+pub const BIND_DEFAULT: i32 = 4;
 /// One text in the five languages of the game (index = the game's language number).
 pub type T5 = [&'static str; LANGS];
 
@@ -46,6 +48,9 @@ pub enum RowKind {
 	/// its own. Enter / click / Right report `Change { value: 1 }` (capture slot 1), Left `2` (capture slot 2), Reset (Backspace) `3`
 	/// (clear); the pack acts on it and its `get` keeps answering 0.
 	Bind,
+	/// Two editable slots. Like Bind, with a separate live default label and per-action reset command.
+	/// Shift+Backspace clears the last occupied slot.
+	ActionBind,
 }
 
 /// A row is inert while the value of row `row` is below `min` (decision 1: "Needs Enhanced lighting"), or while row `row` is inert
@@ -266,7 +271,7 @@ fn value_ok(r: &UiRow, v: i32) -> bool {
 		RowKind::Toggle => v == 0 || v == 1,
 		RowKind::Slider { min, max, .. } => v >= min && v <= max,
 		RowKind::Preset => false,
-		RowKind::Bind => (0..=3).contains(&v),
+		RowKind::Bind | RowKind::ActionBind => (0..=3).contains(&v),
 	}
 }
 

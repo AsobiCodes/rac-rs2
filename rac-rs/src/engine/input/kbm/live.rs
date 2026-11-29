@@ -186,6 +186,20 @@ pub fn clear_pad(action: usize, slot: usize) -> bool {
 	})
 }
 
+/// Restore both slots of just this action on the selected device.
+pub fn reset_action(action: usize, controller: bool) {
+	live(|l| {
+		let Some(a) = l.t().actions.get(action).filter(|_| action < MAX_ACTIONS) else { return };
+		if controller {
+			if !a.pad_ok { return; }
+			l.b().1[action] = a.pad_defaults;
+		} else {
+			l.b().0[action] = a.defaults.map(|d| d.map(Input::norm));
+		}
+		l.dirty = true;
+	});
+}
+
 pub fn reset_kbm() {
 	live(|l| {
 		let t = l.t();
@@ -255,11 +269,21 @@ pub fn capture_ended() -> bool {
 /// started the capture never binds itself), `phys` the controller buttons that went down. Binds the first capturable one; Esc or the
 /// time limit ends it without a binding.
 pub fn capture_poll(fresh: &[Input], phys: u32) {
+	poll(fresh, phys, false);
+}
+
+/// The host tracked the physical buttons even before capture opened. A new edge on its first poll is intentional.
+pub fn capture_pad_edges(phys: u32) {
+	poll(&[], phys, true);
+}
+
+fn poll(fresh: &[Input], phys: u32, tracked: bool) {
 	live(|l| {
 		if l.cap == Cap::Idle {
 			return;
 		}
-		l.fields += 1;
+		// A window poll is not a game field. Hosts supplying tracked edges time out capture on their own clock.
+		if !tracked { l.fields += 1; }
 		let esc = fresh.contains(&Input::Key(winit::keyboard::KeyCode::Escape));
 		let done = if esc || l.fields > CAP_FIELDS {
 			true
@@ -268,7 +292,7 @@ pub fn capture_poll(fresh: &[Input], phys: u32) {
 				Cap::Kbm(a, s) => fresh.iter().copied().find(|&i| capturable(i)).map(|i| l.assign(a, s, i)).is_some(),
 				// The first poll after the begin is skipped: the press that opened the capture (a pad's Cross on the Controls page) can still
 				// look fresh to the poll that follows the begin (the begin and the poll run on different threads).
-				Cap::Pad(a, s) => l.fields > 1 && (0..NP).find(|&p| phys & PHYS[p].1 != 0).map(|p| l.assign_pad(a, s, p)).is_some(),
+				Cap::Pad(a, s) => (tracked || l.fields > 1) && (0..NP).find(|&p| phys & PHYS[p].1 != 0).map(|p| l.assign_pad(a, s, p)).is_some(),
 				Cap::Idle => false,
 			}
 		};

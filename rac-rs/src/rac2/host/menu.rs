@@ -21,7 +21,7 @@ pub(super) fn step(g: &mut Gpu, world: bool) {
 		return;
 	}
 	// The game thread's pad of the newest field (the player's, or a replay's): the page reads it like the game would.
-	let (b, s) = modern_open::page_pad(); // [b46 U6] the real controller only in a played session
+	let (b, s) = if rac_engine::input::kbm::capturing() { (0, [0x80; 4]) } else { modern_open::page_pad() };
 	let pad = Some(menu_host::pad_sample(b, s));
 	if !was_open {
 		// A request while the UI pipes are refused opens nothing: the retail Camera page is the fallback (the door is shut then too).

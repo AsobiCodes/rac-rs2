@@ -12,7 +12,7 @@ impl Model {
 			RowKind::Toggle => v == 0 || v == 1,
 			RowKind::Slider { min, max, .. } => v >= min && v <= max,
 			RowKind::Preset => false,
-			RowKind::Bind => (0..=3).contains(&v),
+			RowKind::Bind | RowKind::ActionBind => (0..=3).contains(&v),
 		}
 	}
 
@@ -51,7 +51,7 @@ impl Model {
 				}
 			}
 			RowKind::Toggle => self.set_value(i, 1 - v),
-			RowKind::Bind => self.fire(i, if dir > 0 { 1 } else { 2 }),
+			RowKind::Bind | RowKind::ActionBind => self.fire(i, if dir > 0 { 1 } else { 2 }),
 			RowKind::Slider { min, max, step, .. } => self.set_value(i, (v + dir.signum() * step.max(1)).clamp(min, max.max(min))),
 			RowKind::Preset => {
 				let n = self.menu.presets.len() as i32;
@@ -67,7 +67,7 @@ impl Model {
 	}
 
 	/// [PC] A Bind row reports `v` (1 capture slot 1, 2 capture slot 2, 3 clear) without keeping it: the row's value stays 0.
-	fn fire(&mut self, i: usize, v: i32) {
+	pub(super) fn fire(&mut self, i: usize, v: i32) {
 		self.changes.push(Change { id: self.rows[i].row.id, value: v });
 		self.sound(UiSound::Select);
 	}
@@ -88,6 +88,8 @@ impl Model {
 		let Some(r) = self.rows.get(self.focus).map(|r| r.row) else { return };
 		if r.kind == RowKind::Preset {
 			self.apply_preset(self.menu.preset_reset);
+		} else if r.kind == RowKind::ActionBind {
+			self.fire(self.focus, super::rows::BIND_DEFAULT);
 		} else if r.kind == RowKind::Bind {
 			self.fire(self.focus, 3);
 		} else {
@@ -218,6 +220,7 @@ impl Model {
 			RowKind::Slider { unit, .. } => format!("{v}{unit}"),
 			RowKind::Preset => self.preset_name(self.preset_index()),
 			RowKind::Bind => super::live::get(r.id, 0).unwrap_or_default(),
+			RowKind::ActionBind => super::live::get(r.id, v).unwrap_or_default(),
 		}
 	}
 
@@ -235,6 +238,7 @@ impl Model {
 	pub fn default_text(&self, i: usize) -> String {
 		match self.rows.get(i).map(|r| r.row) {
 			Some(r) if r.kind == RowKind::Preset => self.preset_name(Some(self.menu.preset_reset)),
+			Some(r) if r.kind == RowKind::ActionBind => self.text_of(i, super::rows::BIND_DEFAULT),
 			Some(r) => self.text_of(i, r.def),
 			None => String::new(),
 		}

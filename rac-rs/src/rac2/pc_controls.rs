@@ -1,14 +1,15 @@
 //! [PC] R&C2's Controls tab (parity row 43, lane inp; R&C1 `modern_menu/pause_keys.rs` for the idea): one row per action of R&C2's
 //! table (`kbm_table.rs ACTIONS`), the value text is the binding ("Space / G", "LMB / G", "-" for an empty slot). Enter, a click or
-//! Right on a row captures its first slot, Left the second one, Backspace (or the pad's Square) clears the last used slot; the row
+//! Right on a row captures its first slot, Left the second one, Shift+Backspace clears the last used slot; the row
 //! "Reset keyboard and mouse" puts every default back. A capture takes the next key, mouse button (left, right, middle, the two
-//! side buttons) or wheel notch (`event`, window thread); Esc, or 8 seconds of nothing, cancels it. Rows are `RowKind::Bind`
-//! (engine/ui): the engine reports 1 / 2 / 3 through `Pack::ui` `set` (`act`), `get` answers 0 and `value` keeps the text fresh.
+//! side buttons) or wheel notch (`event`, window thread); Esc, or 8 seconds of nothing, cancels it. Action rows are `RowKind::ActionBind`
+//! (engine/ui): the engine reports capture / clear / reset commands through `Pack::ui` `set` (`act`), `get` answers 0 and `value` keeps the text fresh.
 //! Changes are saved by `tick` (every redraw) as the options file's `kbm=` line (engine `kbm::take_changes`); the old `keys=` and
 //! `pad=` lines are dropped then, since `kbm=` / `gamepad=` replace them. The wheel: a notch bound to an action presses it for
 //! the tap latch's TAP_FIELDS fields (`note_wheel` -> pc_taps.rs, host.rs `poll_input`; [b46 W6] C5: was a 70 ms window).
 use crate::modern_rows::row;
 use rac_engine::input::kbm::{self, names, Cap, Input, Mouse, Wheel};
+use rac_engine::ui::rows::BIND_DEFAULT;
 use rac_engine::ui::{live, Cost, RowKind, UiRow, T5};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -29,11 +30,11 @@ const REFUSED: T5 = [
 	"Pausa deve mantenere un tasto o pulsante",
 ];
 const DESC: T5 = [
-	"Enter or click: set the first key or mouse button. Left: set the second one. Backspace: clear it. Esc cancels.",
-	"Entr\u{e9}e ou clic : premi\u{e8}re touche ou bouton souris. Gauche : la deuxi\u{e8}me. Retour arri\u{e8}re : effacer. \u{c9}chap annule.",
-	"Enter oder Klick: erste Taste oder Maustaste. Links: die zweite. R\u{fc}cktaste: l\u{f6}schen. Esc bricht ab.",
-	"Intro o clic: primera tecla o bot\u{f3}n del rat\u{f3}n. Izquierda: la segunda. Retroceso: borrar. Esc cancela.",
-	"Invio o clic: primo tasto o pulsante del mouse. Sinistra: il secondo. Backspace: cancella. Esc annulla.",
+	"Confirm or Enter selects slot 1. Left selects slot 2. Press a button on the selected device. Square (Xbox X) or Backspace resets. Shift+Backspace clears. Esc cancels.",
+	"Valider ou Entrée : case 1. Gauche : case 2. Appuyez sur un bouton de manette, une touche ou un bouton de souris selon la vue. Carré (Xbox X) / Retour arrière : rétablir. Maj+Retour arrière : effacer. Échap : annuler.",
+	"Bestätigen oder Eingabe: Platz 1. Links: Platz 2. Je nach Ansicht Controllerknopf, Taste oder Maustaste drücken. Quadrat (Xbox X) / Rücktaste: zurücksetzen. Umschalt+Rücktaste: löschen. Esc: abbrechen.",
+	"Confirmar o Intro: espacio 1. Izquierda: espacio 2. Pulsa un botón del mando, una tecla o un botón del ratón según la vista. Cuadrado (Xbox X) / Retroceso: restaurar. Mayús+Retroceso: borrar. Esc: cancelar.",
+	"Conferma o Invio: slot 1. Sinistra: slot 2. Premi un pulsante del controller, un tasto o un pulsante del mouse secondo la vista. Quadrato (Xbox X) / Backspace: ripristina. Maiusc+Backspace: cancella. Esc: annulla.",
 ];
 const RESET_LABEL: T5 = ["Reset keyboard and mouse", "R\u{e9}initialiser clavier et souris", "Tastatur und Maus zur\u{fc}cksetzen", "Restaurar teclado y rat\u{f3}n", "Ripristina tastiera e mouse"];
 const RESET_DESC: T5 = [
@@ -81,7 +82,7 @@ pub static LABELS: [T5; 28] = [
 ];
 
 const fn bind(id: &'static str, i: usize) -> UiRow {
-	row(id, RowKind::Bind, LABELS[i], DESC, &[], 0, Cost::None, None)
+	row(id, RowKind::ActionBind, LABELS[i], DESC, &[], 0, Cost::None, None)
 }
 
 pub static ACTIONS: [UiRow; 12] = [
@@ -141,9 +142,22 @@ pub fn text(a: usize) -> String {
 	if STATE.lock().unwrap_or_else(|e| e.into_inner()).refused.is_some_and(|(x, t)| x == a && t.elapsed() < Duration::from_millis(2500)) {
 		return REFUSED[l.min(4)].to_string();
 	}
-	let b = kbm::binds();
+	key_slots(kbm::binds().0[a])
+}
+
+fn default_text(a: usize) -> String {
+	let def = &kbm::table().actions[a];
+	if crate::pad_binds::view_pad() {
+		if !def.pad_ok { return crate::pad_binds::KEYBOARD_ONLY[lang()].into(); }
+		crate::pad_binds::slots(def.pad_defaults)
+	} else {
+		key_slots(def.defaults.map(|d| d.map(Input::norm)))
+	}
+}
+
+fn key_slots(pair: [Option<Input>; 2]) -> String {
 	let n = |i: Option<Input>| i.map_or("-".to_string(), names::short_name);
-	format!("{} / {}", n(b.0[a][0]), n(b.0[a][1]))
+	format!("{} / {}", n(pair[0]), n(pair[1]))
 }
 
 /// `Pack::ui` `get` for a Bind row: refreshes the row's text, the value is always 0.
@@ -152,10 +166,15 @@ pub fn value(id: &str) -> Option<i32> {
 		return Some(crate::pad_binds::view_pad() as i32); // [b45 P6] C16
 	}
 	let r = crate::modern_menu::menu().find(id)?;
-	if r.kind != RowKind::Bind {
+	if !matches!(r.kind, RowKind::Bind | RowKind::ActionBind) {
 		return None;
 	}
-	live::set(r.id, 0, action_of(id).map_or_else(String::new, text));
+	if let Some(a) = action_of(id) {
+		live::set(r.id, 0, text(a));
+		live::set(r.id, BIND_DEFAULT, default_text(a));
+	} else {
+		live::set(r.id, 0, String::new());
+	}
 	Some(0)
 }
 
@@ -178,6 +197,11 @@ pub fn act(id: &str, v: i32) -> bool {
 		return true;
 	}
 	let Some(a) = action_of(id) else { return false };
+	if v == BIND_DEFAULT {
+		kbm::reset_action(a, crate::pad_binds::view_pad());
+		STATE.lock().unwrap_or_else(|e| e.into_inner()).refused = None;
+		return true;
+	}
 	if crate::pad_binds::view_pad() {
 		if crate::pad_binds::act(a, v) == Some(true) {
 			STATE.lock().unwrap_or_else(|e| e.into_inner()).refused = Some((a, Instant::now()));
@@ -241,7 +265,11 @@ pub fn event(ev: &WindowEvent) -> bool {
 	}
 	match pressed(ev) {
 		Some(i) => {
-			kbm::capture_poll(&[i], 0);
+			if matches!(kbm::capture_state(), Cap::Pad(..)) {
+				if i == Input::Key(winit::keyboard::KeyCode::Escape) { kbm::capture_cancel(); }
+			} else {
+				kbm::capture_poll(&[i], 0);
+			}
 			true
 		}
 		None => matches!(ev, WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed),
@@ -250,12 +278,7 @@ pub fn event(ev: &WindowEvent) -> bool {
 
 /// Window thread, every redraw: the capture's time limit and the save of a changed binding.
 pub fn tick() {
-	if kbm::capturing() {
-		let late = STATE.lock().unwrap_or_else(|e| e.into_inner()).cap_since.is_some_and(|t| t.elapsed() > Duration::from_secs(CAPTURE_SECS));
-		if late {
-			kbm::capture_cancel();
-		}
-	}
+	expire_capture(Instant::now());
 	if let Some((k, g)) = kbm::take_changes() {
 		let r = crate::options::change(|o| {
 			o.extra_set("kbm", k);
@@ -265,6 +288,15 @@ pub fn tick() {
 		});
 		if let Err(e) = r {
 			eprintln!("rac2: PC options: cannot save the key bindings: {e}");
+		}
+	}
+}
+
+pub(super) fn expire_capture(now: Instant) {
+	if kbm::capturing() {
+		let late = STATE.lock().unwrap_or_else(|e| e.into_inner()).cap_since.is_some_and(|t| now.saturating_duration_since(t) >= Duration::from_secs(CAPTURE_SECS));
+		if late {
+			kbm::capture_cancel();
 		}
 	}
 }
@@ -300,13 +332,15 @@ mod tests {
 
 	#[test]
 	fn every_row_names_an_action_and_the_labels_match() {
+		let _guard = crate::pad_binds::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		let _ = crate::options::get();
 		rac_engine::input::kbm::ensure_table(&crate::kbm_table::TABLE);
 		let t = kbm::table();
 		let rows = ACTIONS.iter().chain(&DPAD).chain(&MOVE).chain(&CAMERA).chain(&PC);
 		let mut n = 0;
 		for r in rows {
 			assert!(action_of(r.id).is_some(), "{} names no action of the table", r.id);
-			assert_eq!(r.kind, RowKind::Bind);
+			assert_eq!(r.kind, RowKind::ActionBind);
 			n += 1;
 		}
 		assert_eq!(n, t.actions.len(), "one row per action");
@@ -315,6 +349,8 @@ mod tests {
 
 	#[test]
 	fn a_captured_key_rebinds_the_action_and_is_saved_as_the_kbm_line() {
+		let _guard = crate::pad_binds::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+		let _ = crate::options::get();
 		rac_engine::input::kbm::ensure_table(&crate::kbm_table::TABLE);
 		kbm::reset_kbm();
 		let _ = kbm::take_changes();

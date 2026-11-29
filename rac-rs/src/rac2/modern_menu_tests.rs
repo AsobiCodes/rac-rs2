@@ -25,7 +25,7 @@ fn every_row_has_a_value_and_its_default_on_a_new_file() {
 	for (_, _, r) in menu().rows() {
 		// aspect: an engine static other tests move (aspect_box::current).
 		// upscaler / upscale_q: engine statics too (upscale_choice; modern_rows_upscale.rs and the engine's own tests).
-		if r.kind == rac_engine::ui::RowKind::Preset || r.kind == rac_engine::ui::RowKind::Bind || engine_static(r.id) || host_view(r.id) {
+		if r.kind == rac_engine::ui::RowKind::Preset || matches!(r.kind, rac_engine::ui::RowKind::Bind | rac_engine::ui::RowKind::ActionBind) || engine_static(r.id) || host_view(r.id) {
 			continue;
 		}
 		assert_eq!(value(&o, r.id), Some(r.def), "row {} on an empty file", r.id);
@@ -62,7 +62,7 @@ fn every_value_of_every_row_round_trips_through_the_file() {
 			rac_engine::ui::RowKind::Choice => (0..r.values.len() as i32).collect(),
 			rac_engine::ui::RowKind::Toggle => vec![0, 1],
 			rac_engine::ui::RowKind::Slider { min, max, step, .. } => (min..=max).step_by(step as usize).collect(),
-			rac_engine::ui::RowKind::Preset | rac_engine::ui::RowKind::Bind => continue,
+			rac_engine::ui::RowKind::Preset | rac_engine::ui::RowKind::Bind | rac_engine::ui::RowKind::ActionBind => continue,
 		};
 		if mods_tab(r.id) {
 			continue; // [b56 R] the launcher's active.txt (modern_rows_game.rs tests), not the options file
