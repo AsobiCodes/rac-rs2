@@ -75,7 +75,7 @@ fn control(m: &Model, i: usize) -> Control {
 		}
 		RowKind::Toggle => Control::Toggle { value: m.value_text(i), on: v != 0 },
 		// [PC] A key-binding row: the binding as text, no arrows (one value).
-		RowKind::Bind => Control::Choice { value: m.value_text(i), index: 0, count: 1 },
+		RowKind::Bind | RowKind::ActionBind => Control::Choice { value: m.value_text(i), index: 0, count: 1 },
 		RowKind::Slider { .. } => Control::Slider { value: m.value_text(i), t: m.slider_pos(i) },
 		RowKind::Preset => {
 			let cur = m.preset_index();

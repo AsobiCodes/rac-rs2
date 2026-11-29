@@ -95,6 +95,13 @@ impl Ui {
 		}
 		self.held.push(src);
 		self.model.device = Device::Keyboard;
+		if k == UiKey::Backspace && self.shift {
+			self.apply_hover();
+			if !self.model.peek && self.model.rows.get(self.model.focus).is_some_and(|r| r.row.kind == super::rows::RowKind::ActionBind) {
+				self.model.fire(self.model.focus, 3);
+				return Outcome::Stay;
+			}
+		}
 		match key_action(k, self.shift) {
 			Some(a) => self.press(src, a, now),
 			None => Outcome::Stay,
@@ -107,6 +114,10 @@ impl Ui {
 		let mask = pad_mask(p);
 		let (down, up) = (mask & !self.pad_mask, self.pad_mask & !mask);
 		self.pad_mask = mask;
+		if self.binding_requested() {
+			self.rep.clear();
+			return Outcome::Stay;
+		}
 		let mut out = Outcome::Stay;
 		for (bit, action) in PAD_ACTIONS {
 			let src = 1000 + bit.trailing_zeros();
@@ -116,6 +127,10 @@ impl Ui {
 			if down & bit != 0 {
 				self.model.device = Device::Pad;
 				out = merge(out, self.press(src, action, now));
+				if self.binding_requested() {
+					self.rep.clear();
+					break; // other edges in this opening chord belong to the capture
+				}
 			}
 		}
 		out
@@ -125,6 +140,14 @@ impl Ui {
 	/// opened it) must not Confirm the first row, so the host primes the held mask with this before the first `pad` call.
 	pub fn hold_pad(&mut self, p: PadSample) {
 		self.pad_mask = pad_mask(p);
+	}
+
+	fn opens_binding(&self, c: &Change) -> bool {
+		matches!(c.value, 1 | 2) && self.model.menu.find(c.id).is_some_and(|r| r.kind == super::rows::RowKind::ActionBind)
+	}
+
+	fn binding_requested(&self) -> bool {
+		self.model.changes.last().is_some_and(|c| self.opens_binding(c))
 	}
 
 	fn press(&mut self, src: u32, a: Action, now: u64) -> Outcome {
@@ -137,6 +160,7 @@ impl Ui {
 		self.model.now = now;
 		self.apply_hover();
 		let mut out = Outcome::Stay;
+		if self.binding_requested() { self.rep.clear(); }
 		for a in self.rep.poll(now) {
 			out = merge(out, self.act(a));
 		}
@@ -259,6 +283,11 @@ impl Ui {
 		for c in self.take_changes() {
 			if let Some(p) = pack.ui {
 				(p.set)(c.id, c.value);
+				if self.opens_binding(&c) && crate::input::kbm::capturing() {
+					// Capture owns the opener through release, even if no frame sees that release.
+					self.pad_mask = 0;
+					self.rep.clear();
+				}
 			}
 		}
 		for s in self.take_sounds() {

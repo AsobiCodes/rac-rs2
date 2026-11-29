@@ -129,6 +129,7 @@ struct App {
 	gs: Arc<GsPipe>,
 	shared: Arc<Shared>,
 	held: HashSet<KeyCode>,
+	capture_pad: crate::pad_binds::CapturePad,
 	/// Left, middle, right button (Circle, Triangle, R2: the strafe aim, in every camera mode).
 	mouse: [bool; 5],
 	/// The window has the keyboard focus.
@@ -190,7 +191,7 @@ impl App {
 
 	/// [b48 Y5] `gate` = the field a field-locked feed run (pc_devfeed.rs, `f` entries) is asked for: that run polls once per field, for
 	/// that field; without `f` entries `gate` is None and the poll is the old one (newest field, every redraw).
-	fn poll_input(&self, gate: Option<u64>) {
+	fn poll_input(&mut self, gate: Option<u64>) {
 		let lockstep_feed = crate::pc_devfeed::lockstep_locked(); // [b50 V6]
 		if crate::pc_devfeed::locked() && gate.is_none() && !lockstep_feed {
 			return; // already answered this field
@@ -206,7 +207,7 @@ impl App {
 		}
 	}
 
-	fn poll_input_at(&self, field: u64) {
+	fn poll_input_at(&mut self, field: u64) {
 		use rac_engine::input::kbm::{self, Input, Mouse};
 		// [PC] Dev: RAC2_INPUT_FEED scripts keys, the left stick, raw mouse motion and captures (pc_devfeed.rs).
 		crate::pc_devfeed::poll(field);
@@ -252,27 +253,24 @@ impl App {
 		let xs = crate::pc_devfeed::stick(field).map(|(lx, ly)| (rac_engine::input::pad::map_xinput(&rac_engine::input::pad::XRaw { lx, ly, ..Default::default() }), 0));
 		let scripted_pad = xs.is_some();
 		let pad = xs.or_else(rac_engine::input::pad::read);
+		let pad = self.capture_pad.filter(pad);
 		crate::modern_open::note_real_pad(pad.as_ref().map(|(p, _)| p)); // [b46 U6] the Options page's pad
 		debug_route::pad(pad.as_ref().map(|(p, _)| p)); // [PC] Debug mode's free camera / planet list buttons
-		if let Some((p, phys)) = pad {
+		let game_phys = self.capture_pad.game_buttons(pad.map_or(0, |(_, phys)| phys), rac_engine::ui::is_open() && crate::modern_open::uses_real_pad());
+		if let Some((p, _)) = pad {
 			if !scripted_pad {
 				sys_window::pad_activity(&p); // [b45 P1] a real pad keeps the screen awake (engine/awake.rs)
 			}
 			crate::pc_prompts::note_pad(&p); // [PC] real pad input: the prompts show the pad's glyphs (pc_prompts.rs)
 			// [b45 P6] C16: the player's controller layout in play, the standard one in menus; a pad capture on the Controls tab binds the
 			// next button and the game gets none meanwhile. A Zoom action on a controller button zooms one notch per press.
-			static PHYS_PREV: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 			static PAD_PC: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-			let mut prev = PHYS_PREV.load(Ordering::Relaxed);
-			let capturing = crate::pad_binds::poll_capture(phys, &mut prev);
-			PHYS_PREV.store(prev, Ordering::Relaxed);
-			let pe = kbm::eval_pad(kbm::table(), &crate::pad_binds::game_binds(menu.is_some()), phys, None);
+			let pe = kbm::eval_pad(kbm::table(), &crate::pad_binds::game_binds(menu.is_some()), game_phys, None);
 			let zp = crate::pc_taps::zoom_edge(PAD_PC.swap(pe.pc, Ordering::Relaxed), pe.pc);
 			if zp != 0.0 && self.cursor.grabbed() && menu.is_none() && !crate::pc_input::owns_motion() {
 				crate::modcam_ui::ui_zoom(zp);
 			}
-			let buttons = if capturing { 0 } else { pe.buttons };
-			(b, s) = rac_engine::input::pad::merge((b, s), &rac_engine::input::pad::PadState { buttons, sticks: p.sticks });
+			(b, s) = rac_engine::input::pad::merge((b, s), &rac_engine::input::pad::PadState { buttons: pe.buttons, sticks: p.sticks });
 		}
 		self.shared.pad.store((b as u64) << 32 | u32::from_le_bytes(s) as u64, Ordering::Relaxed);
 	}
@@ -703,7 +701,7 @@ pub fn run(iso: &str, o: Opts, shots: Option<String>) -> Result<(), String> {
 	rac_engine::input::pad::set_left_stick(crate::pc_stickdz::left_stick);
 	#[cfg(target_os = "linux")]
 	rac_engine::input::pad::set_hid_reader(rac_engine::input::lxpad::state, rac_engine::input::lxpad::connected); // [b57 I] evdev pad on Linux, as R&C1
-	let mut app = App { gpu: None, stage: frame::Stage::default(), gs, shared: shared.clone(), held: HashSet::new(), mouse: [false; 5], focused: false, test_window: std::env::var_os("RAC_TEST_WINDOW").is_some_and(|v| v == "hidden"), cursor: cursor::Cursor::default(), native, ov_overlay: false, aspect: 4.0 / 3.0, shots: shot_set, smooth: Default::default(), sub_at: (0, 0), freeze: Default::default(), ov_hold: Default::default(), ov_layers: Default::default(), layers_new: None, ov_view: None, pace: Pace::new(), iso: iso.to_string(), playing: None, movie_audio: None, sync: Default::default(), livecap: livecap::LiveCap::from_env(), ui_pos: None, fullscreen: false };
+	let mut app = App { gpu: None, stage: frame::Stage::default(), gs, shared: shared.clone(), held: HashSet::new(), capture_pad: Default::default(), mouse: [false; 5], focused: false, test_window: std::env::var_os("RAC_TEST_WINDOW").is_some_and(|v| v == "hidden"), cursor: cursor::Cursor::default(), native, ov_overlay: false, aspect: 4.0 / 3.0, shots: shot_set, smooth: Default::default(), sub_at: (0, 0), freeze: Default::default(), ov_hold: Default::default(), ov_layers: Default::default(), layers_new: None, ov_view: None, pace: Pace::new(), iso: iso.to_string(), playing: None, movie_audio: None, sync: Default::default(), livecap: livecap::LiveCap::from_env(), ui_pos: None, fullscreen: false };
 	el.run_app(&mut app).map_err(|e| e.to_string())?;
 	rac_engine::gscap_guard::quit();
 	shared.quit.store(true, Ordering::Relaxed);

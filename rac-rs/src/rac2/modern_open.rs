@@ -198,9 +198,13 @@ pub fn set_driven(on: bool) {
 	DRIVEN.store(on, Ordering::Relaxed);
 }
 
+pub fn uses_real_pad() -> bool {
+	!DRIVEN.load(Ordering::Relaxed)
+}
+
 /// The pad the Options page reads (window thread, host/menu.rs).
 pub fn page_pad() -> (u16, [u8; 4]) {
-	if DRIVEN.load(Ordering::Relaxed) {
+	if !uses_real_pad() {
 		return pad();
 	}
 	let p = REAL_PAD.load(Ordering::Relaxed);
