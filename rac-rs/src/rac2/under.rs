@@ -128,7 +128,7 @@ mod tests {
 	#[test]
 	fn the_fog_block_reads_the_bank_states() {
 		let fog = |st: &str| -> Option<Fog> {
-			let ram = std::fs::read(format!("E:/ratchet/rac2/states/fg1/{st}/eeMemory.bin")).ok()?;
+			let ram = std::fs::read(format!("DEVTREE/rac2/states/fg1/{st}/eeMemory.bin")).ok()?;
 			let (code, _) = find(&ram)?;
 			fog_at(&ram, code as usize)
 		};

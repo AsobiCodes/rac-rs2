@@ -7,10 +7,41 @@
 //! `<player dir>/states/q<unix millis>_<field>` in the same format (GS local memory and VU1 from the GS pipe after that field, `ovl_snap.rs`) on a
 //! thread of its own; the newest 3 are kept. F9 starts a new process from the newest one. dyn.bin (oracle statedyn.rs) holds what the machine keeps outside RAM: cold kernel, field timer, sound driver model, RPC binds, card server.
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// The writer thread of the save in flight (one at a time: a second F5 meanwhile is refused, see `save`).
 static WRITER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+/// [b104 FS] RV5b-B1: an F5 the game thread has not turned into a writer yet (the request waits for the field end, `SaveGate` holds it
+/// while the memory card is busy). Set by the F5 key (`mark_pending`) and by `SaveGate::poll`; cleared when the gate gives up or `save`
+/// has its writer (or refused). F9 waits on it so it never restarts into the save BEFORE the one just asked for.
+static PENDING: AtomicBool = AtomicBool::new(false);
+
+/// [b104 FS] The F5 key (host.rs), before it sets `save_req`: a quick save is on its way.
+pub fn mark_pending() {
+	PENDING.store(true, Ordering::SeqCst);
+}
+
+/// [b104 FS] Longest F9 wait for a pending F5: the gate's `SAVE_WAIT_MAX` fields at 50 Hz (6 s) plus a margin.
+const PENDING_WAIT_MS: u64 = 7000;
+
+/// [b104 FS] Waits (bounded) while `flag` is set; true = clear in time.
+fn wait_clear(flag: &AtomicBool, ms: u64) -> bool {
+	let t = std::time::Instant::now();
+	let mut said = false;
+	while flag.load(Ordering::SeqCst) {
+		if t.elapsed().as_millis() as u64 >= ms {
+			return false;
+		}
+		if !said {
+			eprintln!("rac2-play: quick load: waiting for the quick save just asked for");
+			said = true;
+		}
+		std::thread::sleep(std::time::Duration::from_millis(10));
+	}
+	true
+}
 
 /// The newest quick save outcome the player should see (queued / waiting for the card / saved / failed) and when it was said.
 static NOTE: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
@@ -122,10 +153,17 @@ const SAVE_WAIT_MAX: u32 = 300;
 /// Delays a quick save (F5 / RAC2_QSAVE_AT) while a memory card file is open: the game's autosave spans several fields (Open, Write, Write,
 /// Close) and the card on disk is only complete at Close; a save taken in between would load against the stale card and mix an old file
 /// with the new writes (a corrupted slot). `poll` once per field at the field end; true = save now.
-#[derive(Default)]
 pub struct SaveGate {
 	pending: bool,
 	waited: u32,
+	/// [b104 FS] The "F5 pending" flag F9 waits on (`PENDING`; a test's own flag in the tests).
+	flag: &'static AtomicBool,
+}
+
+impl Default for SaveGate {
+	fn default() -> Self {
+		SaveGate { pending: false, waited: 0, flag: &PENDING }
+	}
 }
 
 impl SaveGate {
@@ -134,6 +172,7 @@ impl SaveGate {
 		if !self.pending {
 			return false;
 		}
+		self.flag.store(true, Ordering::SeqCst); // [b104 FS] RAC2_QSAVE_AT has no key: the gate marks it too
 		if card_busy && self.waited < SAVE_WAIT_MAX {
 			if self.waited == 0 {
 				note(format!("quick save waiting for the memory card (field {field})"));
@@ -145,9 +184,10 @@ impl SaveGate {
 		(self.pending, self.waited) = (false, 0);
 		if busy {
 			note(format!("could not save: memory card busy (field {field})"));
+			self.flag.store(false, Ordering::SeqCst); // [b104 FS] given up: F9 need not wait
 			return false;
 		}
-		true
+		true // [b104 FS] the flag stays set until `save` has its writer
 	}
 }
 
@@ -165,7 +205,7 @@ fn prune(keep: usize) {
 	for e in rd.flatten() {
 		match stamp(&e.file_name().to_string_lossy()) {
 			Some(t) => v.push((t, e.path())),
-			None if e.path().extension().is_some_and(|x| x == "tmp") => {
+			None if e.path().extension().is_some_and(|x| x == "tmp" || x == PART_EXT) => {
 				let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > 60);
 				if old {
 					let _ = std::fs::remove_dir_all(e.path());
@@ -181,6 +221,9 @@ fn prune(keep: usize) {
 	}
 }
 
+/// [b104 FS] The name extension of a quick save dir being finished (`save`): ignored by `stamp`, cleaned by `prune` like `.tmp`.
+const PART_EXT: &str = "part";
+
 /// A hash of EE RAM (`boot::ram_hash`'s).
 fn hash(ram: &[u8]) -> u64 {
 	ram.chunks_exact(8).fold(0xcbf29ce484222325u64, |h, c| (h ^ u64::from_le_bytes(c.try_into().unwrap())).wrapping_mul(0x100000001b3))
@@ -189,6 +232,12 @@ fn hash(ram: &[u8]) -> u64 {
 /// Game thread, at the end of `field` (before it is sent to the GS pipe): copies the machine and asks the pipe for its share; a thread
 /// waits for it and writes the dir. False when this session cannot save right now (a save in flight, or the machine could not be copied).
 pub fn save(m: &ee_oracle::Machine, field: u64, gs: &std::sync::Arc<rac_engine::gsfull::ovl_pipe::GsPipe>) -> bool {
+	let r = save_inner(m, field, gs);
+	PENDING.store(false, Ordering::SeqCst); // [b104 FS] RV5b-B1: the writer is in WRITER now (or the save was refused)
+	r
+}
+
+fn save_inner(m: &ee_oracle::Machine, field: u64, gs: &std::sync::Arc<rac_engine::gsfull::ovl_pipe::GsPipe>) -> bool {
 	if saving() {
 		note("quick save: still saving the last one");
 		return false;
@@ -200,7 +249,6 @@ pub fn save(m: &ee_oracle::Machine, field: u64, gs: &std::sync::Arc<rac_engine::
 			return false;
 		}
 	};
-	let h = hash(img.ram());
 	let cam = crate::modcam_hand::export();
 	let own = !rac_engine::achievements::cheated(); // [b58 A] a quick save of a cheated session never counts as own play (review A1)
 	gs.snap.request(field);
@@ -210,8 +258,18 @@ pub fn save(m: &ee_oracle::Machine, field: u64, gs: &std::sync::Arc<rac_engine::
 	let gs = gs.clone();
 	let h = std::thread::Builder::new().name("qsave".into()).spawn(move || {
 		let _ = std::fs::create_dir_all(states_dir());
+		let h = hash(img.ram()); // [b104 FS] RV5b-F2: off the game thread (same value, log text only)
+		// [b104 FS] RV5b-B2: the dir is complete under a name `newest` / `stamp` ignore (`.part`), the marker and the camera go in, THEN
+		// it is renamed into place: a quick save under its final name always carries its own-play marker.
+		let part = dir.with_extension(PART_EXT);
 		let r = match gs.snap.take(std::time::Duration::from_secs(10)) {
-			Some((vram, vu1)) => img.write(&dir, &vram, Some(vu1)).inspect(|_| write_cam(&dir, cam)).inspect(|_| write_own(&dir, own)),
+			Some((vram, vu1)) => img
+				.write(&part, &vram, Some(vu1))
+				.and_then(|_| {
+					write_cam(&part, cam);
+					write_own(&part, own).map_err(|e| format!("{OWN_FILE}: {e}"))
+				})
+				.and_then(|_| rename_retry(&part, &dir).map_err(|e| e.to_string())),
 			None => Err("the GS pipe did not hand over its state".into()),
 		};
 		match r {
@@ -228,8 +286,33 @@ pub fn save(m: &ee_oracle::Machine, field: u64, gs: &std::sync::Arc<rac_engine::
 	true
 }
 
+/// [b104 review C1b-m2] The finished `.part` dir into place: a scanner / indexer can hold a just-written file for a moment
+/// (Windows refuses the rename then), so a few tries 50 ms apart before the save counts as failed.
+fn rename_retry(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+	let mut r = std::fs::rename(from, to);
+	for _ in 0..10 {
+		if r.is_ok() {
+			break;
+		}
+		std::thread::sleep(std::time::Duration::from_millis(50));
+		r = std::fs::rename(from, to);
+	}
+	r
+}
+
 /// F9: starts this exe again from the newest quick save (same arguments). True: started; the caller then ends this process.
 pub fn restart_into_newest() -> bool {
+	// [b104 FS] RV5b-B1: an F5 still waiting for the field end / the memory card is waited for (bounded), never skipped.
+	// [b104 review C1b-m1] Not during a movie: the game thread waits in the movie hook for this window thread, so the field (and
+	// the F5) cannot finish while this thread waits: refuse at once instead of freezing the window for the whole wait.
+	if PENDING.load(Ordering::SeqCst) && crate::movie::playing() {
+		note("quick load: the quick save just asked for finishes after the movie; press F9 again then");
+		return false;
+	}
+	if !wait_clear(&PENDING, PENDING_WAIT_MS) {
+		note("quick load: the quick save just asked for is still waiting for the memory card; press F9 again");
+		return false;
+	}
 	wait_for_save();
 	let Some(dir) = newest() else {
 		eprintln!("rac2-play: quick load: no quick save in {} (F5 saves one)", states_dir().display());
@@ -259,10 +342,10 @@ fn write_cam(dir: &std::path::Path, cam: Option<Vec<u32>>) {
 ");
 }
 
-/// The words of the camera line; None for anything but 3 (the old file) or `WORDS` hex words.
+/// The words of the camera line; None for anything but 3 (the old file), `WORDS` or `WORDS_SH` hex words.
 fn parse_cam(text: &str) -> Option<Vec<u32>> {
 	let v: Option<Vec<u32>> = text.split_whitespace().map(|w| u32::from_str_radix(w, 16).ok()).collect();
-	v.filter(|v| v.len() == 3 || v.len() == crate::modcam_pose::WORDS)
+	v.filter(|v| v.len() == 3 || v.len() == crate::modcam_pose::WORDS || v.len() == crate::modcam_pose::WORDS_SH)
 }
 
 /// A start from a state dir (`start_dir`): hands its saved Modern camera to the camera hand (no-op when the dir has none).
@@ -296,13 +379,14 @@ pub fn own_quick_load(state: &str) -> bool {
 /// turn the foreign progress into "own"; a state copied in from elsewhere has no marker either).
 const OWN_FILE: &str = "own_play.txt";
 
-fn write_own(dir: &std::path::Path, own: bool) {
+fn write_own(dir: &std::path::Path, own: bool) -> std::io::Result<()> {
 	if own {
-		let _ = std::fs::write(dir.join(OWN_FILE), "made in a session without cheats or foreign states
-");
+		std::fs::write(dir.join(OWN_FILE), "made in a session without cheats or foreign states
+")
 	} else {
 		// [b59 S] a folder that still holds an older marker must not stay "own" (review R2b)
 		let _ = std::fs::remove_file(dir.join(OWN_FILE));
+		Ok(())
 	}
 }
 
@@ -405,6 +489,32 @@ mod tests {
 		}
 		assert!(!g.poll(false, false, 9), "the request is gone");
 		assert!(g.poll(true, false, 10), "the next F5 works");
+	}
+
+	/// [b104 FS] RV5b-B1: the gate marks a request as pending until `save` has its writer, and clears it when it gives up.
+	#[test]
+	fn the_gate_marks_a_pending_quick_save_for_f9() {
+		static F: AtomicBool = AtomicBool::new(false);
+		let mut g = SaveGate { flag: &F, ..SaveGate::default() };
+		assert!(!g.poll(false, false, 1) && !F.load(Ordering::SeqCst), "nothing asked");
+		assert!(!g.poll(true, true, 2) && F.load(Ordering::SeqCst), "held by the card: pending");
+		assert!(!wait_clear(&F, 30), "F9 waits while pending");
+		assert!(g.poll(false, false, 3) && F.load(Ordering::SeqCst), "save now: still pending until the writer exists");
+		F.store(false, Ordering::SeqCst); // what `save` does
+		assert!(wait_clear(&F, 0), "F9 goes on at once");
+		assert!(!g.poll(true, true, 4));
+		for f in 0..SAVE_WAIT_MAX as u64 {
+			let _ = g.poll(false, true, 5 + f);
+		}
+		assert!(!F.load(Ordering::SeqCst), "the gate gave up: F9 need not wait");
+	}
+
+	/// [b104 FS] RV5b-B2: a dir being finished (`.part`) is never a quick save; `prune` treats it like `.tmp`.
+	#[test]
+	fn a_part_dir_is_no_quick_save() {
+		assert_eq!(stamp("q1730000000123_4567.part"), None);
+		let d = std::path::Path::new("q1730000000123_4567");
+		assert_eq!(d.with_extension(PART_EXT).with_extension("tmp"), std::path::Path::new("q1730000000123_4567.tmp"), "img.write's tmp name");
 	}
 
 	#[test]

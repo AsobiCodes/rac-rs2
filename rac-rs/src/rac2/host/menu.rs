@@ -27,6 +27,7 @@ pub(super) fn step(g: &mut Gpu, world: bool) {
 		// A request while the UI pipes are refused opens nothing: the retail Camera page is the fallback (the door is shut then too).
 		if let Some(tab) = request.filter(|_| !refused) {
 			menu_host::open(modern_open::take_front(), tab, pad); // [b45 P4B] A2: title rows open it as R&C1's title (front)
+			menu_host::set_device(!crate::pc_prompts::keyboard_in_use()); // [b85 N] rac-rs2#22: a controller player sees pad glyphs at once
 		}
 	}
 	let Some(prims) = menu_host::step(g.win_size(), pad, modern_open::options_up() && !refused) else { return };

@@ -148,7 +148,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 		d.back = true;
 		g.drive = d;
 	}
-	let mut out = b;
+	let mut out = crate::modern_screen::circle_back(b); // [b85 N] rac-rs2#22
 	if g.drive.busy() {
 		let w = if g.drive.phase == 0 && g.last & crate::modern_open::MENU_BTNS != 0 { 0 } else { g.drive.step(f.cur, f.rows.len()) };
 		out = (out & !crate::modern_open::MENU_BTNS) | w;

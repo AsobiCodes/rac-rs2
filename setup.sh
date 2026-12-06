@@ -1042,7 +1042,7 @@ fi
 
 # The generator flags, as in setup.ps1. --shared-slow writes the memory-access slow paths
 # as shared helpers instead of inlining them.
-gen_flags='--no-comments --compact --shared-slow --outline-mem --direct-mem --vu-guard'
+gen_flags='--no-comments --compact --shared-slow --outline-mem --direct-mem --skin-ff --vu-guard'   # [build 99] --skin-ff: R&C2's skinning loop head (tools/rc2_stubs.py writes its fast path)
 
 # ---------------------------------------------------------------- (b) disc image
 Step '(b) disc image'
@@ -1263,7 +1263,7 @@ fi
 Step '(c2) generating the VU microcode translations from the disc image'
 # R&C2: the two VU0 programs the game runs all the time (prog0, prog9hi) are translated from the disc image
 # (tools/vu/vu0gen.py); without them the game logic runs on the interpreter, about 4x slower. The rest
-# (VU0 prog1, the skinning fast path, VU1) gets empty stand-ins: R&C2 does not use them.
+# (VU0 prog1, R&C1's skinning loop, VU1) gets empty stand-ins: R&C2 does not use them; with prog0 translated, R&C2's own skinning loop gets its fast path.
 python3 -I tools/rc2_stubs.py --tree "$root" --iso "$iso"
 [ $? -eq 0 ] || Fail 'generating the VU translations failed (tools/rc2_stubs.py)'
 if head -n 1 "$orc/src/vu0_prog0.rs" 2>/dev/null | grep -q 'Stub'; then

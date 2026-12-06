@@ -100,6 +100,7 @@ impl Gpu {
 			return false;
 		}
 		let Some(a) = xf else {
+			scene.ground.keep.set_tie(at, crate::viewer::groundfx::keep_clear::TIE_MOVED, false); // [b110 K] m5: home: its snow keep faces again
 			if let Some(h) = scene.tie_home.remove(&at) {
 				if let Some(g) = &scene.tie_gpu {
 					g.flush_pending(&self.device, &self.queue);
@@ -109,6 +110,7 @@ impl Gpu {
 			return true;
 		};
 		if !scene.tie_home.contains_key(&at) {
+			scene.ground.keep.set_tie(at, crate::viewer::groundfx::keep_clear::TIE_MOVED, true); // [b110 K] m5: no load-time snow hole
 			let vr = scene.tie_vranges[at].clone();
 			let (b, m, v) = (&scene.tie_base, &scene.tie_morph, &scene.tie_verts);
 			let home = super::tiegpu::TieHome {
@@ -150,6 +152,7 @@ impl Gpu {
 		if scene.tie_hid.get(at).copied().unwrap_or(false) != hidden {
 			scene.tie_hid.resize(scene.tie_cull.len(), false);
 			scene.tie_hid[at] = hidden;
+			scene.ground.keep.set_tie(at, crate::viewer::groundfx::keep_clear::TIE_HIDDEN, hidden); // [b110 K] m5
 			scene.tie_hid_gen = scene.tie_hid_gen.wrapping_add(1);
 			scene.tie_pass = None;
 		}

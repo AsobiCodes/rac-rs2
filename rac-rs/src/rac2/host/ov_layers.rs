@@ -12,13 +12,16 @@ use rac_engine::viewer::gpu::layer_fx::WorldTri;
 
 /// Is the native draw of the layers on (default; `RAC2_LAYERS=0` = off)?
 pub(super) fn enabled() -> bool {
-	std::env::var_os("RAC2_LAYERS").is_none_or(|v| v != "0")
+	// [b104 FR RV5-F1] Read once (asked per new layer picture).
+	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	*ON.get_or_init(|| std::env::var_os("RAC2_LAYERS").is_none_or(|v| v != "0"))
 }
 
 /// Is the native draw of the effect program (sparks, smoke, rain, fire, trails: engine `fx_native.rs`) on? Default on with the layers;
 /// `RAC2_FXNATIVE=0` keeps the effects in the GS overlay (old path).
 pub(super) fn fx_enabled() -> bool {
-	enabled() && std::env::var_os("RAC2_FXNATIVE").is_none_or(|v| v != "0")
+	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	enabled() && *ON.get_or_init(|| std::env::var_os("RAC2_FXNATIVE").is_none_or(|v| v != "0"))
 }
 
 /// The least an effect corner is drawn in front of its own point (m): a ring or a spark lying on a surface would otherwise pass the

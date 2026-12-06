@@ -1,5 +1,5 @@
 //! [b58 R] Reticle aiming: the point under the circle at the screen centre (port of R&C1's `retail/aim.rs` aim point, R&C2 addresses;
-//! notes `E:\ratchet\rac2\notes_aim.md`). One ray per field along the render camera's forward axis (`Addrs::basis` column 2, the eye at
+//! notes `DEVTREE\rac2\notes_aim.md`). One ray per field along the render camera's forward axis (`Addrs::basis` column 2, the eye at
 //! +0x30 / 1024: the picture the player sees, so the circle and the ray agree), started at the point of that ray level with the hero
 //! (nothing between the camera and him blocks it), cast with retail's own segment test (`modcam_probe::RetailProbe`, undone bit for
 //! bit) in pieces of `CHUNK` m up to `RANGE` m; the contact (terrain or a moby) is the aim point, else the point `RANGE` out.
@@ -192,6 +192,8 @@ struct St {
 	wall: Wall,
 	/// (field, aim point) of the last cast.
 	last: Option<(u32, V3)>,
+	/// [b103 A] (field, point) of the last `line_point` cast.
+	last_line: Option<(u32, V3)>,
 }
 
 static ST: Mutex<Option<St>> = Mutex::new(None);
@@ -201,6 +203,7 @@ impl St {
 		let (a, reset) = self.cache.get(ram, level, "aim_addrs");
 		if reset {
 			self.last = None;
+			self.last_line = None;
 		}
 		a
 	}
@@ -213,7 +216,7 @@ pub fn addrs(ram: &[u8]) -> Option<Addrs> {
 	// `LevelAddrs` re-validates, so an address found on the departed image is replaced once the new one is in.
 	let level = crate::disc_usa::level_key(rac_formats::bytes::u32_at(ram, ee_oracle::rc2::level_addr() as usize).ok()?);
 	let mut g = ST.lock().unwrap_or_else(|e| e.into_inner());
-	g.get_or_insert_with(|| St { cache: LevelAddrs::new(), seg: SegCache::default(), wall: Wall::default(), last: None }).addrs(ram, level)
+	g.get_or_insert_with(|| St { cache: LevelAddrs::new(), seg: SegCache::default(), wall: Wall::default(), last: None, last_line: None }).addrs(ram, level)
 }
 
 /// The point under the circle for the field `field` (one cast per field); None when the camera, the hero or the segment test is not
@@ -230,15 +233,43 @@ pub fn point(c: &mut Cpu, field: u32) -> Option<V3> {
 	let (eye, fwd) = view(&c.mem.ram, &a)?;
 	let who = crate::modcam_who::find(&c.mem.ram, a.moby)?;
 	let start = ray_start(eye, fwd, who.pos);
-	let level = c.mem.rd32(ee_oracle::rc2::level_addr());
-	let seg = st.seg.get(&c.mem.ram, level)?;
-	let mut wall = std::mem::take(&mut st.wall);
-	let p = RetailProbe::try_new(c, seg, &mut wall, a.moby).map(|p| p.ignoring(who.moby)).map(|mut probe| cast(&mut probe, start, fwd));
-	st.wall = wall;
-	let p = p?;
+	let p = st.cast_from(c, a.moby, who.moby, start, fwd)?;
 	st.last = Some((field, p));
 	Some(p)
 }
+
+impl St {
+	/// One cast with retail's segment test (undone bit for bit), the hero's own record skipped.
+	fn cast_from(&mut self, c: &mut Cpu, table: u32, hero: u32, start: V3, dir: V3) -> Option<V3> {
+		let level = c.mem.rd32(ee_oracle::rc2::level_addr());
+		let seg = self.seg.get(&c.mem.ram, level)?;
+		let mut wall = std::mem::take(&mut self.wall);
+		let p = RetailProbe::try_new(c, seg, &mut wall, table).map(|p| p.ignoring(hero)).map(|mut probe| cast(&mut probe, start, dir));
+		self.wall = wall;
+		p
+	}
+}
+
+/// [b103 A] Where a straight line from `from` along `dir` (unit; a weapon's own retail aim, `aim_line`) first meets the world (terrain
+/// or a moby other than the hero), else the point `RANGE` out; the cast starts `LINE_SKIP` m along the line (the held weapon itself).
+/// One cast per field (cached). None when the camera, the hero or the segment test is not there.
+pub fn line_point(c: &mut Cpu, field: u32, from: V3, dir: V3) -> Option<V3> {
+	let a = addrs(&c.mem.ram)?;
+	let mut g = ST.lock().unwrap_or_else(|e| e.into_inner());
+	let st = g.as_mut()?;
+	if let Some((f, p)) = st.last_line {
+		if f == field {
+			return Some(p);
+		}
+	}
+	let who = crate::modcam_who::find(&c.mem.ram, a.moby)?;
+	let p = st.cast_from(c, a.moby, who.moby, add(from, mul(dir, LINE_SKIP)), dir)?;
+	st.last_line = Some((field, p));
+	Some(p)
+}
+
+/// [b103 A] Metres of a weapon's line skipped before the cast (the gun itself) [I: the muzzle is about this far ahead of the hands].
+pub const LINE_SKIP: f32 = 0.8;
 
 #[cfg(test)]
 mod tests {

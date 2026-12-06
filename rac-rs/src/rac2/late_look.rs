@@ -65,6 +65,10 @@ pub struct Drive {
 	pub walls: [[f32; 4]; 4],
 	/// [b76 M] How the late turn uses `walls` (`WallFrame`).
 	pub frame: WallFrame,
+	/// [b88 F, review b87 B M3] The Shoulder aim's sideways shift of the pivot (m, 0 = none): the pivot the hand orbits stands this far
+	/// to the camera's right of Ratchet, and at the next field it stands there again for the NEW yaw, so the late turn swings it with
+	/// the yaw (`turn_view_shifted`) instead of keeping it where the drawn view had it (a fast flick: side x dyaw per field).
+	pub shift: f32,
 }
 
 /// [b76 M] The facts the late turn needs besides the planes: the pivot the hand's tests ran from, the active mode's own boom floor,
@@ -161,7 +165,7 @@ pub struct Ring {
 
 impl Ring {
 	pub const fn new() -> Ring {
-		let drive = Drive { on: false, field: 0, len: 0.0, k: [0.0; 2], room: [0.0; 2], walls: [[0.0; 4]; 4], frame: WallFrame { piv: None, smooth: false, skipped: false } };
+		let drive = Drive { on: false, field: 0, len: 0.0, k: [0.0; 2], room: [0.0; 2], walls: [[0.0; 4]; 4], frame: WallFrame { piv: None, smooth: false, skipped: false }, shift: 0.0 };
 		Ring { buf: [None; KEEP], newest: None, moved: None, drive, pose: None, base: None }
 	}
 
@@ -352,7 +356,7 @@ pub fn late_of(ring: &Ring, window: [f32; 2], v: View, field: u64, alpha: f32) -
 	}
 	let t = ring.late(window, field, alpha)?;
 	let (dyaw, dpitch) = clamp_turn(t, drawn_pitch(&v))?;
-	Some(turn_view_walled(v, dyaw, dpitch, lens(ring, field, alpha), &d.walls, d.frame))
+	Some(turn_view_shifted(v, dyaw, dpitch, lens(ring, field, alpha), &d.walls, d.frame, d.shift))
 }
 
 /// Pure: the late turn `t` (yaw, pitch) capped (`YAW_MAX`) and with the shown pitch (`drawn` + late) inside `PITCH` (never further
@@ -385,6 +389,13 @@ pub fn turn_view_in(v: View, dyaw: f32, dpitch: f32, len: [f32; 2], walls: &[[f3
 
 /// [b76 M] `turn_view_in` with the wall facts of the drive (`WallFrame`: the mode's boom floor, the rise allowance, skipped tests).
 pub fn turn_view_walled(v: View, dyaw: f32, dpitch: f32, len: [f32; 2], walls: &[[f32; 4]], wf: WallFrame) -> View {
+	turn_view_shifted(v, dyaw, dpitch, len, walls, wf, 0.0)
+}
+
+/// [b88 F, review b87 B M3] `turn_view_walled` for a pivot shifted `shift` m to the camera's right of the point the yaw turns about
+/// (the Shoulder aim): that shift swings with `dyaw` (rotated about world z with the view), so the shown eye is where the next field's
+/// pivot will be. `shift` 0 (or not finite) = `turn_view_walled` bit for bit.
+pub fn turn_view_shifted(v: View, dyaw: f32, dpitch: f32, len: [f32; 2], walls: &[[f32; 4]], wf: WallFrame, shift: f32) -> View {
 	let col = |j: usize| [v.basis[0][j], v.basis[1][j], v.basis[2][j]];
 	let (r, d, f) = (col(0), col(1), col(2));
 	let (sp, cp) = dpitch.fsin_cos();
@@ -396,7 +407,16 @@ pub fn turn_view_walled(v: View, dyaw: f32, dpitch: f32, len: [f32; 2], walls: &
 	let basis: [[f32; 3]; 3] = std::array::from_fn(|i| [cols[0][i], cols[1][i], cols[2][i]]);
 	let eye = if len[0] > 0.0 && len[1] > 0.0 {
 		let (fl0, fl1) = (norm(f), norm(cols[2]));
-		let piv: [f32; 3] = std::array::from_fn(|i| v.eye[i] + f[i] / fl0 * len[0]);
+		let mut piv: [f32; 3] = std::array::from_fn(|i| v.eye[i] + f[i] / fl0 * len[0]);
+		if shift != 0.0 && shift.is_finite() {
+			// The camera's right on the ground (world x, y of the view's right column), the shift along it, turned with the yaw.
+			let rn = (r[0] * r[0] + r[1] * r[1]).sqrt();
+			if rn > 1e-6 {
+				let s0 = [r[0] / rn * shift, r[1] / rn * shift];
+				piv[0] += (s0[0] * cy - s0[1] * sy) - s0[0];
+				piv[1] += (s0[0] * sy + s0[1] * cy) - s0[1];
+			}
+		}
 		match orbit_len(piv, cols[2], fl1, len[1], walls, wf) {
 			Some(l) => std::array::from_fn(|i| piv[i] - cols[2][i] / fl1 * l),
 			None => v.eye,

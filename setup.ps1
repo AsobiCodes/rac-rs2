@@ -113,7 +113,7 @@ $Levels = 0..20
 $GenSubDir = ''                       # where the generated crates go inside oracle\ ('' = oracle\rec + oracle\game)
 $GenExtra = @()
 if ($Game -eq 'rac2') {
-    $GenFlags = @('--no-comments', '--compact', '--shared-slow', '--outline-mem', '--direct-mem', '--vu-guard')
+    $GenFlags = @('--no-comments', '--compact', '--shared-slow', '--outline-mem', '--direct-mem', '--skin-ff', '--vu-guard')   # [build 99] --skin-ff: R&C2's one-joint skinning loop head (tools\rc2_stubs.py writes its fast path)
     $Levels = 0..27                    # the 27 level WADs of R&C2 + pseudo-level 27 (the front-end code sets r2l27_00..17, from the boot ELF as loaded; tools\gen_rc2.sh in the dev tree)
     $GenSubDir = 'rc2gen'
     $GenExtra = @('--stubs', ('"' + (Join-Path $root 'oracle\src\rc2\stubs.txt') + '"'))   # quoted: Start-Process joins the list with spaces (v0.1.1)
@@ -698,7 +698,7 @@ function Test-ProtectedPath([string]$rel) {
     $r = $rel.Replace('\', '/').TrimStart('/').ToLowerInvariant()
     foreach ($p in (@('toolchain/', 'build/', 'generated/', 'player/', 'oracle/rec/', 'oracle/game/', 'test_shots/', 'mods/', 'profiles/') + $UpdateGame.Protected)) { if ($r.StartsWith($p)) { return $true } }
     if ($r -in @('launcher.cfg', 'library.json', 'portable.txt', 'rac-rs launcher.exe', 'rac-rs launcher.exe.old')) { return $true }
-    if ($r -in @('play.cmd', 'oracle/src/vu0_prog0.rs', 'oracle/src/vu0_prog1.rs', 'oracle/src/vu0_prog9hi.rs', 'oracle/src/skinff_ee.rs', 'oracle/src/skinff_vu.rs', 'rac-rs/src/engine/gsfull/vu1aot_gen.rs', 'rac-rs/src/rac1/particles/orb_tables.rs')) { return $true }
+    if ($r -in @('play.cmd', 'oracle/src/vu0_prog0.rs', 'oracle/src/vu0_prog1.rs', 'oracle/src/vu0_prog9hi.rs', 'oracle/src/skinff_ee.rs', 'oracle/src/skinff_ee_rc2.rs', 'oracle/src/skinff_vu.rs', 'rac-rs/src/engine/gsfull/vu1aot_gen.rs', 'rac-rs/src/rac1/particles/orb_tables.rs')) { return $true }
     if ($r -match '^rac-rs/src/engine/gsfull/vu1_prog\d+\.rs$') { return $true }
     return $r.EndsWith('.iso')
 }
@@ -3722,8 +3722,8 @@ Step '(c2) generating the VU microcode translations from the disc image'
 if ($Game -eq 'rac2') {
     # R&C2: tools\rc2_stubs.py cuts the two VU0 programs the game runs all the time (prog0, prog9hi) out of YOUR disc image and
     # translates them to Rust with tools\vu\vu0gen.py (oracle\src\vu0_prog0.rs, vu0_prog9hi.rs; without them the game logic runs
-    # on the interpreter, about 4x slower: slow motion). The other files (VU0 prog1, the skinning fast path, VU1) get empty
-    # stand-ins: R&C2 does not use them. It runs on every setup and writes only files whose content changed.
+    # on the interpreter, about 4x slower: slow motion). The other files (VU0 prog1, R&C1's skinning loop, VU1) get empty
+    # stand-ins: R&C2 does not use them; with prog0 translated, R&C2's own skinning loop gets its fast path (skinff_ee_rc2.rs, skinff_vu.rs). It runs on every setup and writes only files whose content changed.
     [void](Complete-Tools $false)
     & $python -I (Join-Path $root 'tools\rc2_stubs.py') --tree $root --iso $Iso
     if ($LASTEXITCODE -ne 0) { Fail 'generating the VU translations failed (tools\rc2_stubs.py)' }

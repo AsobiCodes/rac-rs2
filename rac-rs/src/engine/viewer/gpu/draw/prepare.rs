@@ -28,14 +28,14 @@ impl Gpu {
 			true => {
 				let rows = self.sun_rows();
 				let id = scene.world_verts.len() ^ (scene.radius.to_bits() as usize) << 20;
-				self.sun.frame(cam, aspect, &rows, id, super::sunshadow::quality(gfx.shadows_q), (crate::looks::get().sun_mobys_only)(self.level).then(|| self.shadow.casters.clone()))
+				self.sun.frame(cam, aspect, &rows, id, super::sunshadow::quality(gfx.shadows_q), (crate::looks::get().sun_mobys_only)(self.level).then(|| (&self.shadow.casters[..], (crate::looks::get().sun_small_casters)(self.level))), (crate::looks::get().sun_min_rise)(self.level))
 			}
 			false => None,
 		};
 		drop(sp_sun);
 		super::sunshadow::write_uniforms(&mut u, sun.as_ref());
 		// [PC] Enhanced flag for the shaders (`crisp_leaf`).
-		u.sun_texel[3] = if post_on { 1.0 } else { 0.0 };
+		u.sun_texel[3] = if !post_on { 0.0 } else if sun.is_some() && (crate::looks::get().sun_face_test)(self.level) { 2.0 } else { 1.0 }; // [PC] b103 W4: 2 = Enhanced + the receiver face test (sunrecv.wgsl `sun_baked`)
 		u.keep_tail[1] = if post_on && crate::viewer::metalfx::active() { 1.0 } else { 0.0 };
 		// [PC] Metal On / Off pipeline set for this pass (metalpipe.rs: Off runs the level shader without the metal code). A split
 		// frame's Classic pass is recorded and submitted before its Enhanced pass, so one flag per prepare is right.
@@ -53,6 +53,7 @@ impl Gpu {
 		}
 		[u.keep_tail[2], u.keep_tail[3]] = super::super::moby_fire::words(!super::super::moby_fire::classes(self.level).is_empty(), self.firefx.shown());
 		u.sun_q[3] = crate::texfilter::enabled(post_on) as u8 as f32;
+		u.detail = crate::viewer::detailfx::uniform(crate::detail_option::level(), post_on); // [PC] Surface detail (detailfx.wgsl; zero = Off / Classic)
 		// [PC] Volumetric fog (volfog/frame.rs `Plan`): decided here, from the inputs the pass is drawn with, so retail's own fog is faded
 		// exactly while the pass draws (Classic, under water, a level without a volume: 1.0 = the retail picture, the same frame).
 		let sp_fog = super::profile::span("d_fog");
@@ -186,7 +187,8 @@ impl Gpu {
 		if post_on {
 			self.post.prepare(&self.device, self.config.width, self.config.height, &self.depth, gi_level);
 			// [PC] Volumetric fog (volfog/soft.rs): the no-Z texel buffer emptied for this frame; a new one is rebound in group 0.
-			if self.volfog.soft.prepare(&self.device, &mut enc, (self.config.width, self.config.height)) {
+			// Without a fog plan this frame its header is zeroed instead and nothing is emptied (b104 RV2c-F1).
+			if self.volfog.soft.prepare(&self.device, &self.queue, &mut enc, (self.config.width, self.config.height), dc.fog.is_some()) {
 				// (None = too large for a storage binding: the off buffer, as at start-up.)
 				self.ubind = level_bind(&self.device, &self.volfog.soft, &self.sun, &self.ubuf, &self.metalenv);
 			}

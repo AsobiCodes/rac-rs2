@@ -9,7 +9,6 @@ use crate::modern_pages::{self, Look};
 use crate::modern_screen::{Facts as ScreenFacts, Kind};
 use rac_engine::ui::kit::data::{Hint, HintKind};
 use rac_engine::ui::kit::page::PageScreen;
-use rac_engine::ui::kit::shell::SHELL_SCRIM;
 use rac_engine::ui::input::Device;
 use rac_engine::ui::keycaps::{self, Cap};
 use rac_engine::ui::kit::text::{run_width, wrap};
@@ -17,6 +16,9 @@ use rac_engine::ui::kit::TextMeasure;
 use rac_engine::ui::prim::{Align, Border, FontRole, Prim, Rect, Rgba, Symbol, TextRun};
 use rac_engine::ui::theme::*;
 use rac_engine::ui::T5;
+
+#[path = "modern2_grid.rs"]
+pub(crate) mod grid2;
 
 pub const GRID_PANEL: Rect = Rect::new(48.0, 116.0, 576.0, 540.0);
 pub const DETAIL_PANEL: Rect = Rect::new(648.0, 116.0, 584.0, 540.0);
@@ -54,11 +56,13 @@ pub struct Built {
 	/// Where the retail 3D preview shows (design space), and the overlay crop it shows (u0, v0, u1, v1).
 	pub hole: Rect,
 	pub uv: [f32; 4],
+	/// [b100 R2a] Modern 2.0: the cells (group, cell) that are hex plates (hit by the hexagon, not its rect); empty = all rects.
+	pub hex: Vec<(usize, usize)>,
 }
 
 impl Built {
 	pub fn cell_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
-		self.cells.iter().find(|c| c.1.contains(x, y)).map(|c| c.0)
+		self.cells.iter().find(|c| if self.hex.contains(&c.0) { rac_engine::ui::kit::skin2::grid::in_hex(c.1, x, y) } else { c.1.contains(x, y) }).map(|c| c.0)
 	}
 
 	pub fn on_button(&self, x: f32, y: f32) -> bool {
@@ -93,7 +97,7 @@ pub(crate) fn word(t: &T5, lang: usize) -> &'static str {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn text(out: &mut Vec<Prim>, x: f32, y: f32, role: FontRole, px: f32, colour: Rgba, align: Align, max_w: f32, s: &str) {
-	out.push(Prim::Text(TextRun { x, y, role, px, colour, align, max_w, track: 0.0, text: s.to_string() }));
+	out.push(Prim::Text(TextRun { x, y, role, px, colour, align, max_w, track: 0.0, text: if rac_engine::ui::skin::v2() { rac_engine::ui::inline::modern2(s) } else { s.to_string() } }));
 }
 
 pub(crate) fn fill(out: &mut Vec<Prim>, rect: Rect, radius: f32, fill: Rgba, border: Option<(f32, Rgba)>) {
@@ -115,7 +119,7 @@ pub fn with_grid(shell: Vec<Prim>, b: &Built) -> Vec<Prim> {
 	let mut done = false;
 	for p in shell {
 		match &p {
-			Prim::RRect { rect, fill, .. } if !done && rect.w >= 10000.0 && *fill == SHELL_SCRIM => {
+			Prim::RRect { rect, fill, .. } if !done && rect.w >= 10000.0 && *fill == rac_engine::ui::kit::shell::scrim() => {
 				done = true;
 				out.extend(holed_scrim(b.hole));
 			}
@@ -135,7 +139,7 @@ pub fn holed_scrim(hole: Rect) -> Vec<Prim> {
 		Rect::new(-B, hole.y, hole.x + B, hole.h),
 		Rect::new(hole.right(), hole.y, B - hole.right(), hole.h),
 	];
-	strips.into_iter().filter(|r| r.w > 0.0 && r.h > 0.0).map(|rect| Prim::RRect { rect, radius: 0.0, fill: SHELL_SCRIM, border: None }).collect()
+	strips.into_iter().filter(|r| r.w > 0.0 && r.h > 0.0).map(|rect| Prim::RRect { rect, radius: 0.0, fill: rac_engine::ui::kit::shell::scrim(), border: None }).collect()
 }
 
 /// A rounded panel with a rectangular hole: the fill as four strips inside a rounded clip, then the border alone.
@@ -234,6 +238,10 @@ fn draw_cell(out: &mut Vec<Prim>, p: &Place, c: &Cell, selected: bool) {
 		let col = if bar.magenta { Rgba::rgb(0xD8_00_66) } else { Rgba::rgb(0xFF_5A_1E) };
 		fill(out, Rect::new(track.x, track.y, (track.w * bar.permille as f32 / 1000.0).max(2.0), track.h), 2.0, col, None);
 	}
+	if c.extra.badge > 0 {
+		let tag = crate::modern_grid_badge::label(c.extra.badge);
+		text(out, p.rect.right() - 10.0, p.rect.y + 14.0, FontRole::SemiBold, 12.0, if selected { WHITE } else { CYAN }, Align::Right, 0.0, &tag);
+	}
 	text(out, p.rect.cx(), top + p.circle + 12.0, FontRole::Medium, 12.0, if selected { WHITE } else { TEXT_BODY }, Align::Center, p.rect.w - 6.0, &c.name);
 }
 
@@ -285,6 +293,9 @@ fn detail(out: &mut Vec<Prim>, m: &dyn TextMeasure, f: &Facts, c: &Cell) {
 	if f.page != Page::Weapons || !c.owned {
 		return;
 	}
+	if c.extra.badge > 0 {
+		text(out, x + w, VIEWPORT.bottom() + 33.0, FontRole::Condensed, 30.0, CYAN, Align::Right, 0.0, &crate::modern_grid_badge::label(c.extra.badge));
+	}
 	let y = VIEWPORT.bottom() + 74.0;
 	match c.ammo {
 		Some((n, max)) => {
@@ -305,6 +316,9 @@ pub fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32, lang: usize) -> Built 
 
 /// [b45 P4A] B6: `build` with the hint device and glyph set (`look`), so the Equip button leads with the Cross glyph / Enter keycap.
 pub fn build_look(f: &Facts, m: &dyn TextMeasure, aspect: f32, look: &Look) -> Built {
+	if rac_engine::ui::skin::v2() {
+		return grid2::build(f, m, aspect, look);
+	}
 	let lang = look.lang;
 	let (placed, labels) = places(f);
 	let mut out = Vec::new();
@@ -334,5 +348,5 @@ pub fn build_look(f: &Facts, m: &dyn TextMeasure, aspect: f32, look: &Look) -> B
 		draw_button(&mut out, m, look, &label);
 		BUTTON
 	});
-	Built { prims: out, cells, button, hole, uv: uv_of(hero(f.page)) }
+	Built { prims: out, cells, button, hole, uv: uv_of(hero(f.page)), hex: Vec::new() }
 }

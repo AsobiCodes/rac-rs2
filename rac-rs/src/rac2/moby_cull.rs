@@ -37,6 +37,15 @@ fn time_on() -> bool {
 	*S.get_or_init(|| std::env::var("RAC2_CULL_TIME").is_ok_and(|v| v.trim() == "1"))
 }
 
+/// [b104 FR RV5-B1] The `len` bytes from `a` (masked as `Machine::rd*` mask it) lie inside RAM.
+fn in_ram(m: &ee_oracle::Machine, a: u32, len: u32) -> bool {
+	in_ram_len(m.cpu.mem.ram.len(), a, len)
+}
+
+fn in_ram_len(ram: usize, a: u32, len: u32) -> bool {
+	(a & 0x01ff_ffff) as usize + len as usize <= ram
+}
+
 fn far() -> Option<(f32, f32)> {
 	let s = f32::from_bits(FAR_SCALE.load(Ordering::Relaxed));
 	(s > 1.0).then(|| (s, f32::from_bits(FAR_CAP.load(Ordering::Relaxed))))
@@ -147,7 +156,7 @@ impl DrawView {
 		}
 		let t = std::time::Instant::now();
 		let (mut n, mut r) = (0u64, first);
-		while r < end {
+		while r < end && in_ram(m, r, addrs::MOBY_SIZE) {
 			if m.rd32(r + 0x24) & 0x01ff_ffff != 0 && m.rd8(r + 0x20) < 0x80 && m.rd8(r + 0x31) == 0 {
 				n += 1;
 				std::hint::black_box(self.cut(m, r));
@@ -167,6 +176,11 @@ impl DrawView {
 	/// The cut of the moby record at `a` that the game did not draw; None = drawn by design rules (hidden, no draw distance) or by
 	/// none of the tests.
 	pub fn cut(&self, m: &ee_oracle::Machine, a: u32) -> Option<Cut> {
+		// [b104 FR RV5-B1] The record can come from a junk moby table while a level is replaced (rac-rs2#23, scene.rs `r32`):
+		// `Machine::rd*` index RAM unbounded, so a record whose words run past the end of RAM is skipped (in-range reads unchanged).
+		if !in_ram(m, a, 0x38) {
+			return None;
+		}
 		let c = m.rdv3(a);
 		let w = m.rdf(a + 0xc);
 		if !c.iter().all(|x| x.is_finite()) || !w.is_finite() {
@@ -251,6 +265,15 @@ impl Restore {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn record_past_ram_end_is_refused() {
+		const RAM: usize = 0x0200_0000;
+		assert!(in_ram_len(RAM, 0x01ff_ff00, 0x100));
+		assert!(!in_ram_len(RAM, 0x01ff_ff01, 0x100));
+		assert!(!in_ram_len(RAM, 0x01ff_fffd, 0x38));
+		assert!(in_ram_len(RAM, 0x21ff_ffc8, 0x38)); // masked as Machine::rd* mask
+	}
 
 	fn view() -> DrawView {
 		// Looking down world +y: columns right = +x, down = -z, forward = +y. 4:3 tangents of notes_cull.md.

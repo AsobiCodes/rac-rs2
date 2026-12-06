@@ -31,7 +31,7 @@ fn title_state_is_dropped_outside_the_title_menu_and_its_dialogs() {
 	assert_eq!(title_state(&ram), 4);
 	// The run's own RAM, where it is on this PC.
 	for (f, want) in [("ram00540.bin", 4), ("ram00790.bin", 4), ("ram00900.bin", 0), ("ram01300.bin", 0)] {
-		let Ok(ram) = std::fs::read(format!("E:/ratchet/scratch_rc2_hf/hf1/fo2/dumps_no/{f}")) else { continue };
+		let Ok(ram) = std::fs::read(format!("DEVTREE/scratch_rc2_hf/hf1/fo2/dumps_no/{f}")) else { continue };
 		assert_eq!(title_state(&ram), want, "{f}");
 	}
 }
@@ -126,7 +126,7 @@ fn texts_find_the_table_by_its_anchor_pair() {
 /// The real bank states, when this PC has them: the pause root of fg1 0262 (level 6) reads as R&C2's seven rows.
 #[test]
 fn bank_pause_state_reads_its_rows() {
-	let Ok(ram) = std::fs::read("E:/ratchet/rac2/states/fg1/0262/eeMemory.bin") else { return };
+	let Ok(ram) = std::fs::read("DEVTREE/rac2/states/fg1/0262/eeMemory.bin") else { return };
 	let t = Texts::find(&ram).expect("text table in 0262");
 	let rows: Vec<String> = PAUSE_IDS.iter().map(|&id| t.get(&ram, id).unwrap_or_default()).collect();
 	assert_eq!(rows, ["Weapons", "Gadgets", "Quick Select", "Items", "Help", "Options", "Special"]);
@@ -187,7 +187,7 @@ fn usa_manager_word_takes_only_ram_pointers() {
 /// "the new menu is missing") reads as the pause root through `manager`; with the constant alone it read as no menu.
 #[test]
 fn level_1_pause_reads_through_the_moved_manager() {
-	let Ok(ram) = std::fs::read("E:/ratchet/scratch_rc2_b42/bisect/dump_p1/ram00070.bin") else { return };
+	let Ok(ram) = std::fs::read("DEVTREE/scratch_rc2_b42/bisect/dump_p1/ram00070.bin") else { return };
 	let s = modern_open::find(&ram).and_then(|l| modern_open::snap(&ram, &l)).expect("menu up");
 	assert_eq!(rd(&ram, MANAGER), 0);
 	assert_eq!(gate(s.page_id, rd(&ram, s.page + 0xe0), rd(&ram, MANAGER), rd(&ram, TITLE_STATE)), None, "the old read");
@@ -200,7 +200,7 @@ fn level_1_pause_reads_through_the_moved_manager() {
 /// The bank's title state (fg1 0000): the code-found manager word is set there, the title must still never read as the pause.
 #[test]
 fn bank_title_state_is_never_the_pause() {
-	let Ok(ram) = std::fs::read("E:/ratchet/rac2/states/fg1/0000/eeMemory.bin") else { return };
+	let Ok(ram) = std::fs::read("DEVTREE/rac2/states/fg1/0000/eeMemory.bin") else { return };
 	let Some(s) = modern_open::find(&ram).and_then(|l| modern_open::snap(&ram, &l)) else { return };
 	assert_eq!(s.g, TITLE_STATE);
 	assert_ne!(s.manager, 0, "the title's own manager word is set: the trap this guards");
@@ -260,33 +260,63 @@ fn texts_are_not_still_after_a_language_change() {
 	assert!(t2.still(&ram));
 }
 
-/// [b50 V4] A miss is remembered until language / level / mode change (or MISS_RECHECK calls); a found table is re-used without a scan.
+/// [b50 V4] A miss is remembered until language / level / mode change (or [b103 K2] its field window); a found table is re-used
+/// without a scan.
 #[test]
 fn the_finder_scans_once_for_a_miss_and_once_for_a_hit() {
 	let mut f = Finder::default();
 	let mut ram = vec![0u8; 0x1b_0000];
 	for _ in 0..50 {
-		assert!(f.find(&ram).is_none());
+		assert!(f.find_at(&ram, 0).is_none());
 	}
 	assert_eq!(f.scans, 1, "50 misses, one scan");
 	ram[0x1a7a78] = 5; // level changes: scan again
-	assert!(f.find(&ram).is_none());
+	assert!(f.find_at(&ram, 0).is_none());
 	assert_eq!(f.scans, 2);
 	put_table(&mut ram, 0x10_0100, "Weapons");
 	ram[0x1a7a78] = 6;
-	assert!(f.find(&ram).is_some());
+	assert!(f.find_at(&ram, 0).is_some());
 	assert_eq!(f.scans, 3);
 	for _ in 0..50 {
-		assert!(f.find(&ram).is_some());
+		assert!(f.find_at(&ram, 0).is_some());
 	}
 	assert_eq!(f.scans, 3, "the known place answers");
 	ram[0x10_0104] = 0; // the table is gone
-	assert!(f.find(&ram).is_none());
+	assert!(f.find_at(&ram, 0).is_none());
 	assert_eq!(f.scans, 4);
-	for _ in 0..=MISS_RECHECK {
-		let _ = f.find(&ram);
+	for _ in 0..300 {
+		let _ = f.find_at(&ram, 1);
 	}
-	assert_eq!(f.scans, 5, "the memo expires after MISS_RECHECK calls");
+	assert_eq!(f.scans, 4, "calls alone never re-scan");
+	let _ = f.find_at(&ram, MISS_FIELDS);
+	assert_eq!(f.scans, 5, "the memo expires after MISS_FIELDS fields");
+}
+
+/// [b103 K2] (review M1) A key with no intact table for good: the scans thin out (window doubles up to `MISS_FIELDS_MAX`); a key change
+/// scans at once with the short window again.
+#[test]
+fn repeated_misses_of_one_key_back_off() {
+	let mut f = Finder::default();
+	let mut ram = vec![0u8; 0x1b_0000];
+	ram[0x1a7a78] = 7;
+	let mut scans_at = Vec::new();
+	for field in 0..2000u64 {
+		let before = f.scans;
+		assert!(f.find_at(&ram, field).is_none());
+		if f.scans != before {
+			scans_at.push(field);
+		}
+	}
+	assert_eq!(&scans_at[..6], &[0, 30, 90, 210, 450, 690]);
+	assert!(scans_at.windows(2).all(|w| w[1] - w[0] <= MISS_FIELDS_MAX));
+	ram[0x1a7a78] = 8;
+	let n = f.scans;
+	assert!(f.find_at(&ram, 2000).is_none());
+	assert_eq!(f.scans, n + 1, "a level change scans at once");
+	assert!(f.find_at(&ram, 2000 + MISS_FIELDS - 1).is_none());
+	assert_eq!(f.scans, n + 1, "short window again");
+	assert!(f.find_at(&ram, 2000 + MISS_FIELDS).is_none());
+	assert_eq!(f.scans, n + 2);
 }
 
 #[test]
@@ -315,4 +345,121 @@ fn an_arrow_the_extra_tab_ate_stays_eaten_until_released() {
 	assert_eq!((e, out), (DOWN, BIT[CROSS]), "other buttons pass");
 	assert_eq!(eat_held(e, 0, 0), (0, 0), "released");
 	assert_eq!(eat_held(0, 0, DOWN), (0, DOWN), "a new press after the release goes through");
+}
+
+#[test]
+fn shoulders_walk_the_pause_root_like_left_right() {
+	use rac_engine::input::binds::{L1, R1};
+	assert_eq!(shoulders_as_dpad(BIT[L1]), LEFT);
+	assert_eq!(shoulders_as_dpad(BIT[R1] | BIT[CROSS]), RIGHT | BIT[CROSS]);
+	assert_eq!(pause_pad(shoulders_as_dpad(BIT[R1])), DOWN);
+	assert_eq!(shoulders_as_dpad(0), 0);
+}
+
+/// [b103 M2] Records `ids` at `rec`, their strings `words` packed from `strs` (string + NUL padding to 16 bytes).
+fn put_packed(ram: &mut [u8], rec: usize, strs: usize, recs: &[(u32, &str)]) {
+	for (k, (id, w)) in recs.iter().enumerate() {
+		let (r, p) = (rec + 16 * k, strs + 16 * k);
+		ram[r..r + 4].copy_from_slice(&(p as u32).to_le_bytes());
+		ram[r + 4..r + 8].copy_from_slice(&id.to_le_bytes());
+		ram[p..p + 16].fill(0);
+		ram[p..p + w.len()].copy_from_slice(w.as_bytes());
+	}
+}
+
+const OLD: [(u32, &str); 4] = [(0xa46, "#"), (0xb62, "Waffen alt"), (0xb63, "Gadgets alt"), (0xbc4, "Spezial")];
+const NEW: [(u32, &str); 4] = [(0xa46, "#"), (0xb62, "Weapons"), (0xb63, "Gadgets"), (0xbc4, "Special")];
+
+/// [b103 M2] (R42 / R48) A level change leaves the old table's records while the new level's table is written over its strings: the
+/// cached old table is no longer `still`, and the scan skips it (dead strings) for the live one, which lies HIGHER in RAM.
+#[test]
+fn a_dead_table_left_over_a_level_change_is_dropped() {
+	let mut ram = vec![0u8; 0x1b_0000];
+	ram[0x1a7a78] = 19;
+	put_packed(&mut ram, 0x10_0100, 0x10_0800, &OLD);
+	let old = Texts::find(&ram).expect("old table");
+	assert_eq!(old.get(&ram, 0xb62).as_deref(), Some("Waffen alt"));
+	assert!(old.still(&ram));
+	// Level 3 arrives: its table's records land on the old strings, its strings after them.
+	ram[0x1a7a78] = 3;
+	assert!(!old.still(&ram), "the level key changed");
+	put_packed(&mut ram, 0x10_0800, 0x10_0840, &NEW);
+	assert!(Texts::anchor_ok(&ram, old.anchor), "the old anchor records survive");
+	assert!(!Texts::around(&ram, old.anchor, 0).intact(&ram), "but their strings are dead");
+	let t = Texts::find(&ram).expect("live table");
+	assert_eq!(t.start, 0x10_0800);
+	assert_eq!(t.get(&ram, 0xb62).as_deref(), Some("Weapons"));
+	assert!(t.still(&ram));
+	// A fresh finder (another reader thread) takes the live one too, not the first anchor.
+	let mut f = Finder::default();
+	assert_eq!(f.find(&ram).map(|t| t.start), Some(0x10_0800));
+}
+
+/// [b103 M2] A cached table whose strings change after the find (same level key) is dropped by the fingerprint.
+#[test]
+fn texts_are_not_still_after_their_strings_change() {
+	let mut ram = vec![0u8; 0x1b_0000];
+	put_packed(&mut ram, 0x10_0100, 0x10_0800, &NEW);
+	let t = Texts::find(&ram).expect("table");
+	assert!(t.still(&ram));
+	ram[0x10_0810] = b'X';
+	assert!(!t.still(&ram), "a sampled string changed");
+}
+
+/// [b103 M2 / K2] No intact table anywhere (review M1): no table is answered (the pause root shows retail's classic page; a dead
+/// table's garbage never becomes a label), the miss is remembered, and once a table is intact a later scan takes it.
+#[test]
+fn a_table_that_fails_intact_is_never_answered() {
+	let mut ram = vec![0u8; 0x1b_0000];
+	put_packed(&mut ram, 0x10_0100, 0x10_0800, &NEW);
+	ram[0x10_0808] = 1; // "#" segment: a byte after its NUL
+	let mut f = Finder::default();
+	assert!(f.find_at(&ram, 100).is_none(), "not intact: no table");
+	for k in 0..10 {
+		assert!(f.find_at(&ram, 100 + k).is_none());
+	}
+	assert_eq!(f.scans, 1, "the miss is remembered");
+	ram[0x10_0808] = 0;
+	assert!(f.find_at(&ram, 100 + MISS_FIELDS - 1).is_none(), "still within the window");
+	let t = f.find_at(&ram, 100 + MISS_FIELDS).expect("re-scanned: intact now");
+	assert_eq!(f.scans, 2);
+	assert!(t.still(&ram), "live");
+	// A found table that later fails `intact` (same key) is dropped at the next call.
+	ram[0x10_0808] = 1;
+	assert!(f.find_at(&ram, 100 + MISS_FIELDS + 1).is_none());
+}
+
+/// [b103 M2] The user's level-19 state (when this PC has it): its table is live; cost of `still` (every reader, every field).
+#[test]
+fn still_cost_on_the_user_state() {
+	let Ok(ram) = std::fs::read("DEVTREE/scratch_rc2_b42/b103/M/state19/eeMemory.bin") else { return };
+	let t0 = std::time::Instant::now();
+	let t = Texts::find(&ram).expect("table");
+	let found = t0.elapsed();
+	assert_eq!((t.start, t.n), (0x1c3_c200, 2179));
+	assert!(t.intact(&ram));
+	let t0 = std::time::Instant::now();
+	let mut ok = 0;
+	for _ in 0..10_000 {
+		ok += std::hint::black_box(&t).still(std::hint::black_box(&ram)) as u32;
+	}
+	let per = t0.elapsed() / 10_000;
+	eprintln!("M2 state19: find {found:?}, still {per:?} per call");
+	assert_eq!(ok, 10_000);
+}
+
+/// [b103 M2] (R42, reproduced on rc2_b102_1.exe: b103/M/dumps_w1) A warp clears the old table, the new level's arrives ~600 fields
+/// later under the same key: the remembered miss expires after `MISS_FIELDS` fields however few calls came in.
+#[test]
+fn a_remembered_miss_expires_by_fields() {
+	let mut f = Finder::default();
+	let mut ram = vec![0u8; 0x1b_0000];
+	ram[0x1a7a78] = 20;
+	assert!(f.find_at(&ram, 140).is_none());
+	assert!(f.find_at(&ram, 150).is_none());
+	assert_eq!(f.scans, 1, "remembered within MISS_FIELDS");
+	put_packed(&mut ram, 0x10_0100, 0x10_0800, &NEW);
+	assert!(f.find_at(&ram, 160).is_none(), "still remembered");
+	assert_eq!(f.find_at(&ram, 140 + MISS_FIELDS).map(|t| t.start), Some(0x10_0100), "expired: scanned, found");
+	assert_eq!(f.scans, 2);
 }

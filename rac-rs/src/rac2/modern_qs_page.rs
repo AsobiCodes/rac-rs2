@@ -13,6 +13,9 @@ use rac_engine::ui::kit::page::PageScreen;
 use rac_engine::ui::prim::{Align, Border, FontRole, Prim, Rect, Rgba, TextRun};
 use rac_engine::ui::theme::*;
 
+#[path = "modern2_qs.rs"]
+mod qs2;
+
 pub const BUTTON: Rect = Rect::new(672.0, 598.0, 260.0, 44.0);
 const PAD: f32 = 20.0;
 const CYAN: Rgba = Rgba::rgb(0x7FD3E6);
@@ -25,7 +28,7 @@ const HAND_Y: f32 = 478.0;
 const HAND_H: f32 = 52.0;
 #[allow(clippy::too_many_arguments)]
 fn text(out: &mut Vec<Prim>, x: f32, y: f32, role: FontRole, px: f32, colour: Rgba, align: Align, max_w: f32, s: &str) {
-	out.push(Prim::Text(TextRun { x, y, role, px, colour, align, max_w, track: 0.0, text: s.to_string() }));
+	out.push(Prim::Text(TextRun { x, y, role, px, colour, align, max_w, track: 0.0, text: if rac_engine::ui::skin::v2() { rac_engine::ui::inline::modern2(s) } else { s.to_string() } }));
 }
 
 fn fill(out: &mut Vec<Prim>, rect: Rect, radius: f32, fill: Rgba, border: Option<(f32, Rgba)>) {
@@ -45,11 +48,13 @@ pub struct Built {
 	pub prev: Rect,
 	pub next: Rect,
 	pub button: Option<Rect>,
+	/// [b113] The cells drawn as hex plates (Modern 2.0 honeycomb): hit by the hexagon's shape, not the plate's box.
+	pub hex: Vec<(usize, usize)>,
 }
 
 impl Built {
 	pub fn cell_at(&self, x: f32, y: f32) -> Option<(usize, usize)> {
-		self.cells.iter().find(|c| c.1.contains(x, y)).map(|c| c.0)
+		self.cells.iter().find(|c| if self.hex.contains(&c.0) { rac_engine::ui::kit::skin2::grid::in_hex(c.1, x, y) } else { c.1.contains(x, y) }).map(|c| c.0)
 	}
 
 	pub fn slot_at(&self, x: f32, y: f32) -> Option<u32> {
@@ -171,6 +176,9 @@ pub fn build_look(f: &Facts, m: &dyn rac_engine::ui::kit::TextMeasure, look: &cr
 }
 
 fn build_with(f: &Facts, lang: usize, lead: Option<(&dyn rac_engine::ui::kit::TextMeasure, &crate::modern_pages::Look)>) -> Built {
+	if rac_engine::ui::skin::v2() {
+		return qs2::build(f, lang, lead);
+	}
 	let mut out = Vec::new();
 	fill(&mut out, GRID_PANEL, 16.0, PANEL, Some((1.0, HAIRLINE)));
 	let inner = GRID_PANEL.inset(PAD);
@@ -206,5 +214,5 @@ fn build_with(f: &Facts, lang: usize, lead: Option<(&dyn rac_engine::ui::kit::Te
 		}
 		BUTTON
 	});
-	Built { prims: out, cells, slots, prev, next, button }
+	Built { prims: out, cells, slots, prev, next, button, hex: Vec::new() }
 }

@@ -45,18 +45,20 @@ pub(super) fn look() -> Look {
 
 /// The modern pages in `step`'s draw order. A page whose draw does not run this frame keeps its last window state unless cleared,
 /// and its `event` (run before the Options page's and the game's) would swallow every click: F1, load frames, Options up.
-const PAGES: [fn(); 7] = [
+const PAGES: [fn(); 9] = [
 	super::screens_vendor::clear,
 	super::screens_ship::clear,
 	super::screens_map::clear,
 	super::screens_grid::clear,
 	super::screens_items::clear,
 	super::screens_qs::clear,
+	super::screens_planet::clear, // [b103 P2] R49
+	super::screens_area::clear, // [b102 M3]
 	super::screens_load::clear, // [PC] ld lane
 ];
 
 /// The slot pages' place in `PAGES`: the only pages drawn without the world (at the title).
-const LOAD: usize = 6;
+const LOAD: usize = 8;
 
 fn clear_pages(from: usize) {
 	PAGES[from..].iter().for_each(|c| c());
@@ -81,7 +83,9 @@ pub(super) fn step(g: &mut Gpu, world: bool, aspect: f32, done: u64) {
 	// [PC] Debug mode's planet list is up: the modern page steps aside (pc_devtools.rs; R&C1 pause.rs Gate::list_open). fx1: only the
 	// drawing does; the readers' READY and the kept scene stay, so the page is back on the first frame after the list closes (check A
 	// run dl: one classic Weapons field 169 when READY dropped with the list).
-	let show = ok && !crate::pc_devtools::list_open();
+	// [b79] The same while a script mod's own screen is up (omni_input.rs `screen_held`): it draws on the mods' menu layer, which the
+	// page's tab bar, site box and prompts would cover.
+	let show = ok && !crate::pc_devtools::list_open() && !crate::omni_input::screen_held();
 	super::screens_hold::begin(done); // [PC] fx1: the picture's fields for the preview holes (screens_preview.rs)
 	// The readers' READY stays on across one display frame without the world (screens_hold.rs `world_latch`).
 	let ready = ok && super::screens_hold::world_latch(world);
@@ -92,6 +96,8 @@ pub(super) fn step(g: &mut Gpu, world: bool, aspect: f32, done: u64) {
 	crate::modern_grid::set_ready(ready);
 	super::screens_qs::set_ready(ready);
 	crate::modern_map::set_ready(ready);
+	crate::modern_area::set_ready(ready); // [b102 M3]
+	crate::modern_planet::set_ready(ready); // [b103 P2] R49
 	let before: Vec<(usize, [f32; 4])> = g.hud.iter().map(|q| (q.tex, q.rect)).collect(); // [b58 M1] the HUD before the pages
 	let drew = pages(g, ok, show, world, aspect, done);
 	// [PC] The last modern page kept over retail's short gaps (page changes, the close, transient cursor fields: screens_hold.rs);
@@ -185,6 +191,18 @@ fn pages(g: &mut Gpu, ok: bool, show: bool, world: bool, aspect: f32, done: u64)
 		*lock() = None;
 		return true;
 	}
+	// [b103 P2] R49: the planet panel after the Galactic Map (screens_planet.rs).
+	if ok && world && super::screens_planet::draw(g) {
+		clear_pages(7);
+		*lock() = None;
+		return true;
+	}
+	// [b102 M3] The modern in-level Map / Missions pages (screens_area.rs), display only.
+	if ok && world && super::screens_area::draw(g) {
+		clear_pages(LOAD);
+		*lock() = None;
+		return true;
+	}
 	// [b57 NG] The title's memory-card message box over the title root (screens_cardbox.rs), before the pages it stands over.
 	crate::modern_card_box::set_ready(ok_read);
 	if !ok {
@@ -267,7 +285,7 @@ impl App {
 		if super::screens_optlist::event(self.ui_pos, event) { // [b45 P4B]
 			return true;
 		}
-		if super::screens_map::event(self.ui_pos, event) {
+		if super::screens_map::event(self.ui_pos, event) || super::screens_planet::event(self.ui_pos, event) {
 			return true;
 		}
 		let mut g = lock();

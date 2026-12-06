@@ -135,13 +135,16 @@ fn dev_script(field: u32) -> Option<bool> {
 
 /// Game thread, before each field: the device of this field's texts; the canary check when asked.
 pub fn begin_field(mem: &mut Mem, field: u32, live: bool) {
+	// [b86 K] The device verdict is taken with the prompts off too (`keyprompts=off`): the Back rule of the modern pages
+	// (`circle_back`, `set_device`) reads it, and a DEVICE stuck on the pad treated a mouse click as a pad press.
+	// [PC] A replay with pc.bin: the session's device of this field (pc_rec.rs), which a recorded session notes.
+	let forced = crate::pc_rec::device_now().or_else(|| dev_script(field)).or(if live { None } else { Some(false) });
+	let changed = device_step(&DEVICE, forced);
 	if !enabled() {
 		return;
 	}
 	FIELD.store(field, Ordering::Relaxed);
-	// [PC] A replay with pc.bin: the session's device of this field (pc_rec.rs), which a recorded session notes.
-	let forced = crate::pc_rec::device_now().or_else(|| dev_script(field)).or(if live { None } else { Some(false) });
-	if let Some(kb) = DEVICE.begin_field(forced) {
+	if let Some(kb) = changed {
 		eprintln!("rac2-play: prompts: {} prompts from field {field}", if kb { "keyboard" } else { "gamepad" });
 	}
 	let kb = DEVICE.keyboard_now();
@@ -149,6 +152,11 @@ pub fn begin_field(mem: &mut Mem, field: u32, live: bool) {
 	crate::pc_rec::note_device(kb);
 	sync(mem, style(kb, kb && crate::modcam_ui::modern()));
 	canary(mem, field);
+}
+
+/// [b86 K] The device step of a field, whatever the prompts option says; Some(keyboard) when the verdict changed.
+fn device_step(dev: &Device, forced: Option<bool>) -> Option<bool> {
+	dev.begin_field(forced)
 }
 
 /// What the canary range must hold: 0xA5, except the bytes `place` wrote (canary runs only).

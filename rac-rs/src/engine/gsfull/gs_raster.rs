@@ -94,6 +94,8 @@ pub struct Ctx {
     pub(super) ozfar: bool,
     /// Overlay see-through plane (GsOvl::t; 1024 x 1024 u8, 0 = none): an overlay draw's destination alpha, kept out of VRAM.
     pub(super) ot: usize,
+    /// [b86 X] Overlay boost plane (GsOvl::tb; 1024 x 1024 u8, 0 = none): the transmission above 1 (`ovl_keep`), t + tb = 255 T.
+    pub(super) otb: usize,
 }
 
 impl Ctx {
@@ -564,6 +566,12 @@ fn gspix_probe() -> Option<(u32, u32)> {
     })
 }
 
+/// [RV3b-F3] Is either pixel probe (`RAC_GSPIX`, `RAC_GSPIX_COLS`) set? One read per shaded pixel instead of both probes and a walk.
+fn gspix_any() -> bool {
+    static P: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *P.get_or_init(|| gspix_probe().is_some() || !gspix_cols().is_empty())
+}
+
 /// PROBE (fx21): RAC_GSPIX_COLS=x:y0-y1;x:y0-y1 prints GSPIX lines for those pixel columns.
 fn gspix_cols() -> &'static [(u32, u32, u32)] {
     static P: std::sync::OnceLock<Vec<(u32, u32, u32)>> = std::sync::OnceLock::new();
@@ -751,7 +759,7 @@ fn bilerp(t: [u32; 4], fx: u32, fy: u32) -> [u8; 4] {
 #[inline(always)]
 unsafe fn shade(d: &Dst, x: u32, y: u32, pos: usize, z: u32, rgba: [f32; 4], pu: f32, pv: f32, pf: f32, pq: f32, acc: &mut Acc) {
     let cx = d.cx;
-    let probe = match gspix_probe() {
+    let probe = gspix_any() && match gspix_probe() {
         Some((0, step)) => x % step == 0 && y % step == 0 && cx.tme && (1..0x30).contains(&(rgba[3] as i32)) && cx.alpha & 0xff == 0x44,
         p => p == Some((x, y)) || gspix_cols().iter().any(|&(cx0, y0, y1)| cx0 == x && (y0..=y1).contains(&y)),
     };
@@ -904,47 +912,131 @@ unsafe fn shade(d: &Dst, x: u32, y: u32, pos: usize, z: u32, rgba: [f32; 4], pu:
 }
 
 /// A pixel of an R&C2 HUD overlay draw (Ctx::ovl). rgb is premultiplied (the buffer was cleared to black); the see-through
-/// byte t (255 = all of the native picture) follows the blend: (Cs - Cd) * As + Cd keeps (128 - As) / 128 of it, Cs + Cd
-/// keeps all, anything else none [I].
-/// t lives in its own plane (Ctx::ot), never in VRAM: the pixel is written as retail would (v: its alpha, or the game's top byte
-/// under FBMSK / PSMCT24), so the game's data in the buffer's top byte (T8H indices) survives the HUD.
+/// share T (255 = all of the native picture) follows the blend's destination factor (`ovl_keep`).
+/// T lives in its own planes (Ctx::ot: up to 255, Ctx::otb: the part above 255, halved), never in VRAM: the pixel is written as retail
+/// would (v: its alpha, or the game's top byte under FBMSK / PSMCT24), so the game's data in the buffer's top byte (T8H indices) survives
+/// the HUD.
 #[cold]
 unsafe fn overlay_px(d: &Dst, cx: &Ctx, abe: bool, c: [i32; 4], x: u32, y: u32, z: u32, v: u32) {
     let fa = a32(d.l, cx.fbp, cx.fbw, x, y);
     let old = (d.vram.add(fa) as *const u32).read_unaligned();
-    let tp = ovl_t(cx, x, y);
-    let t_old = tp.map_or(255, |p| *p as u32);
-    let t = match (abe, cx.ba, cx.bb, cx.bd) {
-        (true, 0, 1, 1) => {
-            let cf = match cx.bc {
-                0 => c[3],
-                1 => 0x80,
-                _ => cx.fix,
-            };
-            t_old * (128 - cf.clamp(0, 128)) as u32 / 128
-        }
-        (true, 0, 2, 1) => t_old,
-        _ => 0,
-    };
+    let (tp, bp) = (ovl_t(cx, x, y), ovl_tb(cx, x, y));
+    // [b87 R1] The boost byte holds (T - 255) / 2: T up to 765 = 3 x the native picture.
+    let t_old = ovl_join(tp.map_or(255, |p| *p), bp.map_or(0, |p| *p));
+    // [b86 X] Without a boost plane T stops at 255 (all of the native picture), as before.
+    let t_max = if bp.is_some() { OVL_T_MAX } else { 255 };
+    // [b87 R1, review 86 A m1] Ad as `shade`'s colour blend took it: the see-through plane for PSMCT32 (`dst_of`), 0x80 for PSMCT24
+    // (an overlay draw is never 16-bit: `Gs::overlay_ctx`).
+    let da = if cx.fpsm == 0 { tp.map_or(255, |p| *p as i32) } else { 0x80 };
+    let t = if cx.fbmsk & 0xff_ffff == 0xff_ffff { t_old } else { ovl_keep(abe, (cx.ba, cx.bb, cx.bc, cx.bd), c, da, cx.fix, t_old).min(t_max) };
+    if boost_log() {
+        boost_count(cx, abe, bp.is_some(), t);
+    }
     let w = if cx.fpsm == 1 { (v & 0xff_ffff) | (old & 0xff00_0000) } else { v };
     (d.vram.add(fa) as *mut u32).write_unaligned(w);
+    let (t_lo, t_hi) = ovl_split(t);
     if let Some(p) = tp {
-        *p = t as u8;
+        *p = t_lo;
     }
-    // The depth / vote logic compares the packed overlay pixels (premultiplied rgb + see-through byte), as when t was in VRAM.
-    let (old, new) = ((old & 0xff_ffff) | t_old << 24, (v & 0xff_ffff) | t << 24);
+    if let Some(p) = bp {
+        *p = t_hi;
+    }
+    // The depth / vote logic compares the overlay pixels (premultiplied rgb + see-through share), as when t was VRAM's top byte; the
+    // share counts whole (a pass that only brightens the native picture under an empty pixel changes T alone: 255 -> up to OVL_T_MAX 765).
+    let (old, new) = (old & 0xff_ffff, v & 0xff_ffff);
     if cx.oz != 0 && x < 1024 && y < 1024 {
         let p = (cx.oz as *mut u32).add(y as usize * 1024 + x as usize);
         // A HUD-class pixel is in front (MAX); one that leaves the buffer as it was (source alpha 0: the EE sends such quads over the
         // lamp glows [C: R&C2 Aranos field 3300, TEST 0x33001, RAC_GSPIX 125,129]) must not lift the depth of a layer already there.
         if !cx.ozfx {
-            *p = if new != old { u32::MAX } else { *p };
+            *p = if new != old || t != t_old { u32::MAX } else { *p };
         } else if *p != u32::MAX {
             // An effect pixel keeps the depth of the effect that coloured it most (ovl_vote.rs), not the nearest one.
             let wp = p.add(super::ovl_vote::PLANE);
-            (*p, *wp) = super::ovl_vote::vote(*p, *wp, if cx.ozfar { super::ovl_vote::SPACE } else { z.max(1) }, super::ovl_vote::contribution(old, new));
+            let c = super::ovl_vote::contribution(old, new) + t_old.abs_diff(t);
+            (*p, *wp) = super::ovl_vote::vote(*p, *wp, if cx.ozfar { super::ovl_vote::SPACE } else { z.max(1) }, c);
         }
     }
+}
+
+/// [b86 X] The largest see-through share an overlay pixel keeps with a boost plane. [b87 R1] 3 x the native picture (`t` 255 + 2 x
+/// `tb` 255; was 2 x): retail's brightest Cd As + Cd is kd = 383 / 128, and the explosion disc reaches 2.4..2.7 x inside on the PS2
+/// (Gorn field 380, GSPIX 30,250: tex alpha 123 x vertex alpha 191) and about 3 x on Snivelak (the full-screen white wash); a 2 x cap
+/// flattened the disc's edge. The window multiplies the picture under it by up to 3 (`viewer/gpu/ov_depth.rs` boost passes).
+pub(super) const OVL_T_MAX: u32 = 765;
+
+/// [b88 X] The see-through share T (0..=`OVL_T_MAX`) as the planes hold it: (`t` byte = T up to 255, `tb` byte = (T - 255) / 2). An even T
+/// past 255 loses 1 (review 87 A nit 2: 256 reads back as 255, 764 as 763; odd values are exact).
+#[inline(always)]
+fn ovl_split(t: u32) -> (u8, u8) {
+    (t.min(255) as u8, (t.min(OVL_T_MAX).saturating_sub(255) / 2) as u8)
+}
+
+/// [b88 X] The inverse of `ovl_split`: T from the two plane bytes.
+#[inline(always)]
+fn ovl_join(t: u8, tb: u8) -> u32 {
+    t as u32 + 2 * tb as u32
+}
+
+/// [b88 X] `RAC2_BOOSTLOG=1` (find-out log, read once): per field the overlay pixels of a brightening blend (Cd C + Cd), those that kept
+/// T > 255, those without a boost plane or under a full RGB FBMSK, and the largest T, printed and cleared by `Gs::overlay_boost`.
+pub fn boost_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RAC2_BOOSTLOG").is_some())
+}
+
+/// [b88 X] The counters of `boost_log`: brightening-blend pixels, T > 255, no boost plane, full FBMSK, largest T.
+pub(crate) static BOOST_N: [std::sync::atomic::AtomicU32; 5] = [const { std::sync::atomic::AtomicU32::new(0) }; 5];
+
+#[cold]
+fn boost_count(cx: &Ctx, abe: bool, has_bp: bool, t: u32) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !(abe && cx.ba == 1 && cx.bd == 1 && cx.bb == 2) {
+        return;
+    }
+    BOOST_N[0].fetch_add(1, Relaxed);
+    if t > 255 {
+        BOOST_N[1].fetch_add(1, Relaxed);
+    }
+    if !has_bp {
+        BOOST_N[2].fetch_add(1, Relaxed);
+    }
+    if cx.fbmsk & 0xff_ffff == 0xff_ffff {
+        BOOST_N[3].fetch_add(1, Relaxed);
+    }
+    BOOST_N[4].fetch_max(t, Relaxed);
+}
+
+/// [b86 X] The see-through byte (255 = all of the native picture N) after an overlay pixel. The overlay holds premultiplied colour P and
+/// transmission T = t / 255 (shown = P + T N); the GS blend (A - B) * C + D is linear in Cd = P + T N, so N keeps the factor
+/// kd = C [A = Cd] - C [B = Cd] + [D = Cd] (k_hd's `kd` in gscap/draw/gpu.wgsl, the sharp HUD's same model), not below 0. Before,
+/// every blend but (Cs - Cd) C + Cd and Cs C + Cd made the pixel opaque, so a pass that only scales the frame drew opaque black where
+/// the overlay is empty: R&C2's explosion flash disc, ALPHA 0x8000000049 = Cd As + Cd (TEX0 0x8006320599307194, Gorn field 380..385;
+/// TEX0 0x80065ec5993072fa, Snivelak field 148..149) [C: b86 x runs g0_nat / s0_nat, RAC_GSPIX] = the black boxes around explosions.
+/// Brightening (kd > 1) gives T > 1 (the PS2's pale disc: the picture under it times 1 + As / 128): the caller keeps it up to
+/// `OVL_T_MAX` in the boost plane. No blend (or PABE off for the pixel): opaque. `c` = C's selector as the caller's (0 As, 1 Ad = `da`,
+/// the value the colour blend used: review 86 A m1, was 0x80 while the colour took the plane's byte; 2 FIX).
+/// [b87 R1, review 86 A m2] A blend that subtracts the source (its factor on Cs, C [A = Cs] - C [B = Cs] + 128 [D = Cs], below 0:
+/// (Cd - Cs) C + Cd, Cd - Cs C) would need a negative overlay colour, which the clamped RGBA8 overlay cannot hold (shown N (1 + C) instead
+/// of N (1 + C) - Cs C: too bright): such a pixel keeps the rule before build 86, opaque. [b88 X, review 87 A m1] Per pixel: a source texel
+/// with rgb 0 subtracts nothing, so the destination factor alone is exact there (T kept as kd says; a whole quad was an opaque box).
+/// `c` = the source colour (rgb, As).
+#[inline(always)]
+fn ovl_keep(abe: bool, (ba, bb, bc, bd): (u8, u8, u8, u8), c: [i32; 4], da: i32, fix: i32, t_old: u32) -> u32 {
+    if !abe {
+        return 0;
+    }
+    let cf = match bc {
+        0 => c[3],
+        1 => da,
+        _ => fix,
+    };
+    let ks = cf * (ba == 0) as i32 - cf * (bb == 0) as i32 + 128 * (bd == 0) as i32;
+    if ks < 0 && c[0] | c[1] | c[2] != 0 {
+        return 0;
+    }
+    let kd = cf * (ba == 1) as i32 - cf * (bb == 1) as i32 + 128 * (bd == 1) as i32;
+    (t_old as i32 * kd / 128).max(0) as u32
 }
 
 /// The destination pixel a draw reads (blend, DATE, FBMSK, RGB-only writes) and its alpha byte for PSMCT32. An overlay draw always
@@ -967,10 +1059,67 @@ unsafe fn ovl_t(cx: &Ctx, x: u32, y: u32) -> Option<*mut u8> {
     (cx.ot != 0 && x < 1024 && y < 1024).then(|| (cx.ot as *mut u8).add(y as usize * 1024 + x as usize))
 }
 
+/// [b86 X] The overlay boost byte of pixel (x, y) (Ctx::otb), None outside the 1024 x 1024 plane or without one.
+#[inline(always)]
+unsafe fn ovl_tb(cx: &Ctx, x: u32, y: u32) -> Option<*mut u8> {
+    (cx.otb != 0 && x < 1024 && y < 1024).then(|| (cx.otb as *mut u8).add(y as usize * 1024 + x as usize))
+}
+
 #[cfg(test)]
 mod ovl_tests {
     use super::super::gs_mem::luts;
     use super::*;
+
+    /// [b86 X] The see-through byte follows the blend's destination factor: the explosion flash disc (ALPHA 0x49 = Cd As + Cd, Gorn /
+    /// Snivelak) leaves an empty overlay pixel see-through instead of opaque black; the old cases are unchanged.
+    #[test]
+    fn ovl_keep_follows_the_destination_factor() {
+        use super::ovl_keep;
+        let kc = |al: u64, c: [i32; 4], da: i32, fix: i32, t: u32| ovl_keep(true, ((al & 3) as u8, (al >> 2 & 3) as u8, (al >> 4 & 3) as u8, (al >> 6 & 3) as u8), c, da, fix, t);
+        let kda = |al: u64, sa: i32, da: i32, fix: i32, t: u32| kc(al, [9, 9, 9, sa], da, fix, t);
+        let k = |al: u64, sa: i32, fix: i32, t: u32| kda(al, sa, 0x80, fix, t);
+        assert_eq!(k(0x49, 123, 0, 255), 500, "Cd As + Cd (brighten): the native picture times 1 + As / 128, not opaque black");
+        assert_eq!(k(0x49, 128, 0, 255), 510, "[b87 R1] As 128: 2 x");
+        assert_eq!(k(0x49, 255, 0, 255), 763, "[b87 R1] As 255: retail's brightest, 383 / 128 (~3 x; overlay_px keeps up to OVL_T_MAX 765)");
+        assert_eq!(k(0x49, 123, 0, 100), 196, "... a partly covered pixel keeps (1 + As) of its share");
+        assert_eq!(k(0x49, 123, 0, 0), 0, "... an opaque HUD pixel stays opaque");
+        assert_eq!(k(0x44, 64, 0, 255), 127, "(Cs - Cd) As + Cd: (128 - As) / 128 kept, as before");
+        assert_eq!(k(0x44, 200, 0, 255), 0, "As past 128: nothing kept, as before");
+        assert_eq!(k(0x48, 64, 0, 200), 200, "Cs As + Cd (additive): all kept, as before");
+        assert_eq!(k(0xa9, 0, 0x40, 255), 127, "Cd FIX (dim by half, A Cd B 0 C FIX D 0): half kept");
+        assert_eq!(k(0xa8, 0, 0x40, 255), 0, "Cs FIX: opaque");
+        assert_eq!(k(0x01, 77, 0, 255), 153, "(Cd - Cs) As + Cs: As / 128 kept (Cs keeps (128 - As) / 128 >= 0)");
+        // [b87 R1, review 86 A m2] A blend that subtracts the source cannot be held (negative overlay colour): opaque, as before build 86.
+        assert_eq!(k(0x62, 0, 0x50, 180), 0, "Cd - Cs FIX (subtracts the source): opaque");
+        assert_eq!(k(0x41, 64, 0, 255), 0, "(Cd - Cs) As + Cd: opaque");
+        assert_eq!(k(0x01, 200, 0, 255), 0, "(Cd - Cs) As + Cs with As past 128 (Cs factor below 0): opaque");
+        assert_eq!(k(0x41, 0, 0, 255), 255, "... As 0 subtracts nothing: the native picture as it was");
+        // [b88 X, review 87 A m1] Per pixel: a black source texel subtracts nothing, so the destination factor is exact there.
+        assert_eq!(kc(0x62, [0, 0, 0, 77], 0x80, 0x50, 180), 180, "Cd - Cs FIX with a black texel: the picture as it was, not a black box");
+        assert_eq!(kc(0x41, [0, 0, 0, 64], 0x80, 0, 255), 382, "(Cd - Cs) As + Cd with a black texel: Cd (1 + As / 128)");
+        assert_eq!(kc(0x41, [0, 3, 0, 64], 0x80, 0, 255), 0, "... any source colour: opaque, as before");
+        // [b87 R1, review 86 A m1] C = Ad takes the value the colour blend used (the see-through plane's byte), not 0x80.
+        assert_eq!(kda(0x59, 0, 255, 0, 255), 763, "Cd Ad + Cd over an empty pixel (Ad 255): 383 / 128");
+        assert_eq!(kda(0x59, 0, 64, 0, 64), 96, "... over a pixel with 64 left (Ad 64): 64 x 192 / 128");
+        assert_eq!(ovl_keep(false, (1, 2, 0, 1), [0, 0, 0, 123], 0x80, 0, 255), 0, "no blend: opaque");
+    }
+
+    /// [b88 X, review 87 A nit 2] The two plane bytes of T: odd values past 255 are exact, an even one loses 1 (256 shows no boost).
+    #[test]
+    fn the_see_through_share_splits_into_two_bytes() {
+        let rt = |t: u32| { let (a, b) = ovl_split(t); ovl_join(a, b) };
+        assert_eq!(ovl_split(0), (0, 0));
+        assert_eq!(rt(200), 200);
+        assert_eq!(rt(255), 255);
+        assert_eq!(ovl_split(256), (255, 0));
+        assert_eq!(rt(256), 255, "256: no boost");
+        assert_eq!(ovl_split(257), (255, 1));
+        assert_eq!(rt(257), 257, "odd: exact");
+        assert_eq!(rt(764), 763);
+        assert_eq!(ovl_split(765), (255, 255));
+        assert_eq!(rt(765), OVL_T_MAX);
+        assert_eq!(ovl_split(900), (255, 255), "past OVL_T_MAX: held at 3 x");
+    }
 
     /// Batch 38: an overlay HUD pixel keeps the see-through byte in its plane, not in VRAM. Under FBMSK 0xff000000 the game's top
     /// byte (a T8H index) is what VRAM keeps; the blend (Cs - Cd) * As + Cd still scales the plane's 255 by (128 - As) / 128.
@@ -994,5 +1143,50 @@ mod ovl_tests {
         unsafe { overlay_px(&d, &cx, false, [1, 2, 3, 128], 3, 2, 0, 0x0003_0201) };
         assert_eq!(u32::from_le_bytes(vram[a..a + 4].try_into().unwrap()), 0x7703_0201);
         assert_eq!(plane[2 * 1024 + 3], 0, "an opaque HUD pixel");
+    }
+
+    /// [b86 X] The explosion flash disc (ALPHA 0x49 = Cd As + Cd) over an empty overlay pixel: the share above the whole native picture
+    /// goes to the boost plane (the window brightens the picture under it), the pixel takes the disc's depth (it changed the pixel), a
+    /// later fade scales the whole share back below 255. Without a boost plane the share stops at 255, as before.
+    /// [b87 R1] The boost byte holds (T - 255) / 2, T up to 765 (3 x); an Ad blend scales by the plane's byte (review 86 A m1).
+    #[test]
+    fn overlay_px_keeps_a_brightened_share_in_the_boost_plane() {
+        let l = luts();
+        let mut vram = vec![0u8; 4 << 20];
+        let (mut t, mut tb) = (vec![255u8; 1024 * 1024], vec![0u8; 1024 * 1024]);
+        let mut z = vec![0u32; 2 * super::super::ovl_vote::PLANE];
+        let i = 2 * 1024 + 3;
+        let brighten = Ctx { ovl: true, fbw: 8, ba: 1, bb: 2, bc: 0, bd: 1, ot: t.as_mut_ptr() as usize, otb: tb.as_mut_ptr() as usize, oz: z.as_mut_ptr() as usize, ozfx: true, ..Default::default() };
+        let clut = [[0u8; 4]; 512];
+        let d = Dst { cx: &brighten, clut: &clut, l, vram: vram.as_mut_ptr(), zp: std::ptr::null_mut() };
+        unsafe { overlay_px(&d, &brighten, true, [0, 0, 0, 123], 3, 2, 4000, 0x7b00_0000) };
+        assert_eq!((t[i], tb[i]), (255, 122), "T = 255 (1 + 123 / 128) = 500: 255 + 2 x 122 (the halved byte rounds down)");
+        assert_eq!(z[i], 4000, "the disc's depth: it changed the pixel's share");
+        // A second disc stops at 3 x the native picture (499 x 251 / 128 = 978 -> 765).
+        unsafe { overlay_px(&d, &brighten, true, [0, 0, 0, 123], 3, 2, 4000, 0x7b00_0000) };
+        assert_eq!((t[i], tb[i]), (255, 255));
+        // (Cs - Cd) As + Cd with As 32: a quarter covered, 765 * 96 / 128 = 573 left: 255 + 2 x 159.
+        let fade = Ctx { ba: 0, bb: 1, bc: 0, bd: 1, ..brighten };
+        let d = Dst { cx: &fade, ..d };
+        unsafe { overlay_px(&d, &fade, true, [8, 8, 8, 32], 3, 2, 4000, 0x2008_0808) };
+        assert_eq!((t[i], tb[i]), (255, 159));
+        // An opaque HUD pixel clears both.
+        let hud = Ctx { ozfx: false, ..fade };
+        let d = Dst { cx: &hud, ..d };
+        unsafe { overlay_px(&d, &hud, false, [9, 9, 9, 128], 3, 2, 0, 0x8009_0909) };
+        assert_eq!((t[i], tb[i]), (0, 0));
+        assert_eq!(z[i], u32::MAX, "HUD: in front");
+        // [b87 R1, review 86 A m1] Cd Ad + Cd (ALPHA 0x59) over a pixel with 64 left: C = Ad = the plane's 64 (as the colour), not 0x80.
+        t[i] = 64;
+        let ad = Ctx { ba: 1, bb: 2, bc: 1, bd: 1, ..brighten };
+        let d = Dst { cx: &ad, ..d };
+        unsafe { overlay_px(&d, &ad, true, [0, 0, 0, 0], 3, 2, 4000, 0x0000_0000) };
+        assert_eq!((t[i], tb[i]), (96, 0), "64 x (1 + 64 / 128)");
+        // No boost plane: the share stops at the whole native picture (as before build 86).
+        t[i] = 255;
+        let plain = Ctx { otb: 0, oz: 0, ..brighten };
+        let d = Dst { cx: &plain, ..d };
+        unsafe { overlay_px(&d, &plain, true, [0, 0, 0, 123], 3, 2, 4000, 0x7b00_0000) };
+        assert_eq!(t[i], 255);
     }
 }

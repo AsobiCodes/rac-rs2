@@ -437,7 +437,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	}
 	let flat = f.groups.iter().flatten().map(|c| c.item);
 	g.walk.cells.iter_mut().zip(flat).for_each(|(d, i)| *d = i);
-	let mut out = b;
+	let mut out = crate::modern_screen::circle_back(b); // [b85 N] rac-rs2#22
 	if g.walk.busy() {
 		// [PC] nav lane: a press held last field is no new edge (a new request mid-pulse): wait one field.
 		let w = if g.walk.phase == 0 && g.last & crate::modern_open::MENU_BTNS != 0 { 0 } else { g.walk.step(f.sel) };

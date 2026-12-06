@@ -13,7 +13,7 @@ static PLAIN: Mutex<Option<((usize, u32), Arc<Vec<Mesh>>)>> = Mutex::new(None);
 impl TfOwned {
 	/// Plain terrain meshes as the planner's fragments: one per mesh, every vertex its own lit-colour record (`Mesh::colours`, PS2
 	/// bytes as the fragments' lit colours; an unlit mesh falls back to white, as a fragment without lit colours).
-	fn plain(meshes: &[Mesh], id: (usize, u32)) -> TfOwned {
+	pub(super) fn plain(meshes: &[Mesh], id: (usize, u32)) -> TfOwned {
 		TfOwned {
 			near: meshes.to_vec(),
 			vert_pos: meshes.iter().map(|m| (0..m.positions.len() as u32).collect()).collect(),
@@ -96,14 +96,21 @@ pub struct GroundCensus {
 	pub kinds: [usize; 32],
 	/// `cover::detail`: mean neighbour step, share of flat 8 x 8 blocks.
 	pub detail: (f32, f32, f32),
+	/// `cover::grain` (b85 F).
+	pub grain: (f32, f32),
 }
 
 /// [PC] Test / tool support: which terrain textures of a plain-mesh level the planner plants on and how many blade clumps each got
 /// (the same `ground_textures` and `spots` as `plan_cpu`, no ties or shrubs: only the terrain's own rule is measured).
 pub fn plain_census(world: &World, terrain: &[Mesh], textures: &HashMap<u32, Texture>, level: usize, on: u8) -> Vec<GroundCensus> {
+	census_on(world, terrain, &[], textures, level, on, true)
+}
+
+/// `plain_census` with terrain mip chains and the ground rule of `plain` (false: R&C1's fragments, `census::terrain_census`).
+pub(super) fn census_on(world: &World, terrain: &[Mesh], chains: &[Option<Vec<Texture>>], textures: &HashMap<u32, Texture>, level: usize, on: u8, plain: bool) -> Vec<GroundCensus> {
 	let owned = TfOwned::plain(terrain, (0, 0));
 	let scene = owned.view();
-	let (terr, grass) = ground_textures(&scene, &[], textures, level, false, true);
+	let (terr, grass) = ground_textures(&scene, chains, textures, level, false, plain);
 	let no_tex: HashMap<u32, Texture> = HashMap::new();
 	let ttex = tie_grass(&[], textures, &[]);
 	let cover = Cover { tf: cover_grid(&scene), sh: shrub_grid(&[]), shrubs: &[], stex: &no_tex, schains: &[], tg: tie_grid(&[], &ttex), ties: &[], blocks: Default::default(), slabs: Vec::new(), swamp: cover::is_swamp(level), ttex };
@@ -124,7 +131,7 @@ pub fn plain_census(world: &World, terrain: &[Mesh], textures: &HashMap<u32, Tex
 				kinds[(h.kind & 0x1f) as usize] += 1;
 			}
 		}
-		out.push(GroundCensus { kinds, detail: cover::detail(img), tex: t, size: (img.w, img.h), faces, grass_share: g, mean, plantable: grass.contains_key(&t), blades: mine.len(), seen });
+		out.push(GroundCensus { kinds, detail: cover::detail(img), grain: cover::grain(img), tex: t, size: (img.w, img.h), faces, grass_share: g, mean, plantable: grass.contains_key(&t), blades: mine.len(), seen });
 	}
 	out
 }

@@ -50,6 +50,8 @@ pub struct Extra {
 	/// The icon id of the mapped record (+0x3c); 0 when unreadable.
 	pub icon: u32,
 	pub mods: Vec<Mod>,
+	/// [b78 P] A mod's level badge ("V<n>"), 0 = none (`modern_grid_badge`); its progress then replaces `bar`.
+	pub badge: u8,
 }
 
 pub fn special(item: u32) -> bool {
@@ -121,7 +123,11 @@ pub fn extra(ram: &[u8], items: u32, texts: &Texts, item: u32, rec: u32, owned: 
 		magenta,
 	});
 	let empty = owned && rd16(ram, rec + 0x88) != 0 && rd(ram, crate::disc_usa::va(crate::modern_vendor::AMMO) + 4 * item) == 0;
-	Extra { tier: tier as u8, tint: (word != 0).then(|| word_rgb(word)), bar, empty, icon, mods: if owned { mods(ram, texts, item) } else { Vec::new() } }
+	let mut e = Extra { tier: tier as u8, tint: (word != 0).then(|| word_rgb(word)), bar, empty, icon, mods: if owned { mods(ram, texts, item) } else { Vec::new() }, badge: 0 };
+	if owned {
+		crate::modern_grid_badge::apply(ram, item, &mut e);
+	}
+	e
 }
 
 /// The mod rows of weapon `item` (`FUN_00349600`).

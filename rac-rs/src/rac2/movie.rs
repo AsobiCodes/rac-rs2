@@ -100,9 +100,33 @@ pub struct Request {
 	pub skip: Skip,
 	/// Guest address of the subtitle script (0x1b888c), 0 = none.
 	pub subs: u32,
+	/// The game's Sound Effects option word ([0x1a7c28], 0..=0x400) when the movie was requested.
+	pub sfx: u32,
+}
+
+/// The movies' TV frame: retail copies each decoded 512 x 416 frame with a GS image transfer (FUN_00352000: BITBLTBUF width 512 psm 32,
+/// TRXPOS 0,0, TRXREG 16 x 16 blocks; no sprite) into the 4:3 draw frame of 448 rows ([C] boot init FUN_00284b28(0x200, 0x1c0 ...)), so the
+/// picture is full width and 416 / 448 of the height (rac-rs2#24). Same code on PAL and USA.
+pub const TV_LINES: u32 = 448;
+/// [b87 R, review A2 M1] The USA disc's draw frame is 512 x 416 (`addrs.rs half_y` 208), so there the 416-row movie fills the 4:3 frame.
+pub const TV_LINES_USA: u32 = 416;
+
+/// The TV frame's rows on the running disc.
+pub fn tv_lines() -> u32 {
+	if crate::disc_usa::usa() { TV_LINES_USA } else { TV_LINES }
+}
+/// The movie sound's gain for a Sound Effects option word: 0x400 (the bar full) = 1.0, so a movie at the full bar sounds as before.
+/// [I] retail drives the movie's sound through the sound driver's cid 9 (movie ADMA input volume); the port plays it on its own
+/// stream, so it takes the same option the game's effects take.
+pub fn movie_gain(sfx: u32) -> f32 {
+	sfx.min(0x400) as f32 / 0x400 as f32
 }
 
 impl Request {
+	pub fn gain(&self) -> f32 {
+		movie_gain(self.sfx)
+	}
+
 	/// The engine player's front-end language index (`fmv::pss::track_for_language` inverse).
 	pub fn lang(&self) -> u8 {
 		[0u8, 0, 1, 2, 3, 4].get(self.track as usize).copied().unwrap_or(0)
@@ -289,7 +313,7 @@ fn movie_call_in(c: &mut Cpu) -> bool {
 		c.s(2, v0);
 		return true;
 	}
-	let r = Request { lba: c.g(4) as u32, bytes: c.g(5) as u32, track: c.g(8) as u8, flag: c.g(9) as u32, skip, subs: c.mem.rd32(crate::disc_usa::va(0x1b888c)) };
+	let r = Request { lba: c.g(4) as u32, bytes: c.g(5) as u32, track: c.g(8) as u8, flag: c.g(9) as u32, skip, subs: c.mem.rd32(crate::disc_usa::va(0x1b888c)), sfx: c.mem.rd32(crate::disc_usa::va(0x1a7c28)) };
 	let mut v0 = 1;
 	if std::env::var_os("RAC2_LOG").is_some() {
 		eprintln!("rac2-play: movie hook: field {} entry {:08x} ra {:08x} sp {:08x} lba {} serviced {} rust stack at {:p}", ee_oracle::cold::FIELD.load(std::sync::atomic::Ordering::Relaxed), c.pc, c.g(31), c.g(29), r.lba, st().serviced, &v0);
@@ -339,6 +363,15 @@ fn intro_skipped(skip: Skip, intro_skip: bool) -> bool {
 mod tests {
 	use super::*;
 
+	/// The movie sound follows the Sound Effects option: the full bar is the old level, the lowest bar is silent, never above 1.0.
+	#[test]
+	fn movie_sound_follows_the_sound_effects_option() {
+		assert_eq!(movie_gain(0x400), 1.0);
+		assert_eq!(movie_gain(0x200), 0.5);
+		assert_eq!(movie_gain(0), 0.0);
+		assert_eq!(movie_gain(0x9999), 1.0, "a garbage word never boosts");
+	}
+
 	#[test]
 	fn skip_intro_takes_only_the_boot_logos() {
 		assert!(intro_skipped(Skip::from_words(3, 0, 0), true));
@@ -349,6 +382,15 @@ mod tests {
 	}
 
 	/// Retail's skip rules: logos never, attract = a held button once the pad was released, story = Start pressed (+ shoulders).
+	#[test]
+	fn movies_show_as_the_ps2s_4_3_picture() {
+		assert_eq!(TV_LINES, 448);
+		// 416 rows of a 448-row 4:3 frame: wider than 512 x 416 square pixels (1.23, the report's squeezed faces).
+		assert!(rac_engine::fmv::present::tv_aspect(TV_LINES, 416) > 512.0 / 416.0);
+		// USA: the 416-row frame is the whole 4:3 picture.
+		assert!((rac_engine::fmv::present::tv_aspect(TV_LINES_USA, 416) - 4.0 / 3.0).abs() < 1e-3);
+	}
+
 	#[test]
 	fn skip_rules() {
 		assert_eq!(Skip::from_words(3, 0, 0), Skip::Never);

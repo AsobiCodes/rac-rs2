@@ -224,6 +224,8 @@ pub struct Gs {
     rc2: rc2::Rc2,
     /// [PC] Texture-pack replacements of the overlay prims (texrepl.rs); empty without a pack.
     repl: texrepl::ReplState,
+    /// [PC] b106 FPS1 (RV3b-F4): draw.rs `sprite`'s per-column then per-row texture coordinates (scratch, was two Vecs per sprite).
+    sprite_uv: Vec<(i32, f32)>,
 }
 
 /// P1 mode: the menu page draws an actor (the post-game page's green robot, class 1957) through VU1 (path 1) into a
@@ -384,6 +386,7 @@ impl Gs {
             sp_r: None,
             rc2: Default::default(),
             repl: Default::default(),
+            sprite_uv: Vec::new(),
             trace: std::env::var("RAC_GSCAP_TRACE").ok().and_then(|v| {
                 let (a, b) = v.split_once('-')?;
                 Some((a.parse().ok()?, b.parse().ok()?))

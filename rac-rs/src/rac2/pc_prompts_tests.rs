@@ -77,7 +77,7 @@ fn the_spec_matches_every_level_copy_and_nothing_else() {
 	assert!(!r.matches(&m, 0x335180));
 	// The research dumps when present: exactly one copy per level (runs/tl/mhash.py did the same over 26 dumps).
 	for lv in [2, 6, 11, 25] {
-		let Ok(ram) = std::fs::read(format!("E:/ratchet/rac2/runs/survey/lv{lv}/ram02400.bin")) else { continue };
+		let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/runs/survey/lv{lv}/ram02400.bin")) else { continue };
 		let mut m = Mem::new();
 		let n = ram.len().min(m.ram.len());
 		m.ram[..n].copy_from_slice(&ram[..n]);
@@ -197,4 +197,17 @@ fn menu_legends_name_the_menu_keys_and_sentences_the_play_keys() {
 	assert!(!gt::has_glyph(&play));
 	assert_eq!(substitute(b"Use \x18 to look", None, true).unwrap(), b"Use Mouse to look");
 	assert_eq!(substitute(b"Plain", Some(m), false), None);
+}
+
+/// [b86 K] With `keyprompts=off` the device still follows the window thread (a mouse click makes it the keyboard).
+#[test]
+fn device_step_follows_the_window_without_prompts() {
+	let dev = Device::starting(false);
+	assert!(!dev.keyboard_now());
+	dev.note_keyboard();
+	assert_eq!(device_step(&dev, None), Some(true));
+	assert!(dev.keyboard_now());
+	dev.note_pad();
+	assert_eq!(device_step(&dev, None), Some(false));
+	assert!(!dev.keyboard_now());
 }

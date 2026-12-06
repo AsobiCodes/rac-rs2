@@ -312,6 +312,20 @@ static HOSTED: AtomicBool = AtomicBool::new(false);
 /// Pad buttons of the last field while the hosted page was up (edges), and the Circle / Triangle that closed it and are still down.
 static LAST: AtomicU16 = AtomicU16::new(0);
 static EAT: AtomicU16 = AtomicU16::new(0);
+/// Fields the up / down direction has been held on the hosted page (its auto-repeat).
+static HOLD: AtomicU8 = AtomicU8::new(0);
+
+/// -1 up, 1 down, 0 none: the d-pad or the left stick (`s` = [rx, ry, lx, ly]; |byte - 0x7f| > 0x2f).
+fn vert(b: u16, s: [u8; 4]) -> i32 {
+	let ly = i32::from(s[3]) - 0x7f;
+	if b & P_UP != 0 || ly < -0x2f {
+		-1
+	} else if b & P_DOWN != 0 || ly > 0x2f {
+		1
+	} else {
+		0
+	}
+}
 
 const P_SELECT: u16 = 0x100;
 static SELECT_DOWN: AtomicBool = AtomicBool::new(false);
@@ -405,10 +419,13 @@ pub fn pad(b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 		} else {
 			let (page, n) = (page_size(), rows());
 			let p = page as isize;
-			let d = if new & P_UP != 0 {
-				-1
-			} else if new & P_DOWN != 0 {
-				1
+			// [b85 N] rac-rs2#22 ("cannot be navigated with a controller"): the left stick walks the cards like the d-pad (dead zone as
+			// retail's pad writer), and a held direction repeats (one card on the press, after 20 fields every 4th).
+			let dir = vert(b, s);
+			let hold = if dir != 0 { HOLD.load(Ordering::Relaxed).saturating_add(1) } else { 0 };
+			HOLD.store(hold, Ordering::Relaxed);
+			let d = if dir != 0 && (hold == 1 || (hold > 20 && hold % 4 == 0)) {
+				dir as isize
 			} else if new & (P_LEFT | P_L1) != 0 {
 				-p
 			} else if new & (P_RIGHT | P_R1) != 0 {
@@ -423,6 +440,7 @@ pub fn pad(b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 		return NEUTRAL;
 	}
 	LAST.store(0, Ordering::Relaxed);
+	HOLD.store(0, Ordering::Relaxed);
 	// [b56 Q1] Select (the keyboard's M) on the modern pause root opens the list: the pad's way in (the tab row of the pause menu wraps
 	// after SPECIAL, retail's own rows). The press is the list's, not the game's.
 	let fresh_select = b & P_SELECT != 0 && !SELECT_DOWN.swap(true, Ordering::Relaxed);
@@ -455,6 +473,15 @@ mod tests {
 		assert_eq!(cause_of(true, false), C::Debug);
 		assert_eq!(cause_of(false, true), C::OldSave);
 		assert_eq!(cause_of(false, false), C::Other);
+	}
+
+	#[test]
+	fn the_stick_and_the_dpad_walk_the_page_vertically() {
+		assert_eq!(vert(0, [0x80; 4]), 0);
+		assert_eq!(vert(P_UP, [0x80; 4]), -1);
+		assert_eq!(vert(0, [0x80, 0x80, 0x80, 0x10]), -1);
+		assert_eq!(vert(0, [0x80, 0x80, 0x80, 0xf0]), 1);
+		assert_eq!(vert(0, [0x80, 0x80, 0x80, 0x90]), 0, "inside the dead zone");
 	}
 
 	fn ram() -> Vec<u8> {

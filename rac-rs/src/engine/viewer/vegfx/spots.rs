@@ -230,7 +230,7 @@ pub(super) fn spots(scene: &TfView, textures: &HashMap<u32, &Texture>, grass: &H
 					if debug_probe() {
 						const PROBE: [[f32; 3]; 6] = [[1.0, 1.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.2, 1.0], [1.0, 1.0, 0.0], [0.3, 1.0, 0.0], [0.0, 1.0, 1.0]];
 						let (code, seen) = decal_probe_col(cover, p);
-						let col = if std::env::var("RAC_VEG_PROBE_COL").is_ok() { seen } else { PROBE[code] };
+						let col = if debug_probe_col() { seen } else { PROBE[code] };
 						out.push(Spot { p, slope: [0.0, 0.0], col, lum: 1.0, r: rs, tex: u32::MAX - code as u32, short });
 						continue;
 					}

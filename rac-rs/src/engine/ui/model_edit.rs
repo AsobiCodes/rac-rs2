@@ -41,6 +41,9 @@ impl Model {
 	/// ends, the Preset row goes to the next preset (from Custom to the last one).
 	pub fn step_row(&mut self, i: usize, dir: i32) {
 		let Some(r) = self.rows.get(i).map(|r| r.row) else { return };
+		if self.dead(i) {
+			return; // [PC] greyed: the value is kept as it is
+		}
 		let v = self.value(i);
 		match r.kind {
 			RowKind::Choice => {
@@ -86,6 +89,9 @@ impl Model {
 	/// The focused row back to its default (the Preset row: the reset preset).
 	pub fn reset(&mut self) {
 		let Some(r) = self.rows.get(self.focus).map(|r| r.row) else { return };
+		if self.dead(self.focus) {
+			return; // [PC] greyed
+		}
 		if r.kind == RowKind::Preset {
 			self.apply_preset(self.menu.preset_reset);
 		} else if r.kind == RowKind::Bind {
@@ -98,6 +104,9 @@ impl Model {
 	/// Slider row `i` to the position `t` (0..1) of its track, snapped to its step (while dragging: no sound).
 	pub fn slider_to(&mut self, i: usize, t: f32) {
 		let Some(RowKind::Slider { min, max, step, .. }) = self.rows.get(i).map(|r| r.row.kind) else { return };
+		if self.dead(i) {
+			return; // [PC] greyed
+		}
 		let (step, max) = (step.max(1), max.max(min)); // a step 0 / max < min table (`validate` reports it) never divides by zero
 		let n = ((max - min) as f32 * t.clamp(0.0, 1.0) / step as f32).round() as i32;
 		self.put(i, (min + n * step).clamp(min, max), false);
@@ -140,6 +149,17 @@ impl Model {
 	/// Does the screen show row `i` (user 2026-11-08: rows that do nothing right now are hidden, not dimmed)?
 	pub fn shown(&self, i: usize) -> bool {
 		!self.blocked(i)
+	}
+
+	/// [PC] The rule that greys row `i` right now (rows.rs `Dead`), None = the row is live. Follows the values on screen at once.
+	pub fn dead_rule_of(&self, i: usize) -> Option<&'static super::rows::Dead> {
+		let id = self.rows.get(i)?.row.id;
+		super::rows::dead_rule(self.menu.dead, id, &|k| super::live::running(k).or_else(|| self.value_of(k))) // J4: what really runs first
+	}
+
+	/// Is row `i` greyed right now (it does nothing in this situation: it ignores input and is drawn dim)?
+	pub fn dead(&self, i: usize) -> bool {
+		self.dead_rule_of(i).is_some()
 	}
 
 	/// The rule of row `i`'s dependency; while the row is blocked, the rule of the link that holds it (the root of a chain first), so

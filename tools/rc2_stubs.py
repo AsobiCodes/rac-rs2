@@ -3,10 +3,13 @@
 (--iso), EMPTY stubs for the rest.
 
 The engine and the oracle compile a few files that R&C1's tools/vugen_iso.py makes from the R&C1 disc (native VU0/VU1 translations,
-the one-joint skinning fast path). R&C2 runs VU1 on the interpreter and has no one-joint skinning fast path, and its VU0 prog1
-differs: those get stubs. The stubs hold no game data: every program is "not known", so the interpreter / compiled code runs.
+the one-joint skinning fast path). R&C2 runs VU1 on the interpreter and its VU0 prog1 differs: those get stubs, as does R&C1's
+skinning loop (skinff_ee.rs). The stubs hold no game data: every program is "not known", so the interpreter / compiled code runs.
 Two VU0 programs of R&C2 (prog0, prog9hi) have the same code as R&C1's and are translated from the player's own R&C2 disc image
-(see VU0 below); a player of R&C2 need not own R&C1. Writes only files whose content differs (cargo rebuilds by file time).
+(see VU0 below); a player of R&C2 need not own R&C1. [build 99] With prog0 translated, R&C2's own one-joint skinning loop (its
+boot ELF holds a twin of R&C1's) gets the fast path too: skinff_ee_rc2.rs from the loop's words on the disc (tools/skinff_ee.py)
+and skinff_vu.rs from the prog0 translation (tools/skinff_gen.py); see SKIN below. Writes only files whose content differs
+(cargo rebuilds by file time).
 
   python tools/rc2_stubs.py [--tree DIR] [--iso "<the R&C2 .iso>"]     (default tree: the folder above tools/)
 """
@@ -33,6 +36,9 @@ impl Regs {
 '''
 for _i in range(5):
     SKIN_EE += 'pub fn block_%d(_st: &mut St) -> (bool, u64, u32) { (true, 0, 0) }\n' % _i
+# [build 99] R&C2's loop module when the loop is not found on the disc (ee-oracle skinff.rs never runs a stub: PASS_INSNS 1).
+SKIN_EE2 = SKIN_EE.replace('no one-joint skinning fast path (R&C2)', "R&C2's one-joint skinning loop was not found on this disc image") \
+                  .replace('use super::*;\n', 'use super::*;\ntype St = super::St<Regs>;\n')
 
 SKIN_VU = '''//! Stub (tools/rc2_stubs.py): no native resumes of VU0 prog0 (R&C2). Do not edit.
 #![allow(unused_variables, dead_code, clippy::all)]
@@ -169,6 +175,59 @@ def vu0_native(iso, tree):
     return out
 
 
+# ---- R&C2's one-joint skinning loop (needs the native prog0) ------------------------------------------------------------------------
+# First word and FNV-1a 64 of its 166 words; the same match as tools/recgen_iso.py's SKIN_FF_RC2 (which puts the loop head's hook in the
+# compiled code). PAL and USA v2.00 hold the same words in their boot ELF (PAL file offset 0x176250, USA 0x1763c0).
+SKIN_RC2 = (0x48a00000, 166, 0x2da18bf618c44afc)
+SKIN_OFF = 0x694     # tools/skinff_ee.py reads the words at this offset of its input file (R&C1's function offset; the code is relative)
+
+
+def skin_native(iso, tree, prog0_rs):
+    """{'oracle/src/skinff_ee_rc2.rs': text, 'oracle/src/skinff_vu.rs': text}, or {} (the stubs stay: the loop runs compiled)."""
+    import shutil, struct, subprocess
+    ee_py, vu_py = os.path.join(HERE, 'skinff_ee.py'), os.path.join(HERE, 'skinff_gen.py')
+    if not (os.path.isfile(ee_py) and os.path.isfile(vu_py)):
+        print('rc2_stubs: tools/skinff_ee.py or skinff_gen.py is missing, the skinning loop stays compiled')
+        return {}
+    elf = boot_elf(iso)
+    if elf is None:
+        return {}
+    first, n, want = SKIN_RC2
+    w = struct.unpack('<%dI' % (len(elf) // 4), elf[:len(elf) // 4 * 4])
+    words = None
+    for i, x in enumerate(w):
+        if x != first or i + n > len(w):
+            continue
+        h = 0xcbf29ce484222325
+        for y in w[i:i + n]:
+            h = ((h ^ y) * 0x100000001b3) & 0xffffffffffffffff
+        if h == want:
+            words = elf[i * 4:(i + n) * 4]
+            break
+    if words is None:
+        print("rc2_stubs: R&C2's one-joint skinning loop is not on this disc image, it stays compiled")
+        return {}
+    stage = os.path.join(tree, 'generated', 'skin_stage')
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(stage)
+    try:
+        with open(os.path.join(stage, 'loop.bin'), 'wb') as f:
+            f.write(bytes(SKIN_OFF) + words)
+        with open(os.path.join(stage, 'vu0_prog0.rs'), 'wb') as f:
+            f.write(prog0_rs.encode('utf-8'))
+        ee_rs, vu_rs = os.path.join(stage, 'skinff_ee_rc2.rs'), os.path.join(stage, 'skinff_vu.rs')
+        r = subprocess.run([sys.executable, '-I', '-B', ee_py, os.path.join(stage, 'loop.bin'), '0', ee_rs, 'rc2'])
+        if r.returncode or not os.path.isfile(ee_rs):
+            sys.exit('rc2_stubs: tools/skinff_ee.py failed')
+        r = subprocess.run([sys.executable, '-I', '-B', vu_py, os.path.join(stage, 'vu0_prog0.rs'), vu_rs])
+        if r.returncode or not os.path.isfile(vu_rs):
+            sys.exit('rc2_stubs: tools/skinff_gen.py failed')
+        return {'oracle/src/skinff_ee_rc2.rs': open(ee_rs, 'rb').read().decode('utf-8'),
+                'oracle/src/skinff_vu.rs': open(vu_rs, 'rb').read().decode('utf-8')}
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tree', default=os.path.join(HERE, '..'))
@@ -180,11 +239,14 @@ def main():
         'oracle/src/vu0_prog1.rs': vu0_stub('prog1'),
         'oracle/src/vu0_prog9hi.rs': vu0_stub('prog9hi'),
         'oracle/src/skinff_ee.rs': SKIN_EE,
+        'oracle/src/skinff_ee_rc2.rs': SKIN_EE2,
         'oracle/src/skinff_vu.rs': SKIN_VU,
         'rac-rs/src/engine/gsfull/vu1aot_gen.rs': VU1_GEN,
     }
     native = vu0_native(a.iso, t) if a.iso else {}
     files.update(native)
+    skin = skin_native(a.iso, t, native['oracle/src/vu0_prog0.rs']) if 'oracle/src/vu0_prog0.rs' in native else {}
+    files.update(skin)
     n = 0
     for rel, txt in files.items():
         p = os.path.join(t, rel)
@@ -195,7 +257,8 @@ def main():
             with open(p, 'wb') as f:
                 f.write(new)
             n += 1
-    print('rc2_stubs: %d of %d files written; native VU0 programs: %s' % (n, len(files), ', '.join(sorted(k.split('vu0_')[1][:-3] for k in native)) or 'none'))
+    print('rc2_stubs: %d of %d files written; native VU0 programs: %s; skinning fast path: %s' % (
+        n, len(files), ', '.join(sorted(k.split('vu0_')[1][:-3] for k in native)) or 'none', 'yes' if skin else 'no'))
 
 
 main()

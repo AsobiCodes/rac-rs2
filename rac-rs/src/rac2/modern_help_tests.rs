@@ -51,3 +51,16 @@ fn list_drive_is_the_roots() {
 	let seq: Vec<u16> = (0..12).map(|_| d.step(0, 7)).collect();
 	assert_eq!(&seq[..2], &[crate::modern_screen::DOWN; 2]);
 }
+
+#[test]
+fn v2_keeps_the_rows_and_the_hole() {
+	let f = facts(2);
+	let one = page::build(&f, &FontMeasure, 16.0 / 9.0);
+	let two = rac_engine::ui::skin::scoped(rac_engine::ui::skin::Skin::V2, || page::build(&f, &FontMeasure, 16.0 / 9.0));
+	// [b102 H4] 2.0 sits in the kit's body area (under the header bar), so the rects differ; rows, picture crop stay.
+	assert_eq!(one.rows.len(), two.rows.len());
+	assert_eq!(one.uv, two.uv);
+	assert!(two.rows.len() == 7);
+	assert!(two.rows.iter().all(|r| r.y >= 187.0 && r.bottom() <= 640.0), "rows between the header and the footer");
+	assert!(two.hole.y >= 187.0 && two.hole.bottom() <= 640.0);
+}

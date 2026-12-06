@@ -646,3 +646,24 @@ fn skipped_wall_tests_add_no_late_turn() {
 	r.publish(Drive { field: 0, ..Drive::default() }, None, false);
 	assert!(!r.drive().frame.skipped, "a drive without tests wanted is not 'skipped'");
 }
+
+#[test]
+fn a_shoulder_shift_swings_with_the_late_yaw_like_the_next_field_s_pivot() {
+	// [b88 F, review b87 B M3] The pivot stands `side` m to the camera's right of the hero; the next field rebuilds it for the new yaw.
+	let (hero, side, len, pitch, yaw) = ([10.0f32, 20.0, 3.0], 1.3f32, 3.7f32, 0.1f32, 0.4f32);
+	let eye_at = |y: f32| {
+		let r = rows(y, pitch);
+		let right = rows(y, 0.0)[1].map(|x| -x);
+		std::array::from_fn::<f32, 3, _>(|i| hero[i] + right[i] * side - r[0][i] * len)
+	};
+	let v = view_at(eye_at(yaw), yaw, pitch);
+	for dyaw in [0.02f32, -0.05, 0.1] {
+		let t = turn_view_shifted(v, dyaw, 0.0, [len, len], &[], WallFrame::default(), side);
+		let want = eye_at(yaw + dyaw);
+		assert!(len3(sub(t.eye, want)) < 2e-4, "dyaw {dyaw}: {:?} vs {:?}", t.eye, want);
+		// Without the shift the eye misses by about side x dyaw.
+		let old = turn_view_walled(v, dyaw, 0.0, [len, len], &[], WallFrame::default());
+		assert!(len3(sub(old.eye, want)) > 0.5 * side * dyaw.abs(), "dyaw {dyaw}: the old turn was already right");
+	}
+	assert_eq!(bits(&turn_view_shifted(v, 0.05, 0.02, [len, len], &[], WallFrame::default(), 0.0)), bits(&turn_view_walled(v, 0.05, 0.02, [len, len], &[], WallFrame::default())), "no shift: bit for bit");
+}

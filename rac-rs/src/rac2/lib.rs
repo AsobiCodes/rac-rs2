@@ -22,14 +22,20 @@ pub mod disc_usa; // [b70 U2] PAL -> USA address translation (`va`; PAL = identi
 pub mod disc_usa_map; // [b70 U2] generated table of disc_usa
 #[cfg(test)]
 mod disc_usa_tests; // [b70 U2] literal routing scan + movie / level word check on both discs
+pub mod omni_art; // [b78 A] game font + icons for the script mods
 pub mod omni_bind; // [b56 Q5] R&C2's part of the script-mod loader
 pub mod mods_omni; // [b56 Q5]
+pub mod omni_input; // [b79 P2] keyboard + mouse for the script mods
 pub mod omni_cast; // [b59 O] omni.raycast through retail's segment test
+pub mod omni_spawn; // [b105 AMR2b] omni.spawn_like: copies of live enemies for the mods
+pub mod omni_spawn_chain; // [b108 C4] squad copies of omni.spawn_like on retail's per-frame update chain
 pub mod omni_dyn; // [b58 O] the hero record / moby table window of the mod binding
+pub mod omni_dyn_items; // [b78 I] the item record table window
 pub mod aim_point; // [b58 R] reticle aiming: the point under the circle
 pub mod aim_shot; // [b58 R] reticle aiming: the shot hooks
 pub mod modern_rows_aim; // [b60 R] the Reticle aiming row
 pub mod aim_hero; // [b59 R] reticle aiming: the aim vector for every covered weapon
+pub mod aim_line; // [b103 A] reticle ring for every weapon: centre / own retail line / none
 mod aim_reticle; // [b58 R] reticle aiming: the circle
 pub mod mods_page; // [b56 Q5]
 pub mod scan_timing;
@@ -58,6 +64,7 @@ pub mod modcam_pose;
 pub mod modcam_rec;
 pub mod modcam_probe;
 pub mod modcam_shoulder;
+pub mod modcam_shoulder_side; // [b87 S]
 #[cfg(test)]
 mod modcam_pose_tests;
 #[cfg(test)]
@@ -73,6 +80,7 @@ pub mod moby_cull;
 pub mod modern_grid;
 pub mod modern_walk; // [b45 P3]
 pub mod modern_grid_extra;
+pub mod modern_grid_badge; // [b78 P] a mod's per-slot level badge on the Weapons page
 pub mod modern_grid_icons;
 pub mod modern_grid_page;
 pub mod modern_items;
@@ -95,6 +103,11 @@ pub mod modern_load; // [PC] ld lane: the modern Load / Save Game slot pages
 pub mod modern_card_box; // [b57 NG] the title's memory-card message boxes
 pub mod modern_load_page; // [PC] ld lane
 pub mod real_clock; // [PC] ld lane: the real date on the saves of a player session
+pub mod modern_area; // [b102 M3]
+pub mod modern2_area_map;
+pub mod modern2_missions;
+pub mod modern_planet; // [b103 P2] R49
+pub mod modern2_planet; // [b103 P2]
 pub mod modern_map;
 pub mod modern_map_page;
 pub mod modern_map_art; // [b46 W5]
@@ -119,6 +132,14 @@ pub mod subs_sync;
 pub mod video60;
 pub mod fast_travel; // [b56 Q4] the Fast travel option (default off)
 pub mod modern_rows_fire;
+pub mod modern_rows_crater; // [b88 D3a] Sand craters row
+pub mod modern_rows_snow;
+pub mod modern_rows_detail; // [b104 BM-2] Surface detail row
+pub mod ground_src; // [b88 D3b]
+pub mod crater_coll; // [b88 D4f] sand-crater collision glue (rac_formats::coll_drive)
+pub mod ground_table;
+#[cfg(test)]
+mod ground_dirt; // [b103] R56 dirt census (the rows are in ground_table.rs; its test checks them)
 pub mod modern_rows_hud;
 pub mod hud_layout;
 pub mod wide_sides; // [b59 W]
@@ -187,6 +208,7 @@ pub mod texpack;
 pub mod tiecol;
 pub mod tie_move; // [b59 T] ties the game moves at run time (the Siberius trucks)
 pub mod tie_hide; // [b77 G2] ties the game hides at run time (record +0x1e bit 4: the Giant Clank tower)
+pub mod todano_music; // [b86 T3] Todano: the facility interior track retail never requests (option todano_music)
 pub mod under;
 pub mod fx_pool;
 pub mod fx_rows;

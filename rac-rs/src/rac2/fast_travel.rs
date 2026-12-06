@@ -1,5 +1,5 @@
 //! [b56 Q4] Fast travel (R&C1 parity: its row Game -> Fast travel). Default OFF (key `fasttravel=on` in pc_options.txt): nothing runs,
-//! nothing is written, retail's whole flight plays. R&C2 PAL, SCES-51607; facts in `E:\ratchet\rac2\notes_fast_travel.md`.
+//! nothing is written, retail's whole flight plays. R&C2 PAL, SCES-51607; facts in `DEVTREE\rac2\notes_fast_travel.md`.
 //!
 //! WHAT RETAIL DOES [C boot ELF decomp FUN_002e91b0 + FUN_00294370, bank states fg1 0013..0578]: a trip to another planet is the ship's
 //! warp flight, game mode 6 with the flight type word `FLIGHT` (0x152ca0, u16) = 2. The level loader (FUN_00294370) is a state
@@ -316,7 +316,7 @@ mod tests {
 	fn the_words_in_real_flight_banks() {
 		// (bank, fade word, state block): level images shift both [C scan of 15 banks, 2026-11-14].
 		for (bank, fade, blk) in [("0000", 0x1b_15a0u32, 0x1b_8840u32), ("0126", 0x1b_3060, 0x1b_e2c0), ("0327", 0x1b_1d20, 0x1b_cf40)] {
-			let Ok(ram) = std::fs::read(format!("E:/ratchet/rac2/states/fg1/{bank}/eeMemory.bin")) else { return };
+			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{bank}/eeMemory.bin")) else { return };
 			let (base, w) = locate(&ram).expect("flight code");
 			assert_eq!(words_at(&ram, base), Some(w), "bank {bank}: the same words at the found address");
 			assert_eq!((w.fade, w.t, w.len), (fade, blk + T_OFF, blk + LEN_OFF), "bank {bank}");

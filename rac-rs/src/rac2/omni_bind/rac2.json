@@ -1,12 +1,689 @@
 {
   "format": 1,
-  "about": "Ratchet & Clank 2's binding for mods (build 56 Q5): only the words that are fixed in every level and proven in rac2/notes_gamefacts.md (all tagged [C] there). Build 58 O adds the hero record, the moby table and the moby struct (window addresses mapped by rac2/omni_dyn.rs). No hook points, no hero skeleton yet: those need R&C2 research (see scratch_rc2_b42/b56/handoff_Q5.md).",
+  "about": "Ratchet & Clank 2's binding for mods (build 56 Q5): only the words that are fixed in every level and proven in rac2/notes_gamefacts.md (all tagged [C] there). Build 58 O adds the hero record, the moby table and the moby struct (window addresses mapped by rac2/omni_dyn.rs). No hook points, no hero skeleton yet: those need R&C2 research (see scratch_rc2_b42/b56/handoff_Q5.md). Build 79 P1 adds the enemy kill and damage hooks, the weapon power hooks (rac2.omni.weapon.*), the structs damage / hit, the in-hand words (rac2.hero.held_slot, rac2.hero.weapon_word, base rac2.weapon_class_slot) and two host-computed words (rac2.item_table, rac2.hero.in_hand_slot; window omni_dyn::COMPUTED, served by omni_bind/computed.rs).",
   "game": "rac2",
   "discs": [
     "pal"
   ],
-  "hooks": [],
-  "bases": {},
+    "refuse_mods": {
+    "multiplayer": "needs OpenRAC's own online server",
+    "keyboard-mouse": "RAC-RS has its own keyboard and mouse controls (Options > Controls)"
+  },
+  "hooks": [
+    {
+      "id": "rac2.omni.ui.menu_sound",
+      "name": "Ui_MenuSound",
+      "signature": "i32(i32,i32,i32)",
+      "params": [
+        "id",
+        "a",
+        "b"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x2e6c28; level 1 0x357d88)",
+        "ntsc": "level code (boot 0x2e6c90; USA level 1 0x356ad8)"
+      },
+      "about": "Retail's menu sound: plays cue id of the global UI sound table (id < the table's count at 0x1a8c6c; a = b = 0 for a menu sound, id 0 with a = 1 is the help-voice cue) and returns the SPU voice slot (>= 0) or -1 when nothing started. Called by every menu page for its sounds: 3 cursor move, 4 select, 5 refused, 0x11 / 0x12 / 0x13 screen and map open / change / close, 1 a skill-point chime. A mod calls it with omni.fn(\"rac2.omni.ui.menu_sound\") (no signature needed for a hook id) to play the game's own sound; a hook on it can mute or change the menu sounds. Found per level by code (one match in every one of the 27 PAL and 27 USA level images)."
+    },
+    {
+      "id": "rac2.omni.weapon.evolve",
+      "name": "Weapon_Evolve",
+      "signature": "void(i32)",
+      "params": [
+        "slot"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x2887c8; level 1 0x2e9b70)",
+        "ntsc": "level code (each level has its own copy; rac2_reloc_usa.txt finds it by its code)"
+      },
+      "about": "Retail's whole weapon upgrade for one slot: map[slot] = item[map[slot]].next (+0x4a; nothing when 0), the slot's XP raised to the old item's threshold (+0x6c << 5) when it is below, ammo filled to the new item's max (+0x8e). Called by the weapon-upgrade scene (game mode 8) at its flash, and directly (no scene) by the level's per-frame threshold check when the weapon is not in Ratchet's hand. Not calling original = the weapon stays as it is (the scene still plays to its end). On a skip, raise the item's threshold (+0x6c) above the slot's XP >> 5, else the threshold check starts the scene again on the next frame."
+    },
+    {
+      "id": "rac2.omni.weapon.scene_start",
+      "name": "WeaponScene_Start",
+      "signature": "void(i32,i32)",
+      "params": [
+        "slot",
+        "next_item"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x3000f0 is not it: Ghidra missed it; level 1 0x3774a0)",
+        "ntsc": "level code (each level has its own copy; rac2_reloc_usa.txt finds it by its code)"
+      },
+      "about": "Starts retail's weapon-upgrade scene (game mode 8, blue lightning around the weapon model of the slot's CURRENT item): stores slot and next_item in the scene's words and requests mode 8. Called by the level's per-frame threshold check for the weapon in Ratchet's hand once (XP >> 5) >= item[map[slot]].+0x6c > 0 on a tier-0 item (and always for slots 9, 0x1f, 0x2d), with next_item = item[map[slot]].+0x4a. next_item only picks per-weapon camera / model cases of the scene; pass the item's +0x4a. A mod may call it with omni.fn(\"rac2.omni.weapon.scene_start\")(slot, next_item) from on_frame while the game is in play (mode 0) to show the scene for any slot it chooses; the scene ends with rac2.omni.weapon.evolve(slot). Not calling original = no scene."
+    },
+    {
+      "id": "rac2.omni.weapon.upgrade_message",
+      "name": "Weapon_UpgradeMessage",
+      "signature": "void(i32)",
+      "params": [
+        "slot"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x288e20; level 1 0x2ea1c8)",
+        "ntsc": "level code (USA level 1 0x2e9be8)"
+      },
+      "about": "Retail's message after a weapon upgrade, for one slot: the top message box with the text of item[map[slot]]'s tier table (\"Lancer upgraded to Heavy Lancer!\"; an EMPTY box when the slot's current item has no entry, e.g. a tier-0 weapon) and, once, the help message at the bottom (\"Weapon upgraded! New weapons can be upgraded with frequent use.\"; slots 10 and 0x1b have their own help texts). Retail calls it right after rac2.omni.weapon.evolve(slot) with the same slot: at the flash of the weapon-upgrade scene (game mode 8) and in the level's per-frame threshold check when the weapon is not in Ratchet's hand. It only shows text (no game state). Not calling original = no box and no help message. A mod that skipped the evolve skips this call for the same slot; to show its own text instead, draw it with omni.draw."
+    },
+    {
+      "id": "rac2.omni.enemy.kill",
+      "name": "Enemy_Kill",
+      "aliases": [
+        "rac2.moby.record_death",
+        "Moby_RecordDeath"
+      ],
+      "signature": "void(u32,i32,i32)",
+      "params": [
+        "victim",
+        "flags",
+        "extra"
+      ],
+      "symbols": {
+        "pal": "level code (boot FUN_002a7650; level 9 0x317ce0)",
+        "ntsc": "level code (each level has its own copy; rac2_reloc_usa.txt finds it by its code)"
+      },
+      "about": "Retail's enemy death reward, called once when an enemy dies: kill XP for the killer's weapon slot (XP[slot] += the level's table value for the victim + the banked bonus; a shared kill splits it over all slots), the bolt drop and the per-level kill counters. victim = the dying moby; flags = 0x100 gives 5x bolts (other bits [?]); extra = extra bolts [I]. The KILLER SLOT is not an argument: it is the victim's damage record +0x17 (struct damage .last_slot; record = the word at the word at victim +0x68, only when moby .flags +0x34 & 0x20; 0xff = no weapon). Read it before calling original. Retail returns at once (no reward) when s16 victim +0xb2 < 0 or victim +0xb1 & 0x80: count a kill only when +0xb2 >= 0 and +0xb1 & 0x80 == 0 before original. Not calling original = no XP, no bolts, no kill count (the enemy still dies). All 27 PAL and 27 USA level images. [b84 I] OpenRAC's rac2.moby.record_death (Moby_RecordDeath) is this function: an alias here, with OpenRAC's signature (flags i32: was u32, the same 32 bits)."
+    },
+    {
+      "id": "rac2.omni.damage.resolve",
+      "name": "Damage_Resolve",
+      "signature": "f32(u32,u32)",
+      "params": [
+        "victim",
+        "entry"
+      ],
+      "symbols": {
+        "pal": "level code (boot FUN_002aa108; Aranos 0x31ea78, Dobbo 0x31af08)",
+        "ntsc": "level code (each level has its own copy; rac2_reloc_usa.txt finds it by its code)"
+      },
+      "about": "The shared enemy hit resolver: victim = the enemy moby, entry = its hit queue entry (struct hit; 0 = no hit this field: retail calls it EVERY field for every enemy of the common kind, so return original at once when entry == 0). Returns the DAMAGE the caller then subtracts from the enemy's health (boot FUN_002b1a50: damage.health -= result; death checked right after, so a scaled result can make the killing blow): the entry's strength (already scaled by the victim's own factors), 0 for a repeat hit of the same attacker within 8 fields (hit type 9: 50), at least 1.0 when 0 < strength < 1 on a victim of max health <= 1. It writes the attacking weapon SLOT into damage .last_slot (u8, 0xff = none) when the attacker changed, so after original .last_slot is the slot of THIS hit. A mod scales the damage of a hit by calling original and returning result * mult. Covers the enemies that use the common damage routine (e.g. Dobbo's robots, Aranos); level-specific enemies that read hit .strength themselves bypass it (scale the weapon's item .damage / .area_damage for those). 22 of 27 scopes (none in 5, 10, 21, 24, 25: space flights / Ship Shack)."
+    },
+    {
+      "id": "rac2.omni.weapon.lancer.fire",
+      "name": "Lancer_Fire",
+      "signature": "u32(u32,u32,u32,f32)",
+      "params": [
+        "muzzle",
+        "held",
+        "target",
+        "range"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x3e6400)",
+        "ntsc": "level code (USA level 0 0x3e3600)"
+      },
+      "about": "Spawns one Lancer bolt (class 0xbfe) from the vec4 at muzzle (the held weapon moby is held, target the aimed moby or 0, range the bolt range; retail passes gp+0x381c). Returns the bolt moby or 0. Ammo is spent by the caller once per shot, so calling original again from the hook gives a free second bolt; fire it one field later (or from another muzzle point) because the hit queue merges same-field hits. Item +0x50 (speed) is read here; bolt life = range / (speed * 0.02)."
+    },
+    {
+      "id": "rac2.omni.weapon.lancer.heavy_fire",
+      "name": "HeavyLancer_Fire",
+      "signature": "u32(u32,u32,u32,f32)",
+      "params": [
+        "muzzle",
+        "held",
+        "target",
+        "range"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x423e08)",
+        "ntsc": "level code (USA level 0 0x420038)"
+      },
+      "about": "The Heavy Lancer (and Mega / Ultra tiers) bolt spawn, same arguments and return as rac2.omni.weapon.lancer.fire. Bind only with the whole-overlay function list (fn_bounds_rc2.tsv of the v0.2.0 release package): on some levels the function lies above 0x450000."
+    },
+    {
+      "id": "rac2.omni.weapon.gravity_bomb.throw",
+      "name": "GravityBomb_Throw",
+      "signature": "u32(u32,u32,u32)",
+      "params": [
+        "held",
+        "start",
+        "aim"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x3f3090)",
+        "ntsc": "level code (USA level 0 0x3f0190)"
+      },
+      "about": "Spawns one Gravity Bomb (class 0xce4): position = vec4 at start, the vec4 at aim is copied to the bomb pvars +0x00 [I the aimed point / throw vector], owner = held (pvars +0x30). Returns the bomb moby or 0. Called once per throw by the held updater 0x3f2840 (class 0xce3). Calling original again with a rotated aim = a cluster of bombs."
+    },
+    {
+      "id": "rac2.omni.weapon.gravity_bomb.blast",
+      "name": "GravityBomb_Blast",
+      "signature": "u32(u32,u32)",
+      "params": [
+        "pos",
+        "normal"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x3f3760)",
+        "ntsc": "level code (USA level 0 0x3f0860)"
+      },
+      "about": "Spawns the Gravity Bomb blast (class 0xce5) at the vec4 pos, oriented by the vec4 normal (bomb pvars +0x20). Retail keeps only ONE blast: gp+0x17f8 holds it and a new blast deletes the old one, so a second blast needs the first to end (17 steps). The blast hurts every moby within (1 - t/17) * 6.0 m (code literals) by item +0x74. Returns the blast moby or 0."
+    },
+    {
+      "id": "rac2.omni.weapon.bouncer.split",
+      "name": "Bouncer_Split",
+      "signature": "void(u32)",
+      "params": [
+        "bomb"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x403e50)",
+        "ntsc": "level code (USA level 0 0x400a30)"
+      },
+      "about": "The Bouncer bomb bursts into bomblets: loops gp+0x1be4 times (17 on level 0) over rac2.omni.weapon.bouncer.bomblet. Not calling original = no bomblets. Bind only with the whole-overlay function list (fn_bounds_rc2.tsv of the v0.2.0 release package): on some levels the function lies above 0x450000."
+    },
+    {
+      "id": "rac2.omni.weapon.bouncer.bomblet",
+      "name": "Bouncer_Bomblet",
+      "signature": "u32(u32,u32,u32,u32)",
+      "params": [
+        "pos",
+        "vel",
+        "index",
+        "heavy"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x40e0b0)",
+        "ntsc": "level code (USA level 0 0x40aa58)"
+      },
+      "about": "Spawns one Bouncer bomblet (class 0xece) at the vec4 pos with the vec4 velocity vel; index = its number in the burst, heavy = the bomb pvars +0x2c word (tier). Returns the bomblet moby or 0. Calling original again with a rotated vel = more bomblets (each is a moby slot and its own blast). Bind only with the whole-overlay function list (fn_bounds_rc2.tsv of the v0.2.0 release package): on some levels the function lies above 0x450000."
+    },
+    {
+      "id": "rac2.omni.weapon.minirocket.fire",
+      "name": "Minirocket_Fire",
+      "signature": "u32(u32,u32,u32,u32,f32,f32,f32,f32)",
+      "params": [
+        "owner",
+        "pos",
+        "target",
+        "state",
+        "f12",
+        "f13",
+        "f14",
+        "f15"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x3af190)",
+        "ntsc": "level code (USA level 0 0x3ace00)"
+      },
+      "about": "Spawns one Minirocket (class 0x5da) at the vec4 pos homing on target; state = the shared word block 0x1a8fa0 the caller passes, f12 = the held pvars +0x18, f13 2.0, f14 5.0, f15 0.6 as retail passes them [C caller 0x3a8978; meaning of the floats I: speed / turn]. Megarocket 0x415238 / 0x415310 call it too. Returns the rocket moby or 0."
+    },
+    {
+      "id": "rac2.omni.weapon.meteor.blob",
+      "name": "Meteor_Blob",
+      "signature": "u32(u32,u32,u32,u32)",
+      "params": [
+        "held",
+        "target",
+        "muzzle",
+        "dir"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x3e0120)",
+        "ntsc": "level code (USA level 0 0x3dd3a0)"
+      },
+      "about": "Spawns one Meteor Gun blob (class 0xb2e): held = the Meteor held moby, target = aimed moby or 0, muzzle = vec4 (retail 0x1b2bd0 written by 0x313480), dir = vec4 direction. Returns the blob moby or 0. A mod can call it from another weapon (Lava Gun \"meteor drops\") with omni.fn."
+    },
+    {
+      "id": "rac2.omni.weapon.sheepinator.morph",
+      "name": "Sheepinator_Morph",
+      "signature": "u32(u32)",
+      "params": [
+        "victim"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x408110)",
+        "ntsc": "level code (USA level 0 0x404c18)"
+      },
+      "about": "Turns the moby victim into a sheep: spawns class 0xe7d at its position and turn, scale 4.0 when the Sheepinator item has +0x04 set (Black Sheepinator) else 1.0, then deletes the victim (a spawn-record state 1 or 2 becomes 2 instead). Called by the held updater 0x3ca0b8 (class 0xa5d) when the beam charge on the target runs out. Returns the sheep moby or 0. Calling it with another enemy = chain sheep; the sheep explodes on a hit with flags 0x4010000 (0x4082e8). Bind only with the whole-overlay function list (fn_bounds_rc2.tsv of the v0.2.0 release package): on some levels the function lies above 0x450000."
+    },
+    {
+      "id": "rac2.player.take_damage",
+      "name": "Hero_TakeDamage",
+      "signature": "void(i32)",
+      "params": [
+        "amount"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x2a4d58)",
+        "ntsc": "level code (USA level 0 0x2a4ef8)"
+      },
+      "about": "Takes a hit's points from the hero's health (OpenRAC id; hero health s32 at hero record +0x24cc), after the armour's scale. Called by the hero's state machine per hit."
+    },
+    {
+      "id": "rac2.combat.get_hit",
+      "name": "Moby_GetHitMessage",
+      "signature": "u32(u32,u32,i32)",
+      "params": [
+        "moby",
+        "mask",
+        "keep"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x2aa0a8; level 0 0x31ea18)",
+        "ntsc": "level code (boot 0x2aa4a8; USA level 0 0x31dce8)"
+      },
+      "about": "The pending hit queue entry for moby (struct hit: damage f32 +0x2c) matching mask, or 0 (OpenRAC id). The common consumer 0x2b1a50 calls it as (m, 0x10000, 0) before rac2.omni.damage.resolve."
+    },
+    {
+      "id": "rac2.weapon.take_ammo",
+      "name": "Weapon_TakeAmmo",
+      "signature": "i32(i32,i32)",
+      "params": [
+        "item",
+        "amount"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x2d4458; not on level 8)",
+        "ntsc": "level code (USA level 0 0x2d42d0; not on level 8)"
+      },
+      "about": "Takes rounds of a weapon's ammo (item -1: the one in hand) (OpenRAC id). Level 8 has no copy."
+    },
+    {
+      "id": "rac2.level.load",
+      "name": "Level_Load",
+      "signature": "i32(i32,i32)",
+      "params": [
+        "load",
+        "resume"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x305570; level 19 0x302e20)",
+        "ntsc": "level code (USA level 0 0x304660; level 19 0x301f98)"
+      },
+      "about": "Loads a level (new, or resumed after a death) (OpenRAC id). Binds on all 27 scopes of both discs (level 19 has the function row since build 85)."
+    },
+    {
+      "id": "rac2.player.approach_speed",
+      "name": "Hero_ApproachSpeed",
+      "signature": "void(f32,f32)",
+      "params": [
+        "up",
+        "down"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x2b40e0)",
+        "ntsc": "level code (USA level 0 0x2b42c0)"
+      },
+      "about": "Eases the hero's speed (+0x1b4) toward his target speed (+0x1b0) each tick (OpenRAC id)."
+    },
+    {
+      "id": "rac2.player.nanotech_steps",
+      "name": "Hero_NanotechSteps",
+      "signature": "i32(u32,u32,u32)",
+      "params": [
+        "a0",
+        "a1",
+        "count"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x2d6380)",
+        "ntsc": "level code (USA level 0 0x2d61d0)"
+      },
+      "about": "Adds the nanotech levels' steps of health to *count (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.nanotech_ball.update",
+      "name": "Moby_NanotechBall_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x314b60; level 0 0x3a2928)",
+        "ntsc": "level code (boot 0x3144c8; USA level 0 0x3a0800)"
+      },
+      "about": "The nanotech orb update (class 0x326) (OpenRAC id). Binds on all 27 scopes of both discs (USA rows added in build 85)."
+    },
+    {
+      "id": "rac2.vendor.draw_list",
+      "name": "Vendor_DrawList",
+      "signature": "void()",
+      "params": [],
+      "symbols": {
+        "pal": "level code (boot 0x2facd0; level 1 0x36e630, compiled entry +8)",
+        "ntsc": "level code (boot 0x2fab10; USA level 1 0x36cf68, compiled entry +8)"
+      },
+      "about": "Draws the vendor's list (OpenRAC id). The recompiled entry is 8 bytes after the jal target (lui at / lwc1 f1 prefix)."
+    },
+    {
+      "id": "rac2.item.give",
+      "name": "Item_Give",
+      "signature": "void(i32)",
+      "params": [
+        "id"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x288c20; level 0 0x2f4f48)",
+        "ntsc": "level code (boot 0x288d30; USA level 0 0x2f46e0)"
+      },
+      "about": "Gives the player item id (GiveInventoryItem): nothing when owned already (OpenRAC id)."
+    },
+    {
+      "id": "rac2.item.equip",
+      "name": "Item_Equip",
+      "signature": "i32(i32)",
+      "params": [
+        "id"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x2ae3c0; level 0 0x323600)",
+        "ntsc": "level code (boot 0x2ae6c8; USA level 0 0x3227d8)"
+      },
+      "about": "Puts item id in the hero's hand or on him: a request his update carries out; 1 when one was made (OpenRAC id)."
+    },
+    {
+      "id": "rac2.item.upgrade",
+      "name": "Item_Upgrade",
+      "signature": "i32(i32)",
+      "params": [
+        "id"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x2890c8; level 0 0x2f5460)",
+        "ntsc": "level code (boot 0x2891d8; USA level 0 0x2f4bf8)"
+      },
+      "about": "The vendor's Mega purchase of item id: its record moves two rows on; 1 when it moved (OpenRAC id)."
+    },
+    {
+      "id": "rac2.item.colors",
+      "name": "Item_Colors",
+      "signature": "void(i32,u32,u32,u32)",
+      "params": [
+        "id",
+        "first",
+        "second",
+        "tint"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x338c78; level 0 0x431e30)",
+        "ntsc": "level code (boot 0x337dc8; USA level 0 0x42ddd8)"
+      },
+      "about": "Writes item id's colours to three u32 the caller has (OpenRAC id)."
+    },
+    {
+      "id": "rac2.item.version_color",
+      "name": "Item_VersionColor",
+      "signature": "u32(i32)",
+      "params": [
+        "kind"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x338c50; level 0 0x431e08)",
+        "ntsc": "level code (boot 0x337da0; USA level 0 0x42ddb0)"
+      },
+      "about": "The colour of an item version kind (0x00BBGGRR; 2 the Mega gold) (OpenRAC id)."
+    },
+    {
+      "id": "rac2.text.by_id",
+      "name": "Text_ById",
+      "signature": "i32(i32)",
+      "params": [
+        "id"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x2898e8; level 0 0x2f5cc8)",
+        "ntsc": "level code (boot 0x2899f8; USA level 0 0x2f5460)"
+      },
+      "about": "The game text of an id: the address of its string in game memory (OpenRAC id). Not served: the SDK's eight port text slots (ids 0x7F10..0x7F17, 96 bytes each); a replacement that relies on them gets the retail answer for an unknown id."
+    },
+    {
+      "id": "rac2.vendor.build_list",
+      "name": "Vendor_BuildList",
+      "signature": "void(i32)",
+      "params": [
+        "hide_unowned"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x2f7578; level 0 0x373c70)",
+        "ntsc": "level code (boot 0x2f7488; USA level 0 0x3724c8)"
+      },
+      "about": "Fills the vendor's list (g_vendorUi +0x140, entries of 0x18 bytes, count at +0x740) (OpenRAC id)."
+    },
+    {
+      "id": "rac2.vendor.price",
+      "name": "Vendor_Price",
+      "signature": "i32()",
+      "params": [],
+      "symbols": {
+        "pal": "level code (boot 0x2f7480; level 0 0x373b78)",
+        "ntsc": "level code (boot 0x2f7390; USA level 0 0x3723d0)"
+      },
+      "about": "The price in bolts of the vendor entry under the cursor (OpenRAC id)."
+    },
+    {
+      "id": "rac2.combat.post_hit",
+      "name": "Moby_PostHit",
+      "signature": "void(u32,u32)",
+      "params": [
+        "victim",
+        "request"
+      ],
+      "symbols": {
+        "pal": "level code (boot 0x2a9838; level 0 0x31e058)",
+        "ntsc": "level code (boot 0x2a9c88; USA level 0 0x31d378)"
+      },
+      "about": "Posts a hit to moby victim from request (damage f32 at +0x1c) into the hit ring (OpenRAC id)."
+    },
+    {
+      "id": "rac2.armor_vendor.build_list",
+      "name": "ArmorVendor_BuildList",
+      "signature": "void()",
+      "params": [],
+      "symbols": {
+        "pal": "level code (boot 0x2f8128; level 0 0x374820)",
+        "ntsc": "level code (boot 0x2f8038; USA level 0 0x373078)"
+      },
+      "about": "Fills the armour vendor's list (OpenRAC id)."
+    },
+    {
+      "id": "rac2.armor_vendor.buy",
+      "name": "ArmorVendor_Buy",
+      "signature": "void(u32,u32)",
+      "params": [
+        "answer",
+        "unused"
+      ],
+      "symbols": {
+        "pal": "level code (level 0 0x376810)",
+        "ntsc": "level code (USA level 0 0x375068)"
+      },
+      "about": "The armour vendor's purchase dialog, once a frame while it is up (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.dynamo_pickup.update",
+      "name": "Moby_DynamoPickup_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 1 0x3d2ef0)",
+        "ntsc": "level code (USA level 1 0x3d01f8)"
+      },
+      "about": "Oozla's Dynamo pickup (class 2709) (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.tractor_beam_seller.update",
+      "name": "Moby_TractorBeamSeller_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 1 0x3d7098)",
+        "ntsc": "level code (USA level 1 0x3d42b0)"
+      },
+      "about": "Oozla's Megacorp scientist (class 2766) (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.box_breaker_pickup.update",
+      "name": "Moby_BoxBreakerPickup_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 1 0x41b900)",
+        "ntsc": "level code (USA level 1 0x4179c0)"
+      },
+      "about": "Oozla's Box Breaker pickup (class 4688) (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.thermanator_seller.update",
+      "name": "Moby_ThermanatorSeller_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 4 0x439c28)",
+        "ntsc": "level code (USA level 4 0x4362f0)"
+      },
+      "about": "Barlow's inventor (class 3390) (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.thermanator_area.update",
+      "name": "Moby_ThermanatorArea_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 4 0x45c268)",
+        "ntsc": "level code (USA level 4 0x457dd8)"
+      },
+      "about": "The Thermanator's area on Barlow (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.swingshot_area.update",
+      "name": "Moby_SwingshotArea_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 3 0x3f5090)",
+        "ntsc": "level code (USA level 3 0x3f2000)"
+      },
+      "about": "The Swingshot's area on Endako, level 3 (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.glider_pickup.update",
+      "name": "Moby_GliderPickup_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 8 0x4137e8)",
+        "ntsc": "level code (USA level 8 0x40ff80)"
+      },
+      "about": "The Glider pickup (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.levitator_seller.update",
+      "name": "Moby_LevitatorSeller_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 11 0x4676d0)",
+        "ntsc": "level code (USA level 11 0x463368)"
+      },
+      "about": "The Levitator seller (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.charge_boots_rider.update",
+      "name": "Moby_ChargeBootsRider_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 11 0x3fca30)",
+        "ntsc": "level code (USA level 11 0x3f9a50)"
+      },
+      "about": "The Charge Boots rider (OpenRAC id)."
+    },
+    {
+      "id": "rac2.moby.race_controller.update",
+      "name": "Moby_RaceController_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (levels 4, 11: 0x41e4a0, 0x40e030)",
+        "ntsc": "level code (USA levels 4, 11: 0x41b020, 0x40ab70)"
+      },
+      "about": "The race's controller (OpenRAC id). The SDK names only Barlow's (level 4); the spec also matches the identical code of level 11 (Joba), the port has no per-level filter for a hook point."
+    },
+    {
+      "id": "rac2.moby.mapper_return.update",
+      "name": "Moby_MapperReturn_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (levels 18, 19, 20: 0x3fd180)",
+        "ntsc": "level code (USA levels 18, 19, 20: 0x3fa510)"
+      },
+      "about": "The Mapper's return (OpenRAC id). The SDK names only level 18; the spec also matches the identical code of levels 19 and 20, the port has no per-level filter for a hook point."
+    },
+    {
+      "id": "rac2.moby.hypnomatic_maker.update",
+      "name": "Moby_HypnomaticMaker_Update",
+      "signature": "void(u32)",
+      "params": [
+        "moby"
+      ],
+      "symbols": {
+        "pal": "level code (level 18 0x445bb0)",
+        "ntsc": "level code (USA level 18 0x441c08)"
+      },
+      "about": "The Hypnomatic maker (OpenRAC id)."
+    }
+  ],
+  "bases": {
+    "rac2.slot_map": {
+      "pal": "0x001395E8",
+      "ntsc": "0x001395E8",
+      "about": "u8 per slot 0..0x37: the CURRENT item id of the slot (changes on evolve)."
+    },
+    "rac2.weapon_xp": {
+      "pal": "0x001398E8",
+      "ntsc": "0x001398E8",
+      "about": "i32 per slot (4 * slot): weapon XP, saved on the card; evolve raises it to threshold<<5."
+    },
+    "rac2.weapon_ammo": {
+      "pal": "0x00139708",
+      "ntsc": "0x00139708",
+      "about": "i32 per slot (4 * slot): ammo."
+    },
+    "rac2.weapon_owned": {
+      "pal": "0x001A7B80",
+      "ntsc": "0x001A7B80",
+      "about": "u8 per slot: owned flag."
+    },
+    "rac2.items": {
+      "pal": "0x40E20000",
+      "ntsc": "0x40E20000",
+      "about": "Window onto the level's item table: + 0xe0 * item id, struct `item` (ids 0..0x76, retail's 119 records). Same value on both discs (the window finds the table). Writes last until the next level load (the level reloads its table)."
+    },
+    "rac2.weapon_badge": {
+      "pal": "0x40E30000",
+      "ntsc": "0x40E30000",
+      "about": "Window onto the host-owned per-slot level badge arrays of the pause Weapons page (omni_dyn::BADGE, modern_grid_badge.rs). u8 per weapon slot 0..0x37: the badge shown as V<n> (0 = none, page as without a mod, max 99). u8 at 0x40 + slot: progress inside that level 0..255, drawn as the slot's XP bar instead of retail's while the badge is non-zero. Writable; zero unless a mod writes; quick saves keep it."
+    },
+    "rac2.weapon_class_slot": {
+      "pal": "0x001A7418",
+      "ntsc": "0x001A7418",
+      "about": "i32 per model class index (4 * item.scene_class): the slot whose weapon model is loaded there; retail's in-hand test wants it == slot. Index 0 followed the held slot in every state read. USA 0x001A7398 (mapped at run time)."
+    }
+  },
   "fields": [
     {
       "name": "bolts",
@@ -309,6 +986,1301 @@
       },
       "about": "Lifetime bolts earned (only rises).",
       "readonly": true
+    },
+    {
+      "name": "rac2.challenge",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7A92",
+        "ntsc": "0x001A7A92"
+      },
+      "about": "Completed runs: nonzero = Challenge Mode (New Game+). Byte 2 of the word at 0x1a7a90 (the same word the game tests in FUN_00289670)."
+    },
+    {
+      "name": "rac2.weapon.lancer.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139960",
+        "ntsc": "0x00139960"
+      },
+      "about": "Weapon XP of slot 0x1e (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.lancer.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139606",
+        "ntsc": "0x00139606"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.lancer.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B9E",
+        "ntsc": "0x001A7B9E"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.lancer.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3001E",
+        "ntsc": "0x40E3001E"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.lancer.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3005E",
+        "ntsc": "0x40E3005E"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.gravity_bomb.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139990",
+        "ntsc": "0x00139990"
+      },
+      "about": "Weapon XP of slot 0x2a (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.gravity_bomb.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139612",
+        "ntsc": "0x00139612"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.gravity_bomb.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7BAA",
+        "ntsc": "0x001A7BAA"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.gravity_bomb.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3002A",
+        "ntsc": "0x40E3002A"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.gravity_bomb.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3006A",
+        "ntsc": "0x40E3006A"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.pulse_rifle.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139944",
+        "ntsc": "0x00139944"
+      },
+      "about": "Weapon XP of slot 0x17 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.pulse_rifle.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395FF",
+        "ntsc": "0x001395FF"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.pulse_rifle.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B97",
+        "ntsc": "0x001A7B97"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.pulse_rifle.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30017",
+        "ntsc": "0x40E30017"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.pulse_rifle.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30057",
+        "ntsc": "0x40E30057"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.chopper.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139940",
+        "ntsc": "0x00139940"
+      },
+      "about": "Weapon XP of slot 0x16 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.chopper.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395FE",
+        "ntsc": "0x001395FE"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.chopper.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B96",
+        "ntsc": "0x001A7B96"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.chopper.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30016",
+        "ntsc": "0x40E30016"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.chopper.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30056",
+        "ntsc": "0x40E30056"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.shield_charger.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x0013999C",
+        "ntsc": "0x0013999C"
+      },
+      "about": "Weapon XP of slot 0x2d (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.shield_charger.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139615",
+        "ntsc": "0x00139615"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.shield_charger.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7BAD",
+        "ntsc": "0x001A7BAD"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.shield_charger.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3002D",
+        "ntsc": "0x40E3002D"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.shield_charger.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3006D",
+        "ntsc": "0x40E3006D"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.blitz_gun.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139950",
+        "ntsc": "0x00139950"
+      },
+      "about": "Weapon XP of slot 0x1a (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.blitz_gun.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139602",
+        "ntsc": "0x00139602"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.blitz_gun.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B9A",
+        "ntsc": "0x001A7B9A"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.blitz_gun.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3001A",
+        "ntsc": "0x40E3001A"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.blitz_gun.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3005A",
+        "ntsc": "0x40E3005A"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.miniturret_glove.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x0013998C",
+        "ntsc": "0x0013998C"
+      },
+      "about": "Weapon XP of slot 0x29 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.miniturret_glove.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139611",
+        "ntsc": "0x00139611"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.miniturret_glove.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7BA9",
+        "ntsc": "0x001A7BA9"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.miniturret_glove.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30029",
+        "ntsc": "0x40E30029"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.miniturret_glove.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30069",
+        "ntsc": "0x40E30069"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.sheepinator.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139928",
+        "ntsc": "0x00139928"
+      },
+      "about": "Weapon XP of slot 0x10 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.sheepinator.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395F8",
+        "ntsc": "0x001395F8"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.sheepinator.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B90",
+        "ntsc": "0x001A7B90"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.sheepinator.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30010",
+        "ntsc": "0x40E30010"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.sheepinator.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30050",
+        "ntsc": "0x40E30050"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.spiderbot_glove.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139968",
+        "ntsc": "0x00139968"
+      },
+      "about": "Weapon XP of slot 0x20 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.spiderbot_glove.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139608",
+        "ntsc": "0x00139608"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.spiderbot_glove.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7BA0",
+        "ntsc": "0x001A7BA0"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.spiderbot_glove.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30020",
+        "ntsc": "0x40E30020"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.spiderbot_glove.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30060",
+        "ntsc": "0x40E30060"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.seeker_gun.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139948",
+        "ntsc": "0x00139948"
+      },
+      "about": "Weapon XP of slot 0x18 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.seeker_gun.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139600",
+        "ntsc": "0x00139600"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.seeker_gun.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B98",
+        "ntsc": "0x001A7B98"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.seeker_gun.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30018",
+        "ntsc": "0x40E30018"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.seeker_gun.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30058",
+        "ntsc": "0x40E30058"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.synthenoid.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139964",
+        "ntsc": "0x00139964"
+      },
+      "about": "Weapon XP of slot 0x1f (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.synthenoid.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139607",
+        "ntsc": "0x00139607"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.synthenoid.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B9F",
+        "ntsc": "0x001A7B9F"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.synthenoid.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3001F",
+        "ntsc": "0x40E3001F"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.synthenoid.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3005F",
+        "ntsc": "0x40E3005F"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.lava_gun.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x0013995C",
+        "ntsc": "0x0013995C"
+      },
+      "about": "Weapon XP of slot 0x1d (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.lava_gun.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139605",
+        "ntsc": "0x00139605"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.lava_gun.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B9D",
+        "ntsc": "0x001A7B9D"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.lava_gun.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3001D",
+        "ntsc": "0x40E3001D"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.lava_gun.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3005D",
+        "ntsc": "0x40E3005D"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.bouncer.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x0013997C",
+        "ntsc": "0x0013997C"
+      },
+      "about": "Weapon XP of slot 0x25 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.bouncer.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x0013960D",
+        "ntsc": "0x0013960D"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.bouncer.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7BA5",
+        "ntsc": "0x001A7BA5"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.bouncer.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30025",
+        "ntsc": "0x40E30025"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.bouncer.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30065",
+        "ntsc": "0x40E30065"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.plasma_coil.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139958",
+        "ntsc": "0x00139958"
+      },
+      "about": "Weapon XP of slot 0x1c (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.plasma_coil.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139604",
+        "ntsc": "0x00139604"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.plasma_coil.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B9C",
+        "ntsc": "0x001A7B9C"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.plasma_coil.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3001C",
+        "ntsc": "0x40E3001C"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.plasma_coil.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3005C",
+        "ntsc": "0x40E3005C"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.hoverbomb_gun.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x0013994C",
+        "ntsc": "0x0013994C"
+      },
+      "about": "Weapon XP of slot 0x19 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.hoverbomb_gun.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139601",
+        "ntsc": "0x00139601"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.hoverbomb_gun.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B99",
+        "ntsc": "0x001A7B99"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.hoverbomb_gun.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30019",
+        "ntsc": "0x40E30019"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.hoverbomb_gun.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30059",
+        "ntsc": "0x40E30059"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.minirocket_tube.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139954",
+        "ntsc": "0x00139954"
+      },
+      "about": "Weapon XP of slot 0x1b (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.minirocket_tube.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139603",
+        "ntsc": "0x00139603"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.minirocket_tube.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B9B",
+        "ntsc": "0x001A7B9B"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.minirocket_tube.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3001B",
+        "ntsc": "0x40E3001B"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.minirocket_tube.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3005B",
+        "ntsc": "0x40E3005B"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.clank_zapper.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x0013990C",
+        "ntsc": "0x0013990C"
+      },
+      "about": "Weapon XP of slot 0x09 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.clank_zapper.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395F1",
+        "ntsc": "0x001395F1"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.clank_zapper.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B89",
+        "ntsc": "0x001A7B89"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.clank_zapper.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30009",
+        "ntsc": "0x40E30009"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.clank_zapper.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30049",
+        "ntsc": "0x40E30049"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.bomb_glove.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139918",
+        "ntsc": "0x00139918"
+      },
+      "about": "Weapon XP of slot 0x0c (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.bomb_glove.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395F4",
+        "ntsc": "0x001395F4"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.bomb_glove.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B8C",
+        "ntsc": "0x001A7B8C"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.bomb_glove.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3000C",
+        "ntsc": "0x40E3000C"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.bomb_glove.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3004C",
+        "ntsc": "0x40E3004C"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.visibomb_gun.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139920",
+        "ntsc": "0x00139920"
+      },
+      "about": "Weapon XP of slot 0x0e (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.visibomb_gun.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395F6",
+        "ntsc": "0x001395F6"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.visibomb_gun.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B8E",
+        "ntsc": "0x001A7B8E"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.visibomb_gun.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3000E",
+        "ntsc": "0x40E3000E"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.visibomb_gun.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3004E",
+        "ntsc": "0x40E3004E"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.decoy_glove.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x0013992C",
+        "ntsc": "0x0013992C"
+      },
+      "about": "Weapon XP of slot 0x11 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.decoy_glove.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395F9",
+        "ntsc": "0x001395F9"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.decoy_glove.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B91",
+        "ntsc": "0x001A7B91"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.decoy_glove.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30011",
+        "ntsc": "0x40E30011"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.decoy_glove.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30051",
+        "ntsc": "0x40E30051"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.tesla_claw.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139930",
+        "ntsc": "0x00139930"
+      },
+      "about": "Weapon XP of slot 0x12 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.tesla_claw.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395FA",
+        "ntsc": "0x001395FA"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.tesla_claw.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B92",
+        "ntsc": "0x001A7B92"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.tesla_claw.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30012",
+        "ntsc": "0x40E30012"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.tesla_claw.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30052",
+        "ntsc": "0x40E30052"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.walloper.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x001399BC",
+        "ntsc": "0x001399BC"
+      },
+      "about": "Weapon XP of slot 0x35 (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.walloper.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x0013961D",
+        "ntsc": "0x0013961D"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.walloper.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7BB5",
+        "ntsc": "0x001A7BB5"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.walloper.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30035",
+        "ntsc": "0x40E30035"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.walloper.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E30075",
+        "ntsc": "0x40E30075"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.zodiac.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139994",
+        "ntsc": "0x00139994"
+      },
+      "about": "Weapon XP of slot 0x2b (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.zodiac.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139613",
+        "ntsc": "0x00139613"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.zodiac.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7BAB",
+        "ntsc": "0x001A7BAB"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.zodiac.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3002B",
+        "ntsc": "0x40E3002B"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.zodiac.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3006B",
+        "ntsc": "0x40E3006B"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.ryno_ii.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139998",
+        "ntsc": "0x00139998"
+      },
+      "about": "Weapon XP of slot 0x2c (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.ryno_ii.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x00139614",
+        "ntsc": "0x00139614"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.ryno_ii.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7BAC",
+        "ntsc": "0x001A7BAC"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.ryno_ii.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3002C",
+        "ntsc": "0x40E3002C"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.ryno_ii.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3006C",
+        "ntsc": "0x40E3006C"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.weapon.omniwrench.xp",
+      "type": "i32",
+      "address": {
+        "pal": "0x00139910",
+        "ntsc": "0x00139910"
+      },
+      "about": "Weapon XP of slot 0x0a (saved on the card; base rac2.weapon_xp + 4 * slot)."
+    },
+    {
+      "name": "rac2.weapon.omniwrench.form",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001395F2",
+        "ntsc": "0x001395F2"
+      },
+      "about": "The slot's CURRENT item id (base rac2.slot_map + slot; changes on evolve / Mega purchase)."
+    },
+    {
+      "name": "rac2.weapon.omniwrench.owned",
+      "type": "u8",
+      "readonly": true,
+      "address": {
+        "pal": "0x001A7B8A",
+        "ntsc": "0x001A7B8A"
+      },
+      "about": "Owned flag (base rac2.weapon_owned + slot)."
+    },
+    {
+      "name": "rac2.weapon.omniwrench.badge",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3000A",
+        "ntsc": "0x40E3000A"
+      },
+      "about": "Level badge on the pause Weapons page (base rac2.weapon_badge + slot): 0 none, 1..99 = \"V<n>\"."
+    },
+    {
+      "name": "rac2.weapon.omniwrench.badge_progress",
+      "type": "u8",
+      "address": {
+        "pal": "0x40E3004A",
+        "ntsc": "0x40E3004A"
+      },
+      "about": "Progress inside the badge's level, 0..255 (base rac2.weapon_badge + 0x40 + slot): replaces the slot's XP bar while badge != 0."
+    },
+    {
+      "name": "rac2.hero.held_slot",
+      "type": "i32",
+      "readonly": true,
+      "address": {
+        "pal": "0x0018B0E8",
+        "ntsc": "0x0018B0E8"
+      },
+      "about": "The weapon slot Ratchet holds (hero block 0x189ea0 / USA 0x189e20 + 0x1248). Also what retail's slot finder gives for hits by Ratchet himself. USA 0x0018B068 (mapped at run time)."
+    },
+    {
+      "name": "rac2.hero.weapon_word",
+      "type": "i32",
+      "readonly": true,
+      "address": {
+        "pal": "0x0018A1E0",
+        "ntsc": "0x0018A1E0"
+      },
+      "about": "Hero block + 0x340: retail starts the upgrade scene only while it is != 0 (meaning [?]: values 0x42 .. 0x18f seen in play, changes with the hero's state). USA 0x0018A160 (mapped at run time)."
+    },
+    {
+      "name": "rac2.item_table",
+      "type": "u32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E40000",
+        "ntsc": "0x40E40000"
+      },
+      "about": "[b79 P1] Host-computed: the game address of item record 0 of the level that runs (the table the rac2.items window maps; + 0xe0 * item id), 0 while no table is found (title, loads, ship menus). Read-only."
+    },
+    {
+      "name": "rac2.hero.in_hand_slot",
+      "type": "i32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E40004",
+        "ntsc": "0x40E40004"
+      },
+      "about": "[b79 P1] Host-computed: the weapon slot retail treats as IN HAND (the test retail's weapon-upgrade trigger makes before it starts the scene, notes_weapon_levels.md 1.3b): rac2.hero.held_slot when rac2.hero.weapon_word != 0 and rac2.weapon_class_slot[item[slot_map[held]].scene_class] == held, else -1 (also -1 while the item table is not found). Read-only."
+    },
+    {
+      "name": "rac2.pc.upgrade_request",
+      "type": "u32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E40008",
+        "ntsc": "0x40E40008"
+      },
+      "about": "[b80 U] Host-computed: the Upgrade button beside Equip on the modern pause Weapons page. A press counter << 8 | the item slot the press was for (the rac2.weapon.slot numbering), 0 = never pressed: a change of the counter is one press (a click on the button or its prompt, or the U key while the page shows). Reading this field is the mod's request for the button: the page shows it while the field was read within the last 30 fields, so poll it every tick. Read-only."
+    },
+    {
+      "name": "rac2.pc.weapon_cursor",
+      "type": "i32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E4000C",
+        "ntsc": "0x40E4000C"
+      },
+      "about": "[b80 U] Host-computed: the item slot under the cursor of the pause Weapons page (modern and Classic menu style) when that weapon is owned, else -1 (also -1 off the page and while a menu of the port is open). Read-only."
+    },
+    {
+      "name": "rac2.pc.px_aspect",
+      "type": "f32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E40010",
+        "ntsc": "0x40E40010"
+      },
+      "about": "[b80 T/U] Host-computed (rac_engine::omni::draw::proportions): window pixels per game pixel in x divided by those in y (the mod 512 x 448 space stretched over the window; 1.0 = square), 0.0 while unknown. Read-only."
+    },
+    {
+      "name": "rac2.pc.view_left",
+      "type": "f32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E40014",
+        "ntsc": "0x40E40014"
+      },
+      "about": "[b80 T/U] Host-computed (rac_engine::omni::draw::proportions): the game x (0..512 space) of the visible picture's left edge, 0.0 while unknown. Read-only."
+    },
+    {
+      "name": "rac2.pc.view_right",
+      "type": "f32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E40018",
+        "ntsc": "0x40E40018"
+      },
+      "about": "[b80 T/U] Host-computed (rac_engine::omni::draw::proportions): the game x (0..512 space) of the visible picture's right edge, 0.0 while unknown. Read-only."
+    },
+    {
+      "name": "rac2.pc.sharp_text",
+      "type": "u32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E4001C",
+        "ntsc": "0x40E4001C"
+      },
+      "about": "[b82 E] Host-computed: 1 while omni.draw.text is drawn in the sharp vector font (Barlow SemiBold rasterised at the window's pixel size; player key modtext, default sharp), 0 = the game's HUD font. Same line height, cap height and baseline as the game font; widths differ. Read-only."
+    },
+    {
+      "name": "rac2.pc.text_advance",
+      "type": "f32",
+      "readonly": true,
+      "address": {
+        "pal": "0x40E40020",
+        "ntsc": "0x40E40020"
+      },
+      "about": "[b82 E] Host-computed: with rac2.pc.sharp_text = 1, the average advance of one letter or digit in game pixels (x, the 512-wide space) at size 1 and width 1 on the current window: a string of n characters at size s is about n * s * this wide (the sharp glyphs keep their true shape, so this shrinks on a wider window). 0.0 with the game font or before the first frame. Read-only."
     }
   ],
   "structs": {
@@ -423,6 +2395,198 @@
           "type": "f32",
           "readonly": true,
           "about": "Row 2 z."
+        },
+        {
+          "name": "flags",
+          "offset": "0x34",
+          "type": "u16",
+          "about": "Moby flags; 0x20 = has a damage record (struct damage)."
+        },
+        {
+          "name": "damage_block",
+          "offset": "0x68",
+          "type": "u32",
+          "about": "Pointer to the block whose first word is the damage record."
+        },
+        {
+          "name": "hit_index",
+          "offset": "0xa8",
+          "type": "u8",
+          "about": "Index of the moby's pending hit queue entry (0xff = none)."
+        },
+        {
+          "name": "kill_id",
+          "offset": "0xb2",
+          "type": "i16",
+          "about": "Per-level kill-table id; < 0 = no kill reward."
+        }
+      ]
+    },
+    "item": {
+      "about": "One record of the level's item table (0xe0 bytes, item id = index). Reached through the window base `rac2.items` (0x40E20000 + 0xe0 * id), found per level by content and per disc (omni_dyn_items.rs); None outside a level. Writable: the mod writes +0x6c (XP threshold, units of 32 XP).",
+      "fields": [
+        {
+          "name": "exists",
+          "offset": "0x00",
+          "type": "i32",
+          "about": "Nonzero = a real item.",
+          "readonly": true
+        },
+        {
+          "name": "tier",
+          "offset": "0x04",
+          "type": "u8",
+          "about": "Chain tier byte (0 base; 1..4 for armor 56..59; 60..69 = 1).",
+          "readonly": true
+        },
+        {
+          "name": "name_text",
+          "offset": "0x08",
+          "type": "u16",
+          "about": "Name text id (of the running disc; look it up in the text table).",
+          "readonly": true
+        },
+        {
+          "name": "scene_class",
+          "offset": "0x0c",
+          "type": "i32",
+          "about": "Model class index of the upgrade scene's moby (0x18b0c0 + 0x14 * idx).",
+          "readonly": true
+        },
+        {
+          "name": "next",
+          "offset": "0x4a",
+          "type": "i16",
+          "about": "Next item id in the weapon's chain (0 = none).",
+          "readonly": true
+        },
+        {
+          "name": "prev",
+          "offset": "0x4c",
+          "type": "i16",
+          "about": "Previous item id in the chain (0 = base).",
+          "readonly": true
+        },
+        {
+          "name": "threshold",
+          "offset": "0x6c",
+          "type": "i32",
+          "about": "XP threshold in units of 32 XP (evolve raises XP to threshold<<5 and moves to `next`); <= 0 = none."
+        },
+        {
+          "name": "price",
+          "offset": "0x80",
+          "type": "i32",
+          "about": "Vendor price in bolts.",
+          "readonly": true
+        },
+        {
+          "name": "unit_price",
+          "offset": "0x88",
+          "type": "i32",
+          "about": "Unit (ammo) price.",
+          "readonly": true
+        },
+        {
+          "name": "max_ammo",
+          "offset": "0x8e",
+          "type": "u16",
+          "about": "Most ammo the weapon holds."
+        },
+        {
+          "name": "ammo_on_acquire",
+          "offset": "0x92",
+          "type": "u16",
+          "about": "Ammo given on acquire.",
+          "readonly": true
+        },
+        {
+          "name": "damage",
+          "offset": "0x70",
+          "type": "f32",
+          "about": "Direct-hit damage the weapon's own code puts into each hit (read at every hit: Lancer bolt [C]; 0.5 Lancer, 0.67 Heavy Lancer, 12 for item 27). Writing it changes the damage from the next hit on, before the game subtracts health, so a raised value also makes the killing blow. Lasts until the next level load (the level reloads the table): write again on level_loaded."
+        },
+        {
+          "name": "area_damage",
+          "offset": "0x74",
+          "type": "f32",
+          "about": "Blast (area) damage, same rules (item 27: 6) [C for the values seen in the hit queue; readers per weapon see notes_weapon_levels.md section 4]."
+        }
+      ]
+    },
+    "damage": {
+      "about": "An enemy's damage record: the word at the word at moby +0x68 (retail FUN_002abc58), only when moby .flags +0x34 & 0x20.",
+      "fields": [
+        {
+          "name": "health",
+          "offset": "0x0",
+          "type": "f32",
+          "about": "Current health; <= 0 = dies (the common routine subtracts damage.resolve's result)."
+        },
+        {
+          "name": "max_health",
+          "offset": "0x4",
+          "type": "i16",
+          "about": "Starting health."
+        },
+        {
+          "name": "last_slot",
+          "offset": "0x17",
+          "type": "u8",
+          "about": "Weapon slot of the last hit (0xff = none); the kill XP goes to this slot (rac2.omni.enemy.kill)."
+        },
+        {
+          "name": "last_attacker",
+          "offset": "0x18",
+          "type": "u32",
+          "about": "Last attacker moby."
+        },
+        {
+          "name": "repeat",
+          "offset": "0x1c",
+          "type": "i16",
+          "about": "Fields since the last attacker's first hit (repeat-hit lock)."
+        }
+      ]
+    },
+    "hit": {
+      "about": "A hit queue entry (64 x 0x40 bytes, level-shifted ring; damage.resolve's entry). Written by the weapons' collision code (inline) or the push functions from a hit descriptor whose +0x1c strength the weapon reads from its item record (.damage / .area_damage).",
+      "fields": [
+        {
+          "name": "attacker",
+          "offset": "0x20",
+          "type": "u32",
+          "about": "The attacker moby (projectile, held weapon, Ratchet)."
+        },
+        {
+          "name": "flags",
+          "offset": "0x24",
+          "type": "u32",
+          "about": "Hit flags; 0x10000 = read by the common damage routine."
+        },
+        {
+          "name": "type",
+          "offset": "0x28",
+          "type": "u8",
+          "about": "Hit type (1 Lancer bolt, 3 / 5 blasts seen; 9 = a 50-field repeat lock)."
+        },
+        {
+          "name": "attacker_class",
+          "offset": "0x2a",
+          "type": "i16",
+          "about": "The attacker's class id."
+        },
+        {
+          "name": "strength",
+          "offset": "0x2c",
+          "type": "f32",
+          "about": "The damage of the hit (= item .damage or .area_damage of the weapon)."
+        },
+        {
+          "name": "victim",
+          "offset": "0x38",
+          "type": "u32",
+          "about": "The victim moby."
         }
       ]
     }

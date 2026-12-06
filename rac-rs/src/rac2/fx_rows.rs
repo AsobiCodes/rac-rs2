@@ -32,6 +32,12 @@ pub static FIRE: &[FireRow] = &[
 	ty(BLAST_11 as u32, FireKind::Blast),
 ];
 
+/// [b86 F] The Blast types whose simulated burst starts for EVERY big explosion, not only the player's shots (enemy deaths, crates and the
+/// rest: type 97 in 4 colours and type 8 [C: `RAC_TUNE gfire_log=1` on fg1 0359 / 0316, b86\HANDOFF: every rejected sprite was 97 or 8]).
+/// Type 74 (the hoverbike's exhaust, ship plasma) and `BLAST_11` stay gated by the shots. The ground fire is still the player's only (R&C1's
+/// rule, user 2026-11-05). Key `fireblasts=weapons` (launcher) gives the old, R&C1-like rule back.
+pub const BURST_ANY: [u8; 2] = [97, 8];
+
 /// [b47 X1] The engine's effect type for a flame-coloured type-11 slot (no R&C2 pool type: the bank's types end below 0x80, notes_fx_pool.md).
 pub const BLAST_11: u8 = 0xf0;
 

@@ -1,7 +1,8 @@
 //! [PC] The modern Options page's door in R&C2 (parity wave 2 B; R&C1's twin is rac1/retail/modern_swallow.rs): Cross on the Camera
 //! row of the retail Options list (Pause -> Options) opens the engine's modern page on its Camera tab instead of the retail Camera
 //! page; the press is swallowed (the game never sees it), and Triangle / Esc on the modern page returns to the retail Options list.
-//! Open with either menu style (Classic = retail pause / title / vendor only); off with the UI pipes refused, or while the page
+//! Open with every menu style (Original / Classic = retail pause / title / vendor only; [b87 N] Original also opens the page on
+//! its Display tab from the title Options list's PS2 screen row, `title_decide`); off with the UI pipes refused, or while the page
 //! is already up: then the pad is returned unchanged, bit for bit.
 //!
 //! The menu facts [C] (par-w2c/par-w2d RAM dumps of Pause -> Options on levels 26 (st17/0110) and 23 (st23/0329), disassembly of
@@ -41,6 +42,8 @@ pub struct Locs {
 	pub base: u32,
 	/// Where G's code shape was found (checked again before the next use: a new level moves it).
 	pub at: u32,
+	/// [b103 M2] Where the base word's code shape was found (checked again too).
+	pub base_from: u32,
 }
 
 /// The menu as one field sees it.
@@ -96,14 +99,14 @@ pub fn find(ram: &[u8]) -> Option<Locs> {
 			g = g_at(ram, a).map(|v| (v, a));
 		}
 		if base.is_none() {
-			base = base_at(ram, a);
+			base = base_at(ram, a).map(|v| (v, a));
 		}
 		if g.is_some() && base.is_some() {
 			break;
 		}
 	}
-	let (g, at) = g?;
-	Some(Locs { g, base: base?, at })
+	let ((g, at), (base, base_from)) = (g?, base?);
+	Some(Locs { g, base, at, base_from })
 }
 
 /// The menu of this field (None: no menu page is current).
@@ -136,7 +139,7 @@ pub fn decide(s: Option<&Snap>, pad: u16, modern: bool, gpu_ok: bool) -> bool {
 
 /// The open request for the window thread (the tab id).
 static REQUEST: Mutex<Option<&'static str>> = Mutex::new(None);
-static LOCS: Mutex<Option<Locs>> = Mutex::new(None);
+static LOCS: Mutex<LocsCache> = Mutex::new(LocsCache::new());
 /// The window's verdict on the UI pipes (`ui::gpu::refused()`), set each display frame.
 static GPU_REFUSED: AtomicBool = AtomicBool::new(false);
 /// The retail Options list is still the current page (the modern page lives while it is).
@@ -213,12 +216,164 @@ pub fn pad() -> (u16, [u8; 4]) {
 	((p >> 32) as u16, (p as u32).to_le_bytes())
 }
 
-/// The menu style: Modern unless `menustyle=classic` in pc_options.txt or RAC_MENU_STYLE=classic.
-pub fn modern() -> bool {
-	if let Ok(v) = std::env::var("RAC_MENU_STYLE") {
-		return !v.trim().eq_ignore_ascii_case("classic");
+/// [b87 N] The menu style (Options -> Display -> System -> Menu style; key `menustyle`). Modern = the game's screens redrawn
+/// (the default, no key). Original = every game screen retail (pause, title, shop, map, card boxes, as Classic), the PC options
+/// still on the modern page: its door on the pause Options list's Camera row and on the title Options list's PS2 screen row
+/// (`title_decide`). Classic = the same retail screens; the title keeps retail's PS2 screen page (the Camera door stays: R&C2 has
+/// no classic PC option pages).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Style {
+	#[default]
+	Modern,
+	Original,
+	Classic,
+	/// [b100 R2a] Modern 1.0 (file word `modern1`, set in the launcher): the modern screens in the old look; every `modern()` gate
+	/// treats it as Modern. The in-game row has no value for it (the row shows "Modern 1.0" while the file holds it, index 0).
+	Modern1,
+}
+
+impl Style {
+	/// The Menu style row's value (0 Modern, 1 Original, 2 Classic).
+	pub fn index(self) -> i32 {
+		match self {
+			Style::Modern | Style::Modern1 => 0,
+			Style::Original => 1,
+			Style::Classic => 2,
+		}
 	}
-	!crate::options::get().extra_get("menustyle").is_some_and(|v| v.trim().eq_ignore_ascii_case("classic"))
+	/// The row value `i` (out of range = Modern).
+	pub fn from_index(i: i32) -> Style {
+		match i {
+			1 => Style::Original,
+			2 => Style::Classic,
+			_ => Style::Modern,
+		}
+	}
+	/// The options file's word (Modern = no key).
+	pub fn key(self) -> Option<&'static str> {
+		match self {
+			Style::Modern => None,
+			Style::Original => Some("original"),
+			Style::Classic => Some("classic"),
+			Style::Modern1 => Some("modern1"),
+		}
+	}
+	/// A file or env word (trimmed, any case); None for an unknown word.
+	pub fn parse(v: &str) -> Option<Style> {
+		let v = v.trim();
+		[Style::Modern, Style::Original, Style::Classic, Style::Modern1].into_iter().find(|s| v.eq_ignore_ascii_case(s.key().unwrap_or("modern")))
+	}
+}
+
+/// The style the options file holds (what the Menu style row shows; `RAC_MENU_STYLE` is not part of it).
+pub fn file_style(o: &rac_engine::pcopts::PcOptions) -> Style {
+	o.extra_get("menustyle").and_then(Style::parse).unwrap_or_default()
+}
+
+/// The style in force: RAC_MENU_STYLE wins (an unknown word = Modern), else the options file.
+pub fn style() -> Style {
+	let o = crate::options::get(); // [b101 R2a] read ONCE per call (also feeds the skin sync)
+	let s = match std::env::var("RAC_MENU_STYLE") {
+		Ok(v) => Style::parse(&v).unwrap_or_default(),
+		Err(_) => file_style(&o),
+	};
+	#[cfg(not(test))]
+	sync_skin_with(s, &o);
+	s
+}
+
+/// Whether the game's screens are redrawn (Modern 2.0 and Modern 1.0).
+pub fn modern() -> bool {
+	matches!(style(), Style::Modern | Style::Modern1)
+}
+
+/// [b100 R2a] The Menu style row's value 0 reads "Modern 1.0" while the file holds `modern1` (the row has no value of its own for it).
+pub fn sync_row_label(o: &rac_engine::pcopts::PcOptions) {
+	if file_style(o) == Style::Modern1 {
+		rac_engine::ui::live::set("menustyle", 0, "Modern 1.0".to_string());
+	} else {
+		rac_engine::ui::live::clear("menustyle", 0);
+	}
+}
+
+/// [b100 R2a] The engine skin of style `s`: Modern 1.0 = V1, every other style V2 (Original and Classic keep the engine Options
+/// pages in the 2.0 look); the weapon grid shape from the file key `menugrid` (`cards`). Set when the style changes (and at the
+/// first call), so a change of the row or the file follows within a frame.
+pub fn sync_skin(s: Style) {
+	sync_skin_with(s, &crate::options::get());
+}
+
+/// [b101 R2a] `sync_skin` with the options the caller already read. The skin and the cards flag are set and the code is stored
+/// under one lock (compare and set inside it), so two threads asking with different styles cannot leave the skin of one under
+/// the code of the other (review b100 E1); the unlocked fast path only trusts a code that was stored after the skin was set.
+pub fn sync_skin_with(s: Style, o: &rac_engine::pcopts::PcOptions) {
+	use rac_engine::ui::skin;
+	let cards = o.extra_get("menugrid").is_some_and(|v| v.trim().eq_ignore_ascii_case("cards"));
+	let code = (s == Style::Modern1) as u8 | (cards as u8) << 1 | 4;
+	if SKIN_CODE.load(Ordering::Acquire) == code {
+		return;
+	}
+	let _g = SKIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+	if SKIN_CODE.load(Ordering::Relaxed) == code {
+		return;
+	}
+	skin::set(if s == Style::Modern1 { skin::Skin::V1 } else { skin::Skin::V2 });
+	skin::set_cards(cards);
+	SKIN_CODE.store(code, Ordering::Release);
+}
+
+static SKIN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SKIN_CODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// [b87 N] The title Options list's current row (PAL text id) while the title's own Options list is the current page (None
+/// elsewhere): its parent is the title root (`modern_screen::gate` = Title), and the list widget's table belongs to this page (its
+/// first row opens a child of the Options record: modern_optlist.rs `list_of`).
+pub fn title_row(ram: &[u8], s: &Snap) -> Option<u32> {
+	if s.page_id != OPTIONS_PAGE {
+		return None;
+	}
+	let parent = rd(ram, s.page + 0xe0);
+	if parent == 0 {
+		return None;
+	}
+	let kind = crate::modern_screen::gate(rd(ram, parent + 0xe4), rd(ram, parent + 0xe0), crate::modern_screen::manager(ram, s), crate::modern_screen::title_state(ram));
+	if kind != Some(crate::modern_screen::Kind::Title) {
+		return None;
+	}
+	let table = rd(ram, crate::modern_optlist::title_list_table());
+	let first = rd(ram, table.wrapping_add(0xc));
+	if first == 0 || rd(ram, first + 0xe0) != s.page {
+		return None;
+	}
+	let cur = rd(ram, crate::modern_optlist::title_list_cursor());
+	crate::modern_optlist::row_ids(ram, table)?.get(cur as usize).copied()
+}
+
+/// [b87 N] Whether the press `pad` on the title Options list row `row` opens the modern page on its Display tab: the Original
+/// menu style, the UI pipes working, Cross down, the PS2 screen row (PAL Adjust screen, USA Progressive Scan: the row Modern maps
+/// to the PC Display tab too, modern_optlist_set.rs `S_DOOR`). Pure.
+pub fn title_decide(st: Style, row: Option<u32>, pad: u16, gpu_ok: bool) -> bool {
+	use crate::modern_optlist::set::{ID_ADJUST, ID_PROGRESSIVE};
+	st == Style::Original && gpu_ok && pad & BIT[CROSS] != 0 && matches!(row, Some(ID_ADJUST | ID_PROGRESSIVE))
+}
+
+/// The doors for the Cross in `b` (the UI pipes working): the pause Options list's Camera row in every style, then (Original) the
+/// title Options list's PS2 screen row. True = a request is posted: the press stays away from the game.
+fn doors(ram: &[u8], b: u16) -> bool {
+	let snap = snap_now(ram);
+	if decide(snap.as_ref(), b, true, true) {
+		if let Ok(mut r) = REQUEST.lock() {
+			r.get_or_insert("camera");
+		}
+		OPTIONS_UP.store(true, Ordering::Relaxed);
+		return true;
+	}
+	let st = style();
+	if st == Style::Original && title_decide(st, snap.as_ref().and_then(|s| title_row(ram, s)), b, true) {
+		request_tab("display", true);
+		return true;
+	}
+	false
 }
 
 /// [b47 X3] (W6 U4) Calls left to skip after a failed `find`: the 4 MB scan runs once per ~16 calls while no menu page record
@@ -226,31 +381,79 @@ pub fn modern() -> bool {
 // [b48 Y3] Review minor 2: counted in game FIELDS (TICK is advanced once per field by `filter`), not in calls: one failed find
 // blanks the readers for BACKOFF_FIELDS fields at most, however many callers ask in a field. BACKOFF_UNTIL = first tick that scans again.
 static TICK: AtomicU64 = AtomicU64::new(1);
-static BACKOFF_UNTIL: AtomicU64 = AtomicU64::new(0);
-/// [b71 M3] The front end `LOCS` was found in (USA: the copy after Quit Game; PAL: always false).
-static LOCS_POST: AtomicBool = AtomicBool::new(false);
 const BACKOFF_FIELDS: u64 = 3;
+/// [b103 M2] After a level-key change `find` runs again every `SETTLE_EVERY` fields for `SETTLE_FIELDS` fields (a level's code
+/// can arrive after the key changes, and the previous level's G / base shape can outlive the change above the new code: R42).
+pub const SETTLE_FIELDS: u64 = 600;
+pub const SETTLE_EVERY: u64 = 30;
+
+/// [b103 M2] Whether a settle re-find is due at field `t` (the key changed at `changed`, the last find ran at `found`). Pure.
+pub fn settle_due(t: u64, changed: u64, found: u64) -> bool {
+	t.saturating_sub(changed) <= SETTLE_FIELDS && t.saturating_sub(found) >= SETTLE_EVERY
+}
+
+/// `LOCS` with what decides its re-finds (fields of `TICK`).
+pub struct LocsCache {
+	locs: Option<Locs>,
+	/// [b48 Y3] First field that scans again after a failed find.
+	backoff_until: u64,
+	/// [b71 M3] The front end it was found in (USA: the copy after Quit Game; PAL: always false).
+	post: bool,
+	/// [b103 M2] The level key (`disc_usa::level_key`), the field it last changed and the field of the last find.
+	key: Option<u32>,
+	changed: u64,
+	found: u64,
+	/// Finds made (tests).
+	pub finds: u32,
+}
+
+impl LocsCache {
+	pub const fn new() -> LocsCache {
+		LocsCache { locs: None, backoff_until: 0, post: false, key: None, changed: 0, found: 0, finds: 0 }
+	}
+
+	/// The menu places for field `t` on the level key `key`; `post` = the USA post-quit front end is loaded.
+	pub fn get(&mut self, ram: &[u8], t: u64, key: u32, post: bool) -> Option<Locs> {
+		// [b71 M3] USA: the front-end copy after Quit Game (linked at 0x34a990, `front_copy`) leaves the last level's G shape in
+		// place (Aranos: 0x34f7e8 -> G 0x1febc0, its page word 0) [C RAM b71/fo/q/dumps_qm 4300..5500: both shapes there, the
+		// copy's at 0x2d0f28 -> 0x1ee7c0 first]: the cached level G stayed "valid" and the title after Quit Game was never a menu
+		// (classic root). A flip of the loaded front end drops the cache. PAL: never flips here (its copy overwrites the level's shape).
+		let flipped = std::mem::replace(&mut self.post, post) != post;
+		// [b103 M2] A level-key change drops the cache and starts the settle re-finds; G AND base are re-checked at their shapes.
+		let rekey = self.key.replace(key) != Some(key);
+		if rekey {
+			self.changed = t;
+		}
+		let valid = self.locs.is_some_and(|x| g_at(ram, x.at) == Some(x.g) && base_at(ram, x.base_from) == Some(x.base));
+		if flipped || rekey || !valid {
+			if t < self.backoff_until {
+				self.locs = None;
+				return None;
+			}
+			self.locs = self.find_at(ram, t);
+			if self.locs.is_none() {
+				self.backoff_until = t + BACKOFF_FIELDS;
+			}
+		} else if settle_due(t, self.changed, self.found) {
+			// A valid cache is kept when the find answers nothing; a different answer (an earlier shape) replaces it.
+			self.locs = self.find_at(ram, t).or(self.locs);
+		}
+		self.locs
+	}
+
+	fn find_at(&mut self, ram: &[u8], t: u64) -> Option<Locs> {
+		self.finds += 1;
+		self.found = t;
+		find(ram)
+	}
+}
 
 pub(crate) fn snap_now(ram: &[u8]) -> Option<Snap> {
 	let mut l = LOCS.lock().unwrap_or_else(|e| e.into_inner());
-	// [b71 M3] USA: the front-end copy after Quit Game (linked at 0x34a990, `front_copy`) leaves the last level's G shape in place
-	// (Aranos: 0x34f7e8 -> G 0x1febc0, its page word 0) [C RAM b71/fo/q/dumps_qm 4300..5500: both shapes there, the copy's at
-	// 0x2d0f28 -> 0x1ee7c0 first]: the cached level G stayed "valid" and the title after Quit Game was never a menu (classic root).
-	// A flip of the loaded front end drops the cache. PAL: never flips here (its copy overwrites the level's shape).
 	let post = crate::disc_usa::usa() && crate::front_copy::post_quit(ram);
-	let flipped = LOCS_POST.swap(post, Ordering::Relaxed) != post;
-	if flipped || !l.is_some_and(|x| g_at(ram, x.at) == Some(x.g)) {
-		let t = TICK.load(Ordering::Relaxed);
-		if t < BACKOFF_UNTIL.load(Ordering::Relaxed) {
-			*l = None;
-			return None;
-		}
-		*l = find(ram);
-		if l.is_none() {
-			BACKOFF_UNTIL.store(t + BACKOFF_FIELDS, Ordering::Relaxed);
-		}
-	}
-	snap(ram, l.as_ref()?)
+	let key = crate::disc_usa::level_key(rd(ram, crate::disc_usa::va(crate::modern_screen::LEVEL)));
+	let locs = l.get(ram, TICK.load(Ordering::Relaxed), key, post)?;
+	snap(ram, &locs)
 }
 
 /// The current menu page id ([G+0x14] + 0xe4; None with no menu page up). Used by pc_menu_hover.rs.
@@ -283,33 +486,26 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if door & BIT[CROSS] == 0 || rac_engine::pack::get().ui.is_none() {
 		return (b, s);
 	}
-	// The door stays open with the Classic menu style too: R&C2 has no classic PC option pages (R&C1 keeps its PC rows in the
-	// classic pages), so Classic means only the retail pause / title / vendor screens (modern_screen.rs).
-	let gpu_ok = !GPU_REFUSED.load(Ordering::Relaxed);
-	if !gpu_ok {
+	// The Camera door stays open with every menu style: R&C2 has no classic PC option pages (R&C1 keeps its PC rows in the
+	// classic pages), so Original / Classic mean only the retail pause / title / vendor screens (modern_screen.rs). [b87 N]
+	// Original adds the title door (`doors`).
+	if GPU_REFUSED.load(Ordering::Relaxed) {
 		return (b, s);
 	}
-	if decide(snap_now(ram).as_ref(), door, true, gpu_ok) {
-		if let Ok(mut r) = REQUEST.lock() {
-			r.get_or_insert("camera");
-		}
-		OPTIONS_UP.store(true, Ordering::Relaxed);
+	if doors(ram, door) {
 		return (b & !MENU_BTNS, s);
 	}
 	(b, s)
 }
 
 /// [b47 X4] The door for a Cross the Classic mouse added AFTER `filter` ran this field (pc_input.rs: a click on the Camera row, or the
-/// walk's press on arrival): the same decision as `filter`'s, so the click opens the PC page and never retail's Camera page.
+/// walk's press on arrival; [b87 N] Original: also the title's PS2 screen row): the same decision as `filter`'s, so the click opens
+/// the PC page and never retail's Camera / PS2 screen page.
 pub fn door_after(ram: &[u8], b: u16) -> u16 {
 	if b & BIT[CROSS] == 0 || rac_engine::pack::get().ui.is_none() || GPU_REFUSED.load(Ordering::Relaxed) {
 		return b;
 	}
-	if decide(snap_now(ram).as_ref(), b, true, true) {
-		if let Ok(mut r) = REQUEST.lock() {
-			r.get_or_insert("camera");
-		}
-		OPTIONS_UP.store(true, Ordering::Relaxed);
+	if doors(ram, b) {
 		return b & !MENU_BTNS;
 	}
 	b

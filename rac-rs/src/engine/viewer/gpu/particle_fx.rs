@@ -12,6 +12,9 @@ impl Gpu {
 			return;
 		}
 		self.firefx.ground_follow(world);
+		// [b116 C] The sand craters the ground layer shows: no scorch decal on one, its flames on the bowl (firefx_blast.rs `on_crater`).
+		let gfx = &self.groundfx;
+		self.firefx.ground_craters(|| gfx.try_borrow().map(|g| g.shown_craters()).unwrap_or_default()); // [b116 R] the drawn ones only
 	}
 
 	/// Camera-facing quads for this frame's particles.
@@ -27,6 +30,7 @@ impl Gpu {
 		if let Some(x) = fx {
 			let parts = sprites.iter().filter(|sp| sp.pool.is_some()).map(|sp| sp.pos).chain(pool_lines.iter().map(|l| if l.a[2] < l.b[2] { l.a } else { l.b }));
 			self.waterfx.contacts(x.frames, x.hero, parts, x.movers);
+			if let Some(sc) = &self.scene { self.groundfx.borrow_mut().frames(&sc.ground, x.frames, x.tick_hero.or(x.hero)); } // [PC] Snow & sand (groundfx/)
 		}
 		let aspect = self.config.width as f32 / self.config.height.max(1) as f32;
 		let m = view_proj(cam, aspect, RETAIL_NEAR, self.world_far());

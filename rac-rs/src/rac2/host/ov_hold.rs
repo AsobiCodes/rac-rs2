@@ -35,6 +35,62 @@ pub(super) struct Held {
 	noted: Option<Noted>,
 }
 
+/// [b88 X] `RAC2_BOOSTTEST=1` (find-out switch, read once): every overlay frame with a depth gets a boost plane of 3 x on the left half
+/// of the picture, to see the window's boost draws apart from the GS side.
+fn boost_test(f: &Frame) -> Option<Vec<u8>> {
+	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	if !*ON.get_or_init(|| std::env::var_os("RAC2_BOOSTTEST").is_some()) || !f.overlay || f.depth.is_empty() {
+		return None;
+	}
+	Some((0..f.w * f.h).map(|i| if i % f.w.max(1) < f.w / 2 { 255 } else { 0 }).collect())
+}
+
+/// [b88 X] `RAC2_BOOSTLOG=1`: per shown frame the boost plane sent and what the window kept (`Gpu::retail_overlay_boost_state`).
+#[cold]
+fn boost_log(g: &Gpu, f: &Frame, b: &[u8], depth: &[f32]) {
+	let (nz, hi, mx) = b.iter().fold((0usize, 0usize, 0u8), |(n, h, m), &x| (n + (x != 0) as usize, h + (x > 127) as usize, m.max(x)));
+	let pinned = depth.iter().zip(&f.depth).filter(|(a, b)| a != b).count();
+	eprintln!("boostlog show: field {} {}x{} overlay {} frozen {} depth {} pinned {pinned} boost {} nz {nz} >127 {hi} max {mx} -> {:?}", f.field, f.w, f.h, f.overlay, f.frozen, f.depth.len(), b.len(), g.retail_overlay_boost_state());
+}
+
+/// [b88 X] `RAC2_BOOSTDUMP=a-b` (find-out switch, read once): for the fields a..=b the overlay planes as the window gets them, once per
+/// field, into `RAC_PLAYER_DIR` (else the working folder): `bd<field>_boost.pgm` (the boost byte), `bd<field>_t.pgm` (255 - the plane's
+/// alpha = the see-through share T up to 255), `bd<field>_rgb.ppm` (the premultiplied colour), `bd<field>_depth.f32` (raw view depths).
+#[cold]
+fn boost_dump(f: &Frame, px: &[[u8; 4]], boost: &[u8], depth: &[f32]) {
+	static CFG: std::sync::OnceLock<Option<(u32, u32, std::path::PathBuf)>> = std::sync::OnceLock::new();
+	static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+	let Some((a, b, dir)) = CFG.get_or_init(|| {
+		let v = std::env::var("RAC2_BOOSTDUMP").ok()?;
+		let (a, b) = v.split_once('-').unwrap_or((&v, &v));
+		let dir = std::env::var_os("RAC_PLAYER_DIR").map_or_else(|| std::path::PathBuf::from("."), std::path::PathBuf::from);
+		Some((a.trim().parse().ok()?, b.trim().parse().ok()?, dir))
+	}) else {
+		return;
+	};
+	let field = f.field as u32;
+	if field < *a || field > *b || LAST.swap(field, std::sync::atomic::Ordering::Relaxed) == field {
+		return;
+	}
+	let n = (f.w * f.h) as usize;
+	let pgm = |name: &str, magic: &str, data: &[u8]| {
+		let mut o = format!("{magic}\n{} {}\n255\n", f.w, f.h).into_bytes();
+		o.extend_from_slice(data);
+		let _ = std::fs::write(dir.join(format!("bd{field}_{name}")), o);
+	};
+	let zeros = vec![0u8; n];
+	pgm("boost.pgm", "P5", if boost.len() == n { boost } else { &zeros });
+	pgm("t.pgm", "P5", &px.iter().take(n).map(|p| 255 - p[3]).collect::<Vec<_>>());
+	pgm("rgb.ppm", "P6", &px.iter().take(n).flat_map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>());
+	let _ = std::fs::write(dir.join(format!("bd{field}_depth.f32")), depth.iter().flat_map(|d| d.to_le_bytes()).collect::<Vec<_>>());
+}
+
+/// [b108 F2] `RAC2_HD_OWN=0` (A/B switch, read once): the sharp HUD is copied into the deferred list as before build 108.
+fn hd_own() -> bool {
+	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	*ON.get_or_init(|| std::env::var("RAC2_HD_OWN").map_or(true, |v| v != "0"))
+}
+
 /// Is this frame a menu over a frozen picture whose effects plane the host can replace by the held one?
 pub(super) fn holds(f: &Frame, have: bool) -> bool {
 	have && f.frozen && f.overlay && f.hd.is_some()
@@ -64,13 +120,19 @@ impl Held {
 	/// [b55 N2] `Gpu::set_retail_hd` only when the picture differs from the one the texture holds (6.5 MB at 1440p: its staging copy was
 	/// the `pick` spans of 5-35 ms in the user's record of build 52; a still HUD costs one memcmp instead). The texture is rewritten
 	/// whenever the engine dropped it (`has_retail_hd`) or the size changed.
-	fn send_hd(&mut self, g: &mut Gpu, h: &rac_engine::gscap::Hd) {
+	/// [b108 F2] A stamped picture (`seq` != 0) hands its buffer over (`Gpu::set_retail_hd_owned`: no 14.7 MB copy into the deferred
+	/// list at 1440p); `h.rgba` is then empty (nothing reads it after `show`: the frame goes to `ov_drop`). Unstamped: copied as before.
+	fn send_hd(&mut self, g: &mut Gpu, h: &mut rac_engine::gscap::Hd) {
 		let _s = rac_engine::viewer::profile::span("pk_hd");
 		if same_hd(self.hd_sent.as_ref(), self.hd_sent_gen, g.has_retail_hd(), h) {
 			return;
 		}
 		let sw = rac_engine::viewer::profile::span("pk_hdw"); // [b56 P2] only a changed picture is written
-		g.set_retail_hd(h.w, h.rows, &h.rgba);
+		if h.seq != 0 && hd_own() {
+			g.set_retail_hd_owned(h.w, h.rows, std::mem::take(&mut h.rgba));
+		} else {
+			g.set_retail_hd(h.w, h.rows, &h.rgba);
+		}
 		drop(sw);
 		self.hd_sent_gen = h.seq;
 		if h.seq != 0 {
@@ -100,12 +162,13 @@ impl Held {
 		due
 	}
 
-	pub(super) fn show(&mut self, g: &mut Gpu, f: &Frame) {
+	/// [b108 F2] `f` is mutable: a stamped sharp HUD's texels are handed to the engine (`send_hd`), so `f.hd`'s `rgba` may be empty after.
+	pub(super) fn show(&mut self, g: &mut Gpu, f: &mut Frame) {
 		if holds(f, self.plane.is_some()) {
 			let p = self.plane.as_ref().unwrap();
 			g.set_retail_overlay(p.w, p.h, &p.px, Default::default(), false);
 			g.set_retail_overlay_depth(p.w, p.h, Some(&p.depth[..]).filter(|d| !d.is_empty()));
-			if let Some(h) = &f.hd {
+			if let Some(h) = &mut f.hd {
 				self.send_hd(g, h);
 			}
 			return;
@@ -116,8 +179,16 @@ impl Held {
 		// [b77 X] A flash / fade over the whole picture keeps its place under frame smoothing (screen.rs).
 		let depth = screen::pin(f.w, f.h, &f.depth);
 		g.set_retail_overlay_depth(f.w, f.h, Some(&depth[..]).filter(|d| f.overlay && !d.is_empty()));
+		// [b86 X] The share above the whole picture of a brightening effect (explosion disc); the held-plane path above has none (the depth call clears it).
+		let test = boost_test(f);
+		let boost = test.as_deref().unwrap_or(&f.boost[..]);
+		g.set_retail_overlay_boost(f.w, f.h, Some(boost).filter(|b| f.overlay && !b.is_empty()));
+		if rac_engine::gsfull::gs_raster::boost_log() {
+			boost_log(g, f, boost, &depth);
+			boost_dump(f, &px, boost, &depth);
+		}
 		drop(sp);
-		match &f.hd {
+		match &mut f.hd {
 			Some(h) => self.send_hd(g, h),
 			None => {
 				g.clear_retail_hd();
@@ -139,7 +210,7 @@ mod tests {
 	use super::*;
 
 	fn frame(overlay: bool, frozen: bool, hd: bool) -> Frame {
-		Frame { field: 0, w: 2, h: 2, rgba: vec![0; 16], overlay, depth: Vec::new(), hd: hd.then(|| rac_engine::gscap::Hd { w: 1, rows: 1, rgba: vec![[0; 4]], seq: 0 }), frozen, no_world: false, layers: Vec::new() }
+		Frame { field: 0, w: 2, h: 2, rgba: vec![0; 16], overlay, depth: Vec::new(), boost: Vec::new(), hd: hd.then(|| rac_engine::gscap::Hd { w: 1, rows: 1, rgba: vec![[0; 4]], seq: 0 }), frozen, no_world: false, layers: Vec::new() }
 	}
 
 	#[test]

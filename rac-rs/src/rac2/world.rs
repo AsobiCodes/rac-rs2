@@ -37,6 +37,8 @@ pub struct World {
 	pub repl: Option<rac_engine::texpack::prepared::Prepared>,
 	/// [PC] The level's collision (veg.rs: the Vegetation row's plant placement), None when it does not decode.
 	pub coll: Option<Arc<rac_formats::physics::World>>,
+	/// [b78 A] The game font and item icons for the script mods' draw list (omni_art.rs), published when the world is installed.
+	pub omni_art: crate::omni_art::Decoded,
 }
 
 impl World {
@@ -93,10 +95,11 @@ impl World {
 			eprintln!("rac2: level {id}: background {bg:?} (sky header {:?})", s.colour);
 			s.colour = [bg[0], bg[1], bg[2], 255];
 		}
+		let omni_art = crate::omni_art::decode(&l); // [b78 A]
 		let classes = level_classes(iso, &l, &mut textures)?;
 		let coll = crate::veg::collision(&l, colls.get(chunk).filter(|_| chunk > 0).map(|b| &b[..]));
 		eprintln!("rac2: level {id}: terrain chunk {chunk}: {} terrain meshes, {} ties, {} shrubs, {} moby classes", terrain.len(), ties.len(), shrubs.len(), classes.decoded.len());
-		Ok(World { level: id, terrain, chunk, shrubs, ties, tie_cols, tie_move, tie_hide, textures, sky, classes, lighting: lighting(&l, lights), repl, coll })
+		Ok(World { level: id, terrain, chunk, shrubs, ties, tie_cols, tie_move, tie_hide, textures, sky, classes, lighting: lighting(&l, lights), repl, coll, omni_art })
 	}
 }
 

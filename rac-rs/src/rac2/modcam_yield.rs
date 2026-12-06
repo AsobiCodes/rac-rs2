@@ -158,7 +158,7 @@ mod tests {
 			("0294", false), // heli-pack glide
 		];
 		for (st, want) in cases {
-			let Ok(ram) = std::fs::read(format!("E:/ratchet/rac2/states/fg1/{st}/eeMemory.bin")) else {
+			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{st}/eeMemory.bin")) else {
 				eprintln!("state bank not present: skipped");
 				return;
 			};

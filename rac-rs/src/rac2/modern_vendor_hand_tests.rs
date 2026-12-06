@@ -2,10 +2,10 @@
 use super::*;
 use ee_oracle::Machine;
 
-const L2_STATE: &str = "E:/ratchet/rac2/states/fg1/0125";
+const L2_STATE: &str = "DEVTREE/rac2/states/fg1/0125";
 /// The level-2 shop open in browse (stage 0) [C: scratch_rc2_scr vmod run, field 100].
-const L2_SHOP: &str = "E:/ratchet/scratch_rc2_scr/runs/vmod/ram00100.bin";
-const L1_STATE: &str = "E:/ratchet/scratch_rc2_b42/bisect/qs_l1";
+const L2_SHOP: &str = "DEVTREE/scratch_rc2_scr/runs/vmod/ram00100.bin";
+const L1_STATE: &str = "DEVTREE/scratch_rc2_b42/bisect/qs_l1";
 
 fn have(p: &str) -> bool {
 	std::path::Path::new(p).exists()
@@ -24,12 +24,12 @@ fn machine(dir: &str, ram: Option<&str>) -> Machine {
 fn spec_matches_every_level_copy_once() {
 	let r = reloc();
 	for (f, at) in [
-		("E:/ratchet/scratch_rc2_b42/bisect/qs_l1/eeMemory.bin", 0x36d250u32),
-		("E:/ratchet/rac2/states/fg1/0125/eeMemory.bin", 0x37ea40),
-		("E:/ratchet/rac2/states/fg1/0187/eeMemory.bin", 0x39ac38),
-		("E:/ratchet/rac2/states/fg1/0260/eeMemory.bin", 0x3b8670),
-		("E:/ratchet/rac2/states/fg1/0473/eeMemory.bin", 0x38b9a0),
-		("E:/ratchet/rac2/states/fg1/0555/eeMemory.bin", 0x37c8c8),
+		("DEVTREE/scratch_rc2_b42/bisect/qs_l1/eeMemory.bin", 0x36d250u32),
+		("DEVTREE/rac2/states/fg1/0125/eeMemory.bin", 0x37ea40),
+		("DEVTREE/rac2/states/fg1/0187/eeMemory.bin", 0x39ac38),
+		("DEVTREE/rac2/states/fg1/0260/eeMemory.bin", 0x3b8670),
+		("DEVTREE/rac2/states/fg1/0473/eeMemory.bin", 0x38b9a0),
+		("DEVTREE/rac2/states/fg1/0555/eeMemory.bin", 0x37c8c8),
 	] {
 		let Ok(ram) = std::fs::read(f) else { continue };
 		let rd = |a: u32| u32::from_le_bytes(ram[a as usize..a as usize + 4].try_into().unwrap());

@@ -70,6 +70,8 @@ pub struct AchCard {
 	pub desc: String,
 	pub grade: [f32; 3],
 	pub unlocked: bool,
+	/// [b100 R2b] counter fraction of a locked entry (Modern 2.0 draws a bar).
+	pub progress: Option<f32>,
 }
 
 /// The page's state as built: what the host scrolls and what it draws over the kit's cards.
@@ -121,7 +123,7 @@ pub fn status(r: &RowView, lang: usize) -> String {
 fn card_of(i: usize, r: &RowView, lang: usize) -> AchCard {
 	let w = |t: &T5| modern_pages::word(t, lang).to_string();
 	let (name, desc) = if r.masked { (w(&HIDDEN_NAME), w(&HIDDEN_DESC)) } else { (r.name.to_string(), r.desc.to_string()) };
-	AchCard { index: i, name, desc, grade: r.grade.colour(), unlocked: r.unlocked }
+	AchCard { index: i, name, desc, grade: r.grade.colour(), unlocked: r.unlocked, progress: (!r.unlocked && r.max > 0).then(|| r.progress as f32 / r.max as f32) }
 }
 
 /// The page for the open list over the pause root `f` (its tab bar stays, inert). `focus` / `first` = `achievements::cursor`.
@@ -129,6 +131,7 @@ pub fn screen(f: &Facts, look: Look, view: &ListView, focus: usize, first: usize
 	let lang = look.lang;
 	let mut s = modern_pages::pause(f, look);
 	s.menu = f.rows.iter().map(|t| MenuButton { text: t.clone(), selected: false, live: false }).collect();
+	push_extra(&mut s.menu, f.kind, lang, false);
 	let banner = view.cheated.then(|| modern_pages::word(banner_for(rac_engine::achievements::cheat_cause()), lang).to_string()); // [b59 S] R2
 	let shown = CARDS - usize::from(banner.is_some());
 	let n = view.rows.len();
@@ -162,6 +165,15 @@ pub fn page_for(f: &Facts, look: Look) -> Option<(PageScreen, AchBuilt)> {
 /// The extra tab button's index: right under the game's seven pause rows (the title's list has four entries, never this many).
 pub fn is_extra(i: usize) -> bool {
 	i == crate::modern_screen::PAUSE_IDS.len()
+}
+
+/// [b85 N] rac-rs2#22 ("Achievements appears and reappears when clicking any other menu item"): the extra tab was only on the root, so
+/// it blinked in and out with every page change. Every pause page's tab bar (`modern_pages::pause`) carries it now; `live` = false on
+/// the open list's own bar (inert). Only with the game's seven rows and the achievements on.
+pub fn push_extra(menu: &mut Vec<MenuButton>, kind: Kind, lang: usize, live: bool) {
+	if kind == Kind::Pause && rac_engine::achievements::available() && menu.len() == crate::modern_screen::PAUSE_IDS.len() {
+		menu.push(MenuButton { text: modern_pages::word(&TAB, lang).to_string(), selected: false, live });
+	}
 }
 
 /// What the host draws for the pause / title root `f` built as `root`: the open list's page (and its card texts), else the root with
@@ -243,8 +255,11 @@ fn rgba(c: [f32; 3], a: f32) -> Rgba {
 }
 
 fn text(x: f32, y: f32, role: FontRole, px: f32, colour: Rgba, max_w: f32, s: &str) -> Prim {
-	Prim::Text(TextRun { x, y, role, px, colour, align: Align::Left, max_w, track: 0.0, text: s.to_string() })
+	Prim::Text(TextRun { x, y, role, px, colour, align: Align::Left, max_w, track: 0.0, text: if rac_engine::ui::skin::v2() { rac_engine::ui::inline::modern2(s) } else { s.to_string() } })
 }
+
+#[path = "modern2_ach.rs"]
+mod ach2;
 
 /// The width the stat column (grade over status) keeps free at a card's right.
 const STAT_W: f32 = 170.0;
@@ -252,6 +267,9 @@ const STAT_W: f32 = 170.0;
 /// The page's own prims over the kit's cards: the banner, per card the grade strip and the name over the description, the scroll bar.
 pub fn with_ach(mut prims: Vec<Prim>, layout: &PageLayout, a: &AchBuilt) -> Vec<Prim> {
 	let Some(panel) = layout.panel.as_ref() else { return prims };
+	if rac_engine::ui::skin::v2() {
+		return ach2::with_ach(prims, panel, a);
+	}
 	if let (Some(words), Some(item)) = (&a.banner, panel.items.first()) {
 		let r = item.rect;
 		prims.push(Prim::RRect { rect: r, radius: 12.0, fill: ACCENT.tint(0.10), border: Some(Border { width: 1.5, colour: ACCENT }) });
@@ -363,6 +381,23 @@ mod tests {
 		assert_eq!(b.cards[3].name, "Hidden achievement", "a locked hidden entry keeps its secret");
 		let (_, b) = screen(&facts(), Look { lang: 2, ..Look::default() }, &v, 0, 0);
 		assert_eq!(b.cards[3].name, "Verborgener Erfolg");
+	}
+
+	#[test]
+	fn every_card_of_the_2_0_page_answers_a_pointer_with_its_item() {
+		// [b102 S2] the hover focus needs `PageLayout::hit` to name each card: probe the centre of every card in both skins.
+		for v2 in [false, true] {
+			let skin = if v2 { rac_engine::ui::skin::Skin::V2 } else { rac_engine::ui::skin::Skin::V1 };
+			rac_engine::ui::skin::scoped(skin, || {
+				let (s, _) = screen(&facts(), Look::default(), &list(false), 0, 0);
+				let (layout, _) = page_draw::frame(&s, &FontMeasure);
+				let panel = layout.panel.as_ref().unwrap();
+				for (i, it) in panel.items.iter().enumerate() {
+					let (x, y) = (it.rect.cx(), it.rect.cy());
+					assert_eq!(layout.hit(&s, x, y), rac_engine::ui::kit::page::PageHit::Item(i), "skin v2={v2} card {i} at {x},{y}");
+				}
+			});
+		}
 	}
 
 	#[test]

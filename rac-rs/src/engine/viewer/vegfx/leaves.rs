@@ -14,6 +14,25 @@ pub(super) fn norm3(a: [f32; 3]) -> [f32; 3] {
 
 /// A leaf cluster spot on a crown: point, outward normal, the crown's colour as drawn there (texel 0..1 x shade), its shade
 /// luminance, randoms.
+/// [b86 D] The foliage kind of a texture (`foliage_kind`), computed once per texture and rule instead of once per tie instance
+/// (the texture scans were repeated for every instance at level load). Keyed by the texture's address: the maps outlive the call.
+#[derive(Default)]
+pub(super) struct LeafKinds(std::sync::Mutex<HashMap<(usize, bool), u8>>);
+
+impl LeafKinds {
+	pub(super) fn of(&self, t: &Texture, strict: bool) -> u8 {
+		let k = (t as *const Texture as usize, strict);
+		if let Some(&v) = self.0.lock().ok().and_then(|m| m.get(&k).copied()).as_ref() {
+			return v;
+		}
+		let v = foliage_kind(t, strict);
+		if let Ok(mut m) = self.0.lock() {
+			m.insert(k, v);
+		}
+		v
+	}
+}
+
 pub(super) struct LeafSpot {
 	pub(super) p: [f32; 3],
 	pub(super) n: [f32; 3],
@@ -30,7 +49,7 @@ pub(super) struct LeafSpot {
 /// `per_m2` points per m2 where the texel is leafy and opaque, the normal turned away from the leafy centre. `slopes`
 /// (grass blocks on the ground): only the faces steeper than `SLOPE_NZ` (the leafy borders draping over ledges), no share
 /// test, smaller clusters; the flat tops keep their grass.
-pub(super) fn mesh_leaves<'t>(m: &Mesh, img_of: &dyn Fn(u32) -> Option<&'t Texture>, seed: u64, per_m2: f32, slopes: bool) -> Option<Vec<LeafSpot>> {
+pub(super) fn mesh_leaves<'t>(m: &Mesh, img_of: &dyn Fn(u32) -> Option<&'t Texture>, seed: u64, per_m2: f32, slopes: bool, strict: bool, kinds: &LeafKinds) -> Option<Vec<LeafSpot>> {
 	let seen_at = |key: u32, ix: [usize; 3], w: [f32; 3]| -> Option<([f32; 4], [f32; 3])> {
 		let img = img_of(key)?;
 		let uv: [f32; 2] = std::array::from_fn(|j| (0..3).map(|v| m.uvs[ix[v]][j] * w[v]).sum());
@@ -40,7 +59,7 @@ pub(super) fn mesh_leaves<'t>(m: &Mesh, img_of: &dyn Fn(u32) -> Option<&'t Textu
 	};
 	let (mut total, mut green_a, mut autumn_a, mut cen) = (0.0f32, 0.0f32, 0.0f32, [0.0f32; 3]);
 	let mut leafy_faces = Vec::new();
-	let log_on = std::env::var("RAC_VEG_LEAFLOG").is_ok();
+	let log_on = leaf_log() != 0;
 	let mut by_tex: HashMap<u32, f32> = HashMap::new();
 	let mut tex_g: HashMap<u32, u8> = HashMap::new();
 	for (fi, &(key, f)) in m.faces.iter().enumerate() {
@@ -54,7 +73,7 @@ pub(super) fn mesh_leaves<'t>(m: &Mesh, img_of: &dyn Fn(u32) -> Option<&'t Textu
 		if slopes && (nn[2] / (2.0 * a)).abs() >= SLOPE_NZ {
 			continue;
 		}
-		let kind = *tex_g.entry(key).or_insert_with(|| img_of(key).map_or(0, foliage_tex));
+		let kind = *tex_g.entry(key).or_insert_with(|| img_of(key).map_or(0, |t| kinds.of(t, strict)));
 		if kind > 0 && seen_at(key, f.map(|i| i as usize), [1.0 / 3.0; 3]).is_some_and(|(c, _)| foliage_seen(c, kind)) {
 			green_a += a;
 			if kind == 2 {
@@ -69,7 +88,7 @@ pub(super) fn mesh_leaves<'t>(m: &Mesh, img_of: &dyn Fn(u32) -> Option<&'t Textu
 			}
 		}
 	}
-	if std::env::var("RAC_VEG_LEAFLOG").is_ok() && green_a >= TREE_M2 {
+	if leaf_log() != 0 && green_a >= TREE_M2 {
 		let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
 		for p in &m.positions {
 			for k in 0..3 {
@@ -128,31 +147,9 @@ pub(super) fn mesh_leaves<'t>(m: &Mesh, img_of: &dyn Fn(u32) -> Option<&'t Textu
 /// (the authored chain's top level). A grass block (`Cover::blocks`) counts only when it floats at least `CROWN_UP` m over
 /// the floor round its middle (3 of 4 probes; a floor must be found: a pillar's sunk foot starts the probe under the ground): Eudora's
 /// round crowns are flat-topped leafy ties on a trunk, stacked about 1.2 m apart; its rock pillars stand on the ground. Also the number of ties and shrubs that got leaves.
-pub(super) fn tree_spots(cover: &Cover, world: &World, textures: &HashMap<u32, Texture>, tie_chains: &[Option<Vec<Texture>>], per_m2: f32) -> (Vec<LeafSpot>, usize, usize) {
-	let floats = |m: &Mesh| {
-		let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-		for p in &m.positions {
-			for k in 0..3 {
-				lo[k] = lo[k].min(p[k]);
-				hi[k] = hi[k].max(p[k]);
-			}
-		}
-		// Four probes round the middle (the middle itself is the trunk).
-		let probe = |fx: f32, fy: f32| {
-			let (x, y) = (lo[0] + (hi[0] - lo[0]) * fx, lo[1] + (hi[1] - lo[1]) * fy);
-			world.line([x, y, lo[2] - 0.05], [x, y, lo[2] - 60.0], crate::physics::qmask::TWO_SIDED).is_some_and(|h| lo[2] - h.p[2] >= CROWN_UP)
-		};
-		[(0.2, 0.5), (0.8, 0.5), (0.5, 0.2), (0.5, 0.8)].iter().filter(|&&(fx, fy)| probe(fx, fy)).count() >= 3
-	};
-	let tie_img = |key: u32| {
-		let tk = key & crate::mobies::KEY_MASK;
-		tie_chains.get((tk & 0xff) as usize).and_then(|c| c.as_ref()).and_then(|c| c.first()).or_else(|| textures.get(&tk))
-	};
-	let shrub_img = |key: u32| {
-		let tk = key & crate::mobies::KEY_MASK & !shrubs::MATERIAL_BITS;
-		cover.schains.get((tk & 0xff) as usize).and_then(|c| c.as_ref()).and_then(|c| c.first()).or_else(|| cover.stex.get(&tk))
-	};
-	if std::env::var("RAC_VEG_LEAFLOG").is_ok_and(|v| v == "2") {
+pub(super) fn tree_spots(cover: &Cover, world: &World, textures: &HashMap<u32, Texture>, tie_chains: &[Option<Vec<Texture>>], per_m2: f32, strict: bool) -> (Vec<LeafSpot>, usize, usize) {
+	let tie_img = |key: u32| tie_img(textures, tie_chains, key);
+	if leaf_log() == 2 {
 		for (ii, t) in cover.ties.iter().enumerate() {
 			let m = &t.lods[0];
 			let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -186,13 +183,51 @@ pub(super) fn tree_spots(cover: &Cover, world: &World, textures: &HashMap<u32, T
 		}
 	}
 	// A grass block on the ground (meadow block, terrace, ledge) gets small clusters on its leafy slopes only.
-	let a: Vec<Vec<LeafSpot>> = cover.ties.par_iter().enumerate().filter_map(|(ii, t)| {
-		let slopes = cover.blocks.contains(&(ii as u32)) && !floats(&t.lods[0]);
-		mesh_leaves(&t.lods[0], &tie_img, ii as u64, per_m2, slopes)
-	}).collect();
-	let b: Vec<Vec<LeafSpot>> = cover.shrubs.par_iter().enumerate().filter_map(|(si, t)| mesh_leaves(&t.mesh, &shrub_img, (1 << 20) + si as u64, per_m2, false)).collect();
+	let kinds = LeafKinds::default();
+	let a: Vec<Vec<LeafSpot>> = (0..cover.ties.len()).into_par_iter().filter_map(|ii| tie_leaves(cover, world, textures, tie_chains, per_m2, ii, strict, &kinds)).collect();
+	let b: Vec<Vec<LeafSpot>> = (0..cover.shrubs.len()).into_par_iter().filter_map(|si| shrub_leaves(cover, per_m2, si, strict, &kinds)).collect();
 	let (nt, ns) = (a.len(), b.len());
 	(a.into_iter().chain(b).flatten().collect(), nt, ns)
+}
+
+/// Whether a tie mesh floats at least `CROWN_UP` m over the floor round its middle (3 of 4 probes; `tree_spots`).
+pub(super) fn floats(world: &World, m: &Mesh) -> bool {
+	let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+	for p in &m.positions {
+		for k in 0..3 {
+			lo[k] = lo[k].min(p[k]);
+			hi[k] = hi[k].max(p[k]);
+		}
+	}
+	// Four probes round the middle (the middle itself is the trunk).
+	let probe = |fx: f32, fy: f32| {
+		let (x, y) = (lo[0] + (hi[0] - lo[0]) * fx, lo[1] + (hi[1] - lo[1]) * fy);
+		world.line([x, y, lo[2] - 0.05], [x, y, lo[2] - 60.0], crate::physics::qmask::TWO_SIDED).is_some_and(|h| lo[2] - h.p[2] >= CROWN_UP)
+	};
+	[(0.2, 0.5), (0.8, 0.5), (0.5, 0.2), (0.5, 0.8)].iter().filter(|&&(fx, fy)| probe(fx, fy)).count() >= 3
+}
+
+/// A tie face's texture as drawn (the authored chain's top level, else the level's table).
+pub(super) fn tie_img<'t>(textures: &'t HashMap<u32, Texture>, tie_chains: &'t [Option<Vec<Texture>>], key: u32) -> Option<&'t Texture> {
+	let tk = key & crate::mobies::KEY_MASK;
+	tie_chains.get((tk & 0xff) as usize).and_then(|c| c.as_ref()).and_then(|c| c.first()).or_else(|| textures.get(&tk))
+}
+
+/// The leaf clusters of tie `ii` (`mesh_leaves`): a grass block on the ground (meadow block, terrace, ledge) gets small clusters on
+/// its leafy slopes only.
+pub(super) fn tie_leaves(cover: &Cover, world: &World, textures: &HashMap<u32, Texture>, tie_chains: &[Option<Vec<Texture>>], per_m2: f32, ii: usize, strict: bool, kinds: &LeafKinds) -> Option<Vec<LeafSpot>> {
+	let t = &cover.ties[ii];
+	let slopes = cover.blocks.contains(&(ii as u32)) && !floats(world, &t.lods[0]);
+	mesh_leaves(&t.lods[0], &|key| tie_img(textures, tie_chains, key), ii as u64, per_m2, slopes, strict, kinds)
+}
+
+/// The leaf clusters of shrub `si` (`mesh_leaves`).
+pub(super) fn shrub_leaves(cover: &Cover, per_m2: f32, si: usize, strict: bool, kinds: &LeafKinds) -> Option<Vec<LeafSpot>> {
+	let shrub_img = |key: u32| {
+		let tk = key & crate::mobies::KEY_MASK & !shrubs::MATERIAL_BITS;
+		cover.schains.get((tk & 0xff) as usize).and_then(|c| c.as_ref()).and_then(|c| c.first()).or_else(|| cover.stex.get(&tk))
+	};
+	mesh_leaves(&cover.shrubs[si].mesh, &shrub_img, (1 << 20) + si as u64, per_m2, false, strict, kinds)
 }
 
 /// Small leaf clusters (`SLOPE_LEAF`) on the grass-textured terrain where no grass can stand: faces steeper than

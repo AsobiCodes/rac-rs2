@@ -68,6 +68,29 @@ pub fn cast_fn() -> Option<CastFn> {
 	CAST.get().copied()
 }
 
+/// [b86 O] Which program is in RAM, for the mods' `relocate*` and `loaded_level` (OpenRAC: "the level whose program is loaded"). Retail R&C2
+/// writes the level word when a load BEGINS while the departed program runs on (the whole ship flight; the New Game intro runs the boot ELF
+/// with the word 0), so the word is not the program there. `level`: Some(L) level L's program, Some(-1) the executable's (the boot ELF or
+/// another copy of it), None = none identified (a load is writing the code). `exe_addr`: where the executable's global `a` (boot numbering)
+/// is in the executable program now in RAM (R&C2's front end after Quit Game is a copy that moved part of its data). Never set (R&C1) = the
+/// level word's level and the executable's globals where they are.
+pub struct Program {
+	pub level: fn(ram: &[u8]) -> Option<i32>,
+	pub exe_addr: fn(ram: &[u8], a: u32) -> u32,
+}
+
+static PROGRAM: OnceLock<Program> = OnceLock::new();
+
+/// The pack hands its program reader over once (before the host runs); later calls keep the first.
+pub fn set_program(p: Program) {
+	let _ = PROGRAM.set(p);
+}
+
+/// The pack's program reader, if it set one (R&C1: none).
+pub fn program() -> Option<&'static Program> {
+	PROGRAM.get()
+}
+
 /// The game mode value of a RAM image.
 pub fn mode_of(ram: &[u8], g: &Game) -> u32 {
 	match READERS.get() {

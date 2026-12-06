@@ -15,6 +15,9 @@ use rac_engine::ui::prim::{Align, Border, FontRole, Prim, Rect, Rgba};
 use rac_engine::ui::theme::*;
 use rac_engine::ui::T5;
 
+#[path = "modern2_items.rs"]
+mod items2;
+
 /// The retail Items-page 3D preview in the 512 x 448 overlay picture (measured on the classic page, level 9, window 1600 x 900: x 776..1476, y 124..444).
 pub const HERO: [f32; 4] = [250.0, 63.0, 218.0, 158.0];
 const OV_W: f32 = 512.0;
@@ -119,6 +122,9 @@ fn detail(out: &mut Vec<Prim>, m: &dyn TextMeasure, c: &ICell, lang: usize) {
 
 /// The page body (grid panel, detail panel with the hole). `aspect` = the game picture's aspect.
 pub fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32, lang: usize) -> Built {
+	if rac_engine::ui::skin::v2() {
+		return items2::build(f, m, aspect, lang);
+	}
 	let mut out = Vec::new();
 	fill(&mut out, GRID_PANEL, 16.0, PANEL, Some((1.0, HAIRLINE)));
 	let inner = GRID_PANEL.inset(PAD);
@@ -137,5 +143,5 @@ pub fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32, lang: usize) -> Built 
 	if let Some(c) = f.cell(f.sel.0, f.sel.1) {
 		detail(&mut out, m, c, lang);
 	}
-	Built { prims: out, cells, button: None, hole, uv: uv_of(HERO) }
+	Built { prims: out, cells, button: None, hole, uv: uv_of(HERO), hex: Vec::new() }
 }

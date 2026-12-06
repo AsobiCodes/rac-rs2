@@ -520,3 +520,108 @@ fn the_pivot_moves_to_the_hero_when_the_eye_would_sit_under_his_platform() {
 	assert_eq!(pull_to_chest(&FLAT, &mut NoWalls, pivot, chest, 0.0, -0.3, 6.0), pivot);
 	assert_eq!(pull_to_chest(&FLAT, &mut Floor { z: 5.0 }, chest, chest, 0.0, -0.3, 6.0), chest);
 }
+
+/// [b87 S] Two cameras side by side over the same fields: one on the Raised row, one on Shoulder.
+fn pair(shoulder_row: bool) -> (Cam, Cam, PoseIn) {
+	let hero = [100.0, 50.0, 10.0];
+	let (r, mut s) = (cam(), cam());
+	s.set_shoulder(shoulder_row);
+	(r, s, PoseIn::idle(0, hero, retail_at(hero, std::f32::consts::FRAC_PI_2, 0.3, 7.0)))
+}
+
+#[test]
+fn the_shoulder_row_without_an_aim_is_raised_bit_for_bit() {
+	let (mut r, mut s, mut i) = pair(true);
+	for k in 0..120u32 {
+		i.field += 1;
+		i.hero[0] += 0.05 * (k as f32 * 0.1).sin();
+		i.hero[1] += 0.03;
+		let (a, b) = (r.step(&i, &mut NoWalls).expect("pose"), s.step(&i, &mut NoWalls).expect("pose"));
+		assert_eq!(a.eye.map(f32::to_bits), b.eye.map(f32::to_bits), "field {k}");
+		assert_eq!(a.rows.map(|w| w.map(f32::to_bits)), b.rows.map(|w| w.map(f32::to_bits)), "field {k}");
+		assert_eq!(r.len().to_bits(), s.len().to_bits());
+	}
+	assert!(s.shoulder_side().is_infinite(), "no shift without an aim");
+}
+
+#[test]
+fn a_shoulder_aim_puts_the_eye_right_of_raised_and_closer() {
+	let (mut r, mut s, mut i) = pair(true);
+	for _ in 0..40 {
+		i.field += 1;
+		r.step(&i, &mut NoWalls);
+		s.step(&i, &mut NoWalls);
+	}
+	i.input.strafe = true;
+	let (mut a, mut b) = (None, None);
+	for _ in 0..40 {
+		i.field += 1;
+		a = r.step(&i, &mut NoWalls);
+		b = s.step(&i, &mut NoWalls);
+	}
+	let (a, b) = (a.expect("pose"), b.expect("pose"));
+	let right = scale3(a.rows[1], -1.0);
+	let side = dot3(sub(b.eye, a.eye), right);
+	assert!(close(side, crate::modcam_shoulder_side::SIDE, 1e-3), "shifted right by SIDE: {side}");
+	assert!(close(s.len(), crate::modcam_shoulder_side::DIST, 1e-3) && r.len() > s.len() + 1.0, "boom {} vs {}", s.len(), r.len());
+	assert!(close(s.lift(), crate::modcam_shoulder_side::LIFT, 1e-4), "Shoulder lift {}", s.lift());
+	assert_eq!(a.rows, b.rows, "the view direction is the player's in both");
+}
+
+#[test]
+fn a_wall_at_his_right_keeps_the_shoulder_pivot_in_front_of_it() {
+	let (_, mut s, mut i) = pair(true);
+	// yaw pi/2: the camera's right is +x; a wall plane 0.8 m to his right.
+	let mut w = Wall { x: 100.8 };
+	run_fields(&mut s, &mut i, 40, &mut w);
+	i.input.strafe = true;
+	let p = run_fields(&mut s, &mut i, 40, &mut w);
+	let side = s.shoulder_side();
+	assert!(side < 0.8 && side > 0.0, "the shift pulled in: {side}");
+	assert!(p.eye[0] < 100.8, "the eye stays on his side of the wall: {:?}", p.eye);
+	i.input.strafe = false;
+	run_fields(&mut s, &mut i, 40, &mut w);
+	assert!(s.shoulder_side().is_infinite() && s.lift() == 0.0, "aim over: no shift, no lift");
+}
+
+#[test]
+fn a_quick_load_keeps_the_shoulder_pull_in_and_the_boom_regrow_going_exactly_like_the_save() {
+	// [b88 F, review b87 B M1] Saved while the aim is held beside a wall (the shift pulled in), the loaded camera goes on field for
+	// field like the saved one, also through the aim's end (the boom's fast regrow).
+	let (_, mut a, mut i) = pair(true);
+	let mut w = Wall { x: 100.8 };
+	run_fields(&mut a, &mut i, 40, &mut w);
+	i.input.strafe = true;
+	run_fields(&mut a, &mut i, 40, &mut w);
+	let words = a.snapshot().expect("a live camera");
+	assert_eq!(words.len(), crate::modcam_pose::WORDS_SH);
+	assert!(a.shoulder_side() < 0.8, "pulled in at the save: {}", a.shoulder_side());
+	let mut b = cam();
+	b.set_shoulder(true);
+	b.restore(&words);
+	let mut j = i.clone();
+	for k in 0..40u32 {
+		if k == 10 {
+			i.input.strafe = false;
+			j.input.strafe = false;
+		}
+		i.field += 1;
+		j.field += 1;
+		let (pa, pb) = (a.step(&i, &mut w).expect("pose"), b.step(&j, &mut w).expect("pose"));
+		assert_eq!(pa.eye.map(f32::to_bits), pb.eye.map(f32::to_bits), "field {k}");
+		assert_eq!(pa.rows.map(|r| r.map(f32::to_bits)), pb.rows.map(|r| r.map(f32::to_bits)), "field {k}");
+	}
+}
+
+#[test]
+fn a_quick_save_of_the_older_64_word_camera_still_loads() {
+	let (_, mut a, mut i) = pair(true);
+	run_fields(&mut a, &mut i, 40, &mut NoWalls);
+	let mut words = a.snapshot().expect("a live camera");
+	words.truncate(crate::modcam_pose::WORDS);
+	let mut b = cam();
+	b.set_shoulder(true);
+	b.restore(&words);
+	i.field += 1;
+	assert!(b.step(&i, &mut NoWalls).is_some());
+}

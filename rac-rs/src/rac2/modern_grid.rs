@@ -22,6 +22,10 @@ use rac_engine::input::binds::{BIT, CROSS, TRIANGLE};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+/// [b80 U] The Upgrade button a script mod asks for (R25 / R26) and its binding words.
+#[path = "modern_grid_upgrade.rs"]
+pub mod upgrade;
+
 pub const PAGE_WEAPONS: u32 = 3;
 pub const PAGE_GADGETS: u32 = 4;
 pub const WEAPONS_CURSOR: u32 = 0x39b90;
@@ -213,6 +217,8 @@ struct Game {
 	seq: u32,
 	/// [PC] nav lane: the pad returned last field (the edge rule of `filter`).
 	last: u16,
+	/// [b80 U] The owned item slot under the Weapons page cursor this field, -1 off the page (`upgrade::set_cursor`).
+	cursor: i32,
 }
 
 impl Game {
@@ -264,6 +270,11 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	let s = crate::modern_open::snap_now(ram)?;
 	let manager = crate::modern_screen::manager(ram, &s);
 	let page = gate(s.page_id, rd(ram, rd(ram, s.page + 0xe0).wrapping_add(0xe4)), manager)?;
+	if page == Page::Weapons {
+		// [b80 U] before the modern-style test: the mod's weapon_cursor also follows the Classic page.
+		let w = |k: u32| rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(WEAPONS_CURSOR) + 4 * k));
+		g.cursor = upgrade::cursor_slot([w(0), w(1), w(2)], &WEAPONS, WEAPON_COLS, |it| rd8(ram, crate::disc_usa::va(OWNED) + it) != 0);
+	}
 	if !READY.load(Ordering::Relaxed) || !crate::modern_open::modern() {
 		return None;
 	}
@@ -435,7 +446,10 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let mut gg = lock(&GAME);
 	let g = gg.get_or_insert_with(Game::default);
 	g.prev = b;
+	upgrade::begin_field(); // [b80 U]
+	g.cursor = -1;
 	let f = if rac_engine::ui::is_open() { None } else { read(ram, g) };
+	upgrade::set_cursor(g.cursor);
 	let Some(f) = f else {
 		*lock(&FACTS) = None;
 		(g.walk, g.seq, g.last) = (Walk::default(), SEQ.load(Ordering::Relaxed), b);
@@ -455,7 +469,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if crate::modern_tabs::want_back(f.page.tab()) {
 		g.walk = Walk { back: true, ..Walk::default() };
 	}
-	let mut out = b;
+	let mut out = crate::modern_screen::circle_back(b); // [b85 N] rac-rs2#22
 	if g.walk.busy() {
 		// [PC] nav lane: a press held last field is no new edge (a new request mid-pulse): wait one field.
 		let w = if g.walk.phase == 0 && g.last & crate::modern_open::MENU_BTNS != 0 { 0 } else { g.walk.step(&f) };

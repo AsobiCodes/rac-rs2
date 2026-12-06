@@ -154,10 +154,14 @@ pub fn register() {
 /// [b71 H] USA: the first producer call that reaches the hook says where it bound (once per session; the tour looks for it).
 static SAID: AtomicBool = AtomicBool::new(false);
 
-/// The covered weapon is in hand (slot word 0x18c184; an upgraded weapon keeps its slot).
+/// The slot in hand (word 0x18c184; an upgraded weapon keeps its slot; 0 when unreadable).
+pub fn slot(ram: &[u8]) -> u32 {
+	rac_formats::bytes::u32_at(ram, crate::disc_usa::va(crate::aim_shot::ITEM) as usize).unwrap_or(0)
+}
+
+/// The covered weapon is in hand.
 pub fn covered(ram: &[u8]) -> bool {
-	let slot = rac_formats::bytes::u32_at(ram, crate::disc_usa::va(crate::aim_shot::ITEM) as usize).unwrap_or(0);
-	crate::aim_shot::COVERED_ITEMS.contains(&slot)
+	crate::aim_shot::COVERED_ITEMS.contains(&slot(ram))
 }
 
 /// The aim vector from the hero at `hero` (origin) at `aim`: from the gun height point; None when degenerate.
@@ -194,7 +198,20 @@ fn hook(c: &mut Cpu) -> bool {
 	if crate::disc_usa::usa() && !SAID.swap(true, Ordering::Relaxed) {
 		eprintln!("rac2: hook aim_hero (reticle aim vector) installed on SCUS-97268: producer at {:#x}", c.pc);
 	}
-	if IN.load(Ordering::SeqCst) || !crate::aim_shot::active() || !covered(&c.mem.ram) {
+	if IN.load(Ordering::SeqCst) || !crate::aim_shot::active() {
+		return false;
+	}
+	if !covered(&c.mem.ram) {
+		// [b103 A] a weapon that keeps retail's aim: the ring goes where its own line meets the world (reads only), then the hook
+		// declines and retail runs its producer itself. [b103 coordinator] K2's order (c.call(entry), cast, return true) changed the
+		// RAM hash with the reticle on (K3c: Blitz feed, field 250 37fd6f30... vs af3f5a05...; also with the cast disabled), so the
+		// cast stays before the producer as in build 103_1 (RAM = build 102): the ring reads the vector of the field before.
+		if crate::aim_line::ring_of(slot(&c.mem.ram)) != crate::aim_line::Ring::Line {
+			return false;
+		}
+		IN.store(true, Ordering::SeqCst);
+		let _g = Guard;
+		crate::aim_line::note(c, crate::modcam_ui::current().0);
 		return false;
 	}
 	IN.store(true, Ordering::SeqCst);
@@ -234,7 +251,7 @@ mod tests {
 	/// the dump is not on this machine (it is never published).
 	#[test]
 	fn the_usa_spec_hashes_the_bytes_of_the_usa_dump_it_came_from() {
-		let dir = std::path::Path::new("E:/ratchet/scratch_rc2_b42/b70/c/dump_usa");
+		let dir = std::path::Path::new("DEVTREE/scratch_rc2_b42/b70/c/dump_usa");
 		let Ok(ram) = std::fs::read(dir.join("ram02900.bin")) else { return };
 		let rd = |a: u32| ram.get(a as usize..a as usize + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
 		let r = Reloc::parse(HERO_A_USA).unwrap();

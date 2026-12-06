@@ -61,7 +61,8 @@ pub fn hints_for(look: Look) -> Vec<Hint> {
 
 /// The pause root: the shell (label, planet, bolts), one tab per root row, the game's cursor row selected, no panel.
 pub fn pause(f: &Facts, look: Look) -> PageScreen {
-	let menu = f.rows.iter().enumerate().map(|(i, t)| MenuButton { text: t.clone(), selected: i == f.cur, live: true }).collect();
+	let mut menu: Vec<MenuButton> = f.rows.iter().enumerate().map(|(i, t)| MenuButton { text: t.clone(), selected: i == f.cur, live: true }).collect();
+	crate::modern_ach::push_extra(&mut menu, f.kind, look.lang, true); // [b85 N] rac-rs2#22: the Achievements tab is on every pause page
 	let shell = Shell { label: word(&PAUSED, look.lang).to_string(), site_label: word(&SITE, look.lang).to_string(), site: if f.site.is_empty() { "?".into() } else { f.site.clone() }, bolts: f.bolts.to_string() };
 	PageScreen { menu, panel: Panel::None, hints: hints_for(look), device: look.device, glyphs: look.glyphs, shell: Some(shell), ..Default::default() }
 }

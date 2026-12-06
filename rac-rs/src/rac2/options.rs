@@ -73,6 +73,8 @@ fn apply(o: &PcOptions, old: Option<&PcOptions>) {
 	crate::modern_rows_metal::init(o);
 	// Fire and Smoke (engine fire_option / smoke_option; rac2/modern_rows_fire.rs, host/ov_fire.rs): live from the file.
 	crate::modern_rows_fire::init(o);
+	crate::modern_rows_snow::init(o); // [PC] Snow & sand (rac2/modern_rows_snow.rs)
+	crate::modern_rows_detail::init(o); // [b104 BM-2] Surface detail (rac2/modern_rows_detail.rs)
 	// Underwater look (launcher key `underwater`, no menu row, as R&C1): rac2/under.rs feeds the camera flag.
 	rac_engine::viewer::under_choice::init(o);
 	// [b45 P2] Brightness / Contrast follow the file (engine picture_adjust); Resolution and Frame Generation are read once at the start
@@ -163,8 +165,11 @@ pub fn set_dx12(wait: bool) -> Option<std::io::Result<()>> {
 
 /// A writer (wave 2's menu, the language watch): `f` changes a copy, which is saved and in force at once.
 pub fn change(f: impl FnOnce(&mut PcOptions)) -> std::io::Result<()> {
-	let cur = get();
 	let _g = LOAD.lock().unwrap_or_else(|e| e.into_inner());
+	// [b104 FR RV4-B1] The options in force are read under LOAD (read before it, a writer between the read and the lock was lost);
+	// not `get()`: it takes LOAD again.
+	let live = LIVE.read().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.opts.clone());
+	let cur = live.unwrap_or_else(|| install(pcopts::file(), None));
 	let mut o = (*cur).clone();
 	f(&mut o);
 	let path = LIVE.read().unwrap_or_else(|e| e.into_inner()).as_ref().map_or_else(pcopts::file, |l| l.path.clone());
@@ -230,7 +235,11 @@ pub(crate) fn verdict(o: &PcOptions) -> Graphics {
 		// default. R&C2's big water quads are sea draws of the water pass (waterfx/draws.rs `sea`: Oozla, Dobbo).
 		waves: o.waves.unwrap_or(true),
 		// [PC] Volumetric clouds: only from the file's `clouds=` key (taste per planet, rac2/planet_sky.rs), Classic by default.
-		clouds_q: o.clouds.map_or(0, |v| v.min(3)),
+		// [b88 C] `cloudlook=fair` = R&C1's one fair-weather look on the day planets (the pre-b88 picture); default = per planet.
+		clouds_q: {
+			crate::planet_sky::set_cloud_mode(o.extra_get(crate::planet_sky::KEY_LOOK));
+			o.clouds.map_or(0, |v| v.min(3))
+		},
 		..Graphics::CLASSIC
 	}
 }

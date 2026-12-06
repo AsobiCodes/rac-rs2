@@ -78,6 +78,18 @@ pub struct Looks {
 	/// A level whose world (terrain, ties, shrubs) casts no Dynamic shadow, only the mobys do: its baked colours do not follow
 	/// the key light (R&C2: light 0 lights the mobys; trees and roofs would lay one slab over painted-lit ground, rac2/looks.rs).
 	pub sun_mobys_only: fn(usize) -> bool,
+	/// [PC] b103 W: on a `sun_mobys_only` level, the objects that cast besides the mobys the pack lists: every tie and every
+	/// moby whose world sphere is no bigger than these radii (crates, posts, railings, machines); terrain, shrubs, the world batch
+	/// and bigger ties / mobys still cast nothing (their shadows are painted). None: only the listed mobys (sunshadow.rs `lists`).
+	pub sun_small_casters: fn(usize) -> Option<SmallCasters>,
+	/// [PC] b103 W2 (R&C2 report R60, big buildings cast like R&C1): the lowest elevation (sine) the sun cascades' light may stand at on
+	/// `level`; 0 or anything under the engine's own floor (sunshadow.rs `MIN_RISE`, 35 deg) keeps that floor. A steeper light keeps
+	/// a tall building's shadow near its foot instead of laying it over a whole square the level paints lit.
+	pub sun_min_rise: fn(usize) -> f32,
+	/// [PC] b103 W4 (R60 rest): a world surface (terrain, tie, shrub) that faces away from the cascades' light takes no cast shadow
+	/// on `level` (sunrecv.wgsl `sun_baked`, smooth over N.L 0..0.25 of the drawn face): its baked colour already holds that side's
+	/// shade, and under a raised key light a wall facing away stood in its own shadow (R&C2 Endako 0145). Grass keeps its shadow.
+	pub sun_face_test: fn(usize) -> bool,
 	// The fog (volfog/density.rs, volfog/floor.rs).
 	/// Open-air haze 0..1 on top of the retail fog weight, and the highest world z the fog pool's top may stand at.
 	pub air: fn(usize) -> f32,
@@ -133,6 +145,9 @@ pub const NONE: Looks = Looks {
 	sun_disc: |_| false,
 	sunless: |_| false,
 	sun_mobys_only: |_| false,
+	sun_small_casters: |_| None,
+	sun_min_rise: |_| 0.0,
+	sun_face_test: |_| false,
 	air: |_| 1.0,
 	retail_fog_shape: |_| false,
 	pool_cap: |_| f32::INFINITY,
@@ -143,6 +158,17 @@ pub const NONE: Looks = Looks {
 	natural_water: |_| false,
 };
 
+/// [PC] b103 W: the largest world-sphere radius (world units) of a tie / a moby that still casts on a `sun_mobys_only` level
+/// (`Looks::sun_small_casters`); b103 W2: `f32::INFINITY` = every tie / moby (a moby whose sphere is not known too).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SmallCasters {
+	pub tie: f32,
+	pub moby: f32,
+	/// [PC] b103 W6: a tie whose box bottom lies more than this many world units above the eased camera height does not cast
+	/// (overhead structures: R&C2 Aranos' Flying Lab ties 10..40 m above the glass corridor laid it dark under the raised light);
+	/// `f32::INFINITY` = no such rule. Mobys are not asked.
+	pub roof: f32,
+}
 
 /// How a planet's sky takes clouds: the mix of the four genera (engine/viewer/volclouds/genera.rs) and their altitudes.
 #[derive(Clone, Copy, Debug, PartialEq)]

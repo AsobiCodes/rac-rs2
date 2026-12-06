@@ -1,16 +1,12 @@
 //! Buffer sizes against the device limit (R&C2 batch 13, the 0200 crash: a level's tie vertices were 342 MB, over wgpu's 256 MiB
 //! default `max_buffer_size`, and `create_buffer` panicked). Three layers, none changes a picture that already fits:
-//! - `want`: the device asks for the adapter's own `max_buffer_size` (up to 1 GiB; every Vulkan / DX12 adapter reports at least 2 GiB),
+//! - `want_of`: the device asks for the adapter's own `max_buffer_size` (up to 1 GiB; every Vulkan / DX12 adapter reports at least 2 GiB),
 //!   so a big level simply fits;
 //! - `fit_prefix`: a batch of meshes that still does not fit keeps its leading meshes that do (the rest are empty, logged once);
 //! - `clamp_size` / `clamp_write`: whatever buffer creation or write is still over the limit is cut to it instead of a validation panic.
 
-/// The `max_buffer_size` to request: the adapter's, at most 1 GiB, never below wgpu's default.
-pub(super) fn want(adapter: &wgpu::Adapter) -> u64 {
-	want_of(adapter.limits().max_buffer_size)
-}
-
-fn want_of(adapter_max: u64) -> u64 {
+/// The `max_buffer_size` to request from an adapter reporting `adapter_max`: that, at most 1 GiB, never below wgpu's default.
+pub(super) fn want_of(adapter_max: u64) -> u64 {
 	adapter_max.min(1 << 30).max(wgpu::Limits::default().max_buffer_size)
 }
 

@@ -327,7 +327,9 @@ impl State {
 			eprintln!("rac2: modcam track field {} hero {:.2?} yaw {:.3}", f.field, f.hero, self.cam.yaw());
 		}
 		if log_on() && self.steps % 250 == 0 {
-			eprintln!("rac2: modcam step {} gaps {} resets {} handbacks {} live {} yaw {:.3} pitch {:.3} len {:.2} lift {:.2} probes {} hits {}", self.steps, self.gaps, self.resets, self.handbacks, self.cam.live(), self.cam.yaw(), self.cam.pitch(), self.cam.len(), self.cam.lift(), self.probes.0, self.probes.1);
+			eprintln!("rac2: modcam step {} gaps {} resets {} handbacks {} live {} yaw {:.3} pitch {:.3} len {:.2} lift {:.2} side {:.2} probes {} hits {}", self.steps, self.gaps, self.resets, self.handbacks, self.cam.live(), self.cam.yaw(), self.cam.pitch(), self.cam.len(), self.cam.lift(), self.cam.shoulder_side(), self.probes.0, self.probes.1);
+			let (us, n) = crate::modcam_shoulder_side::probe_cost_take();
+			eprintln!("rac2: modcam shoulder probes {us:.1} us per field over {n} fields"); // [b88 F, review b87 B M4]
 		}
 		out
 	}
@@ -452,6 +454,7 @@ impl State {
 			return;
 		}
 		let o = crate::options::get();
+		self.cam.set_shoulder(crate::modcam_shoulder_side::from_opts(&o)); // [b87 S] Strafe aiming row Shoulder
 		let retail = pose_of(&rd_words(c, rec));
 		// The strafe aim (raised pivot, shoulder) is Ratchet's alone, as R&C1's aim mode needs body form 0.
 		let input = if who.body.aims() && o.strafe_on() /* [b46 W6] C11 */ { input } else { crate::modcam_pose::Input { aim: false, strafe: false, ..input } };
@@ -466,7 +469,7 @@ impl State {
 		let cam = &self.cam;
 		let wrote = pose.as_ref().map(|p| <[f32; 2]>::from(crate::modcam_pose::angles(&p.rows)));
 		let drive = crate::late_look::drive_of(field, pose.is_some() && !f.retail_drives, cam.live(), cam.blending(), f.up == [0.0, 0.0, 1.0], cam.len(), cam.pitch(), &f.gains);
-		crate::late_look::publish(crate::late_look::Drive { walls: self.late_walls, frame: self.late_frame, ..drive }, wrote, cam.seeded() == Some(field)); // [b75 M] + the walls
+		crate::late_look::publish(crate::late_look::Drive { walls: self.late_walls, frame: self.late_frame, shift: Some(cam.shoulder_side()).filter(|s| s.is_finite()).unwrap_or(0.0), ..drive }, wrote, cam.seeded() == Some(field)); // [b75 M] + the walls
 		self.last = Some(rd_words(c, rec));
 		LAST.store(field.wrapping_add(1), Ordering::Relaxed);
 		if !self.logged {
@@ -540,8 +543,8 @@ mod tests {
 		let r = reloc();
 		assert_eq!((r.entry, r.len, r.mhash), (0x42b8d8, 0xc0, 0x2c05cb81fb31cb0d)); // [b70 U2] masks widened for both discs (b70/u2/relocs_out.txt)
 		// The Aranos RAM dump of the research (when present): the template matches its copy of the update at 0x42b8d8.
-		let Ok(ram) = std::fs::read("E:/ratchet/rac2/runs/ram2000.bin") else {
-			eprintln!("research dump E:/ratchet/rac2/runs/ram2000.bin not present: skipped");
+		let Ok(ram) = std::fs::read("DEVTREE/rac2/runs/ram2000.bin") else {
+			eprintln!("research dump DEVTREE/rac2/runs/ram2000.bin not present: skipped");
 			return;
 		};
 		let mut m = Mem::new();

@@ -32,6 +32,8 @@ mod screens_qs;
 mod screens_switch;
 mod screens_preview; // [PC] fx1: the pages' preview hole never shows the world
 mod screens_vendor;
+mod screens_area; // [b102 M3]
+mod screens_planet; // [b103 P2] R49
 mod screens_map;
 mod screens_optlist; // [b45 P4B]
 pub(crate) mod screens_hold;
@@ -104,7 +106,8 @@ struct Shared {
 	/// The game thread stopped (its error is printed there, or the run's fields are done).
 	over: AtomicBool,
 	/// The game's camera, level and mobies of the newest field.
-	view: Mutex<Scene>,
+	/// [b104 FR RV5-F2] An Arc: the window takes the newest with a pointer copy under the lock (the game thread never waits on a clone).
+	view: Mutex<Arc<Scene>>,
 	/// The cameras of the last few fields by field number (the GS picture of a field is placed with its own camera, not the newest).
 	views: Mutex<ov_layers::Views>,
 	/// A decoded world the window has not taken yet.
@@ -216,25 +219,29 @@ impl App {
 		}
 		debug_route::feed(field); // [PC] Debug mode's test feed (RAC2_DEVTOOLS_FEED)
 		let fed = crate::pc_devfeed::held(field);
+		crate::omni_input::note_feed(&fed); // [b80 R] the feed's keys reach the script mods too (omni_input.rs)
 		let mut taps = crate::pc_taps::TAPS.lock().unwrap_or_else(|e| e.into_inner()); // [b45 P6]
 		taps.poll(field as u64);
 		// [b46 U1] Bug A sweep: the Classic vendor tells a click's Cross from a key's by the left button (pc_vendor_hover.rs `filter`:
 		// Exit plate = Triangle, a click mid-walk buys on arrival). A short click lives on in the latch after the release: still a click.
-		crate::pc_vendor_hover::left(self.mouse[0] || taps.alive(Input::Mouse(Mouse::Left)));
+		// [b79 P2] A mod that took the keyboard / mouse (its screen is open): the game's pad is built without them; what was held when it
+		// closed stays out until it is let go. With no mod this is `self.held` / `self.mouse` untouched.
+		let (held, mouse, omni_off) = crate::omni_input::gate(self.focused, &self.held, self.mouse);
+		crate::pc_vendor_hover::left(mouse[0] || (!omni_off && taps.alive(Input::Mouse(Mouse::Left))));
 		let raw = |i: Input| fed.contains(&i) || match i {
-			Input::Key(k) => self.held.contains(&k),
-			Input::Mouse(Mouse::Left) => self.mouse[0],
-			Input::Mouse(Mouse::Middle) => self.mouse[1],
-			Input::Mouse(Mouse::Right) => self.mouse[2],
-			Input::Mouse(Mouse::Back) => self.mouse[3],
-			Input::Mouse(Mouse::Forward) => self.mouse[4],
+			Input::Key(k) => held.contains(&k),
+			Input::Mouse(Mouse::Left) => mouse[0],
+			Input::Mouse(Mouse::Middle) => mouse[1],
+			Input::Mouse(Mouse::Right) => mouse[2],
+			Input::Mouse(Mouse::Back) => mouse[3],
+			Input::Mouse(Mouse::Forward) => mouse[4],
 			Input::Wheel(w) => crate::pc_controls::wheel_active(w),
 			_ => false,
-		} || taps.alive(i); // [b45 P6] C5: a press between two polls counts for TAP_FIELDS fields (pc_taps.rs)
+		} || (!omni_off && taps.alive(i)); // [b45 P6] C5: a press between two polls counts for TAP_FIELDS fields (pc_taps.rs)
 		// [PC] A retail menu screen (pc_input.rs): the Menu layer of R&C2's table (kbm_table.rs); a key held across the switch waits.
 		let menu = crate::pc_input::menu_ctx();
 		let Ok(mut latch) = crate::kbm_table::LATCH.lock() else { return };
-		let all: Vec<Input> = self.held.iter().map(|&k| Input::Key(k)).chain([Mouse::Left, Mouse::Middle, Mouse::Right, Mouse::Back, Mouse::Forward].map(Input::Mouse)).chain([kbm::Wheel::Up, kbm::Wheel::Down].map(Input::Wheel)).collect();
+		let all: Vec<Input> = held.iter().map(|&k| Input::Key(k)).chain([Mouse::Left, Mouse::Middle, Mouse::Right, Mouse::Back, Mouse::Forward].map(Input::Mouse)).chain([kbm::Wheel::Up, kbm::Wheel::Down].map(Input::Wheel)).collect();
 		latch.update(menu.is_some(), &raw, &all);
 		let down = |i: Input| raw(i) && latch.counts(i);
 		let o = kbm::eval(kbm::table(), &kbm::binds(), &down, &kbm::Ctx { contexts: crate::pc_input::contexts(), menu }); // [b45 P6] C6: the ship fight context
@@ -315,7 +322,12 @@ impl App {
 		let free = crate::pc_freecam::on() && self.focused && self.shots.is_none() && !self.test_window;
 		let rule = self.grab_rule(true);
 		RULE.store(rule, Ordering::Relaxed); // [b50 V3] read by `device_event` (review finding 8)
-		let want = !rac_engine::ui::is_open() && (free || rule); // [b46 U1] the rule shared with the dev feed
+		// [b79 P2] A mod's `capture_mouse(true)` (its screen is open) holds and hides the cursor while the window has the focus.
+		if let Some(g) = &self.gpu {
+			crate::omni_input::note_view(g.config.width, g.config.height, self.aspect);
+		}
+		let omni_hold = crate::omni_input::cursor_wanted(self.focused, self.shots.is_some(), self.test_window);
+		let want = omni_hold || (!rac_engine::ui::is_open() && (free || rule)); // [b46 U1] the rule shared with the dev feed
 		let was = self.cursor.grabbed();
 		if let Some(g) = &self.gpu {
 			self.cursor.update(&g.window, want);
@@ -324,6 +336,7 @@ impl App {
 		if was && !self.cursor.grabbed() {
 			crate::modcam_ui::ui_release();
 		}
+		crate::omni_input::note_captured(self.cursor.grabbed()); // [b79 P2]
 		// [PC] The OS cursor shows only while the mouse is the device in use (engine/cursor_vis.rs; parity row 50).
 		if let Some(g) = &self.gpu {
 			rac_engine::cursor_vis::apply(&g.window, self.cursor.grabbed(), false);
@@ -393,7 +406,7 @@ impl App {
 		let gate = crate::pc_devfeed::pending(); // [b48 Y5] the field a locked feed run asks for
 		let field = gate.unwrap_or_else(|| self.shared.view.lock().map_or(0, |v| v.field));
 		if let Some(id) = self.gpu.as_ref().map(|g| g.window.id()).filter(|_| gate.is_some() || !crate::pc_devfeed::locked() || crate::pc_devfeed::lockstep_locked()) {
-			for ev in crate::pc_devfeed::ui_events(field) {
+			for ev in crate::pc_devfeed::ui_events(field, self.gpu.as_ref().map_or((0, 0), |g| g.win_size())) {
 				self.window_event(el, id, ev);
 			}
 		}
@@ -455,6 +468,12 @@ impl ApplicationHandler for App {
 	}
 
 	fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+		// [b79 P2] The script mods see every event first; a mod that owns the mouse / keyboard (its screen is open) keeps presses, the wheel
+		// and the cursor from the game (releases pass, so nothing sticks).
+		crate::omni_input::note_window_event(&event);
+		if crate::omni_input::swallow(&event, self.focused) {
+			return;
+		}
 		// [PC] Keys, mouse buttons, the wheel and clear pointer movement make the prompts name the keys (pc_prompts.rs).
 		if self.focused {
 			crate::pc_prompts::note_window_event(&event);
@@ -493,7 +512,11 @@ impl ApplicationHandler for App {
 			// [PC] The free pointer over the retail picture: a retail menu row under it is selected (pc_menu_hover.rs).
 			WindowEvent::CursorMoved { position, .. } => {
 				if let (Some(g), true, false) = (self.gpu.as_ref(), self.focused, self.cursor.grabbed()) {
-					let [x, y, w, h] = frame::picture_rect(g.config.width as f32, g.config.height as f32, self.aspect);
+					// [b104 FR RV1-B1] `position` is in window pixels: map through the picture's box in window pixels (an Aspect ratio box
+					// offset; the render size `config` differs with an upscaler / Render scale), not the render size.
+					let b = g.box_rect();
+					let [x, y, w, h] = frame::picture_rect(b.w as f32, b.h as f32, self.aspect);
+					let (x, y) = (x + b.x as f32, y + b.y as f32);
 					crate::pc_menu_hover::pointer((position.x as f32 - x) / w.max(1.0), (position.y as f32 - y) / h.max(1.0));
 				}
 			}
@@ -547,6 +570,7 @@ impl ApplicationHandler for App {
 					}
 					// F5 quick save, F9 quick load (states.rs; a restart from the newest save).
 					if k == KeyCode::F5 && event.state == ElementState::Pressed && !event.repeat {
+						crate::states::mark_pending(); // [b104 FS] RV5b-B1: F9 waits for this F5
 						self.shared.save_req.store(true, Ordering::Relaxed);
 					}
 					if k == KeyCode::F9 && event.state == ElementState::Pressed && !event.repeat && crate::states::restart_into_newest() {
@@ -584,6 +608,10 @@ impl ApplicationHandler for App {
 	/// Raw mouse motion while the cursor is held: the Modern camera's mouse look (modcam_ui.rs).
 	fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
 		if let DeviceEvent::MouseMotion { delta } = event {
+			// [b79 P2] A mod that owns the mouse gets the motion; the camera look / Quick Select wheel stay out meanwhile.
+			if crate::omni_input::motion(delta.0, delta.1) {
+				return;
+			}
 			// [b49 U5] The hold RULE counts too, not only the OS grab's result: the user's live first person lost every mouse count
 			// while hidden runs (which go by the rule) turned fine, so a grab that failed or lags must not mute the mouse.
 			// [b50 V3] Review finding 8: the rule is computed once per redraw in `update_cursor` (`RULE`), not per raw event.

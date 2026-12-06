@@ -133,7 +133,8 @@ impl Stage {
 	fn install(&mut self, g: &mut Gpu, b: Built) {
 		let t0 = Instant::now();
 		let Built { scene, world, build_ms } = b;
-		let World { level, terrain, chunk, shrubs, ties, tie_cols, tie_move, tie_hide, textures, classes, lighting, coll, .. } = world;
+		let World { level, terrain, chunk, shrubs, ties, tie_cols, tie_move, tie_hide, textures, classes, lighting, coll, omni_art, .. } = world;
+		crate::omni_art::publish(g, &omni_art); // [b78 A] the script mods' font + icons
 		crate::fur::use_level(level); // [PC] fur: this level's Ratchet class is the fur prop (fur.rs)
 		drop_later(std::mem::replace(&mut g.scene, scene));
 		g.lighting = Some(lighting);

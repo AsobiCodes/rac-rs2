@@ -30,6 +30,7 @@ pub(super) mod pipes;
 mod shader;
 mod spots; // [b56 Q6] pure moves out of this file
 mod leaves;
+pub mod census; // [b85 F] disc census of the leaf and ground rules (rac-rs#123)
 use spots::*;
 use leaves::*;
 use meshes::{clump, kelp, leaf_cluster};
@@ -53,21 +54,48 @@ pub fn toggle() {
 	SHOWN.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// RAC_VEG_DEBUG read once (0 = unset / other): the debug checks below run per candidate / blade at level load.
+fn debug_mode() -> u8 {
+	static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+	*M.get_or_init(|| match std::env::var("RAC_VEG_DEBUG").as_deref() {
+		Ok("1") => 1,
+		Ok("2") => 2,
+		Ok("3") => 3,
+		_ => 0,
+	})
+}
+
+/// RAC_VEG_PROBE_COL set (read once).
+fn debug_probe_col() -> bool {
+	static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	*M.get_or_init(|| std::env::var("RAC_VEG_PROBE_COL").is_ok())
+}
+
+/// RAC_VEG_LEAFLOG (read once): 0 unset, 1 set, 2 = "2".
+fn leaf_log() -> u8 {
+	static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+	*M.get_or_init(|| match std::env::var("RAC_VEG_LEAFLOG").as_deref() {
+		Ok("2") => 2,
+		Ok(_) => 1,
+		Err(_) => 0,
+	})
+}
+
 /// Debug: RAC_VEG_DEBUG=1 colours each blade clump by its terrain texture index.
 fn debug_tex() -> bool {
-	std::env::var("RAC_VEG_DEBUG").is_ok_and(|v| v == "1")
+	debug_mode() == 1
 }
 
 /// Debug: RAC_VEG_DEBUG=2 keeps every candidate clump, coloured by why it was dropped (kept: white, not grass: magenta,
 /// decal or terrain cover: cyan, no ground: red, ground off: blue, bad surface: black, dirt margin: orange).
 fn debug_why() -> bool {
-	std::env::var("RAC_VEG_DEBUG").is_ok_and(|v| v == "2")
+	debug_mode() == 2
 }
 
 /// Debug: RAC_VEG_DEBUG=3 colours the kept clumps by the nearest shrub face over them in XY (`decal_probe_col`; with
 /// RAC_VEG_PROBE_COL set, by that face's texel as drawn).
 fn debug_probe() -> bool {
-	std::env::var("RAC_VEG_DEBUG").is_ok_and(|v| v == "3")
+	debug_mode() == 3
 }
 
 /// Debug: what shrub face lies over p (the one nearest in height): 0 none (white), 1 above by more than COVER_DZ (red),
@@ -206,6 +234,17 @@ fn foliage_tex(t: &Texture) -> u8 {
 		2
 	} else {
 		0
+	}
+}
+
+/// [b85 F] `foliage_tex` for a level with terrain fragments (`strict`, R&C1; rac-rs#123): a foliage texture must also look like
+/// leaves (`cover::leaf_like`), not painted metal, glow or glass that only shares the colour. R&C2 (`strict` false) unchanged.
+pub(super) fn foliage_kind(t: &Texture, strict: bool) -> u8 {
+	let k = foliage_tex(t);
+	if k > 0 && strict && !cover::leaf_like(t) {
+		0
+	} else {
+		k
 	}
 }
 
@@ -933,8 +972,10 @@ fn ground_textures<'a>(scene: &TfView, terrain_chains: &'a [Option<Vec<Texture>>
 				}
 			}
 		}
-		// [b55 N3] Plain-mesh terrain (R&C2, no chains): green-tinted metal and sand are no grass (`cover::grass_like`). R&C1 unchanged.
-		if (g >= 0.25 || cover::mossy(level, img)) && (!plain || cover::grass_like(img, mean)) {
+		// [b55 N3] Plain-mesh terrain (R&C2, no chains): green-tinted metal and sand are no grass (`cover::grass_like`). [b85 F] R&C1's
+		// swamp (Umbris): no plants on its metal ledges and plates (`cover::swamp_ground_like`); R&C1's other levels unchanged.
+		let shaped = if plain { cover::grass_like(img, mean) } else { !cover::is_swamp(level) || cover::swamp_ground_like(img) };
+		if (g >= 0.25 || cover::mossy(level, img)) && shaped {
 			grass.insert(t, g);
 		}
 	}
@@ -1175,7 +1216,7 @@ fn plan_cpu(scene: &TfView, world: &World, src: &VegIn, on: u8) -> Option<PlanCp
 		let mut leaf_n = 0;
 		if c.trees {
 			let lush = (on >= 2) as usize;
-			let (mut lsp, tie_n, shrub_n2) = tree_spots(&cover, world, textures, tie_chains, LEAF_M2[lush]);
+			let (mut lsp, tie_n, shrub_n2) = tree_spots(&cover, world, textures, tie_chains, LEAF_M2[lush], !src.plain);
 			let hill = terrain_leaves(scene, &terr, &grass, &cover, world, LEAF_M2[lush]);
 			if c.log {
 				eprintln!("veg: terrain slope leaves: {}", hill.len());

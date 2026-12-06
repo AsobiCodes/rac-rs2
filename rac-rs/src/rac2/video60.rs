@@ -179,7 +179,7 @@ mod tests {
 	/// with, the flag's data value (1 = PAL), the init's store and the reset's PAL-flag read.
 	#[test]
 	fn hashes_match_the_boot_elf() {
-		let Ok(elf) = std::fs::read("D:/ratchet/rac2/extracted/SCES_516.07") else { return };
+		let Ok(elf) = std::fs::read("DEVTREE/rac2/extracted/SCES_516.07") else { return };
 		let ph = u32::from_le_bytes(elf[0x1c..0x20].try_into().unwrap()) as usize;
 		let n = u16::from_le_bytes(elf[0x2c..0x2e].try_into().unwrap()) as usize;
 		let word = |a: u32| -> u32 {

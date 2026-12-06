@@ -131,6 +131,11 @@ pub fn take_root() -> Option<usize> {
 	s.on_root().then_some(s.tab)
 }
 
+/// Game thread: the switch is over (the asked tab was the extra Achievements tab, opened by `ach::open`, no page follows).
+pub fn cancel() {
+	*lock() = None;
+}
+
 /// Game thread, the root's filter when no root is up (`current` = another menu page is): `Switch::gone`.
 pub fn root_gone(current: bool) {
 	let mut g = lock();

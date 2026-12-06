@@ -139,7 +139,8 @@ impl VHover {
 			return b;
 		}
 		let mut b = b;
-		let mouse = live && LEFT.load(Ordering::Relaxed) || std::env::var_os("RAC2_MOUSE_SCRIPT").is_some();
+		static ENV_MOUSE_SCRIPT: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+		let mouse = live && LEFT.load(Ordering::Relaxed) || *ENV_MOUSE_SCRIPT.get_or_init(|| std::env::var_os("RAC2_MOUSE_SCRIPT").is_some());
 		if b & CROSS != 0 && mouse && self.last.is_some_and(|(x, y)| exit_at(x, y)) {
 			return (b & !CROSS) | TRIANGLE;
 		}
@@ -179,8 +180,16 @@ impl VHover {
 				b &= !CROSS;
 				self.pulse.ask(Ask::Press(v::CROSS_B)); // a click during the walk buys on arrival at the hovered row, never on the way
 			}
-			b |= self.pulse.step_gated(cur, n, !shack || self.still >= SETTLE);
-			if std::env::var_os("RAC2_HOVER_TRACE").is_some() && b & PAD_LR != 0 {
+			if shack || prompt {
+				b |= self.pulse.step_gated(cur, n, !shack || self.still >= SETTLE);
+			} else {
+				// [b102 S1] the shop's strip: a far hover jumps (one move sound), as the Modern vendor does
+				let level = u32::from_le_bytes(ram.get(crate::disc_usa::va(crate::modern_screen::LEVEL) as usize..).and_then(|x| x.get(..4)).map_or([0; 4], |x| [x[0], x[1], x[2], x[3]]));
+				let w = crate::modern_vendor_find::words(ram, level);
+				b |= self.pulse.step_jump(w.as_ref(), cur, n);
+			}
+			static ENV_HOVER_TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+			if *ENV_HOVER_TRACE.get_or_init(|| std::env::var_os("RAC2_HOVER_TRACE").is_some()) && b & PAD_LR != 0 {
 				eprintln!("pc_vendor_hover: field {field} row {} -> {:?} pad {:#x}", cur, self.pulse.target(), b);
 			}
 		}

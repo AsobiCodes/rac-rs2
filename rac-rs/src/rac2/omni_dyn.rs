@@ -14,6 +14,10 @@ use std::sync::Mutex;
 /// Window references of this pack (the engine's window is `0x4000_0000 + reference`, below 16 MiB; no data map entry exists for R&C2).
 pub const HERO: u32 = 0x00E0_0000;
 pub const POOL: u32 = 0x00E1_0000;
+/// [b78 I] The level's item record table (`omni_dyn_items`): reference `ITEMS + 0xe0 * id + k`.
+pub const ITEMS: u32 = 0x00E2_0000;
+/// [b78 P] A mod's per-slot level badge (`modern_grid_badge`): reference `BADGE + slot` = badge, `BADGE + 0x40 + slot` = progress 0..255.
+pub const BADGE: u32 = 0x00E3_0000;
 /// The hero's record is 0x100 bytes; the table has three cells.
 const HERO_LEN: u32 = 0x100;
 const POOL_LEN: u32 = 12;
@@ -72,6 +76,12 @@ pub fn map(ram: &[u8], reference: u32, len: u32) -> Option<u32> {
 	if (POOL..POOL + POOL_LEN).contains(&reference) {
 		let k = reference - POOL;
 		return (k % 4 == 0 && k + len <= POOL_LEN).then(|| pool_cells(ram)).flatten().map(|c| c + k);
+	}
+	if (ITEMS..ITEMS + crate::omni_dyn_items::LEN).contains(&reference) {
+		return crate::omni_dyn_items::map(ram, reference - ITEMS, len);
+	}
+	if (BADGE..BADGE + crate::modern_grid_badge::LEN).contains(&reference) {
+		return crate::modern_grid_badge::map(reference - BADGE, len);
 	}
 	None
 }
@@ -134,7 +144,7 @@ mod tests {
 	#[test]
 	fn on_the_bank_states_the_hero_and_the_table_agree() {
 		for (state, class) in [("0012", 0u16), ("0310", 0), ("0144", 0x57)] {
-			let Ok(ram) = std::fs::read(format!("E:/ratchet/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
+			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
 			let h = hero(&ram).expect("a hero");
 			assert_eq!(u16::from_le_bytes([ram[h as usize + 0xaa], ram[h as usize + 0xab]]), class, "state {state}");
 			let cells = pool_cells(&ram).expect("a table");
@@ -153,7 +163,7 @@ mod tests {
 		use rac_engine::omni::{cabi::OmniMobyQuery, mobys};
 		let def = rac_engine::omni::binding::Binding::parse(crate::omni_bind::BINDING).unwrap().mobys.unwrap();
 		for state in ["0012", "0310"] {
-			let Ok(ram) = std::fs::read(format!("E:/ratchet/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
+			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
 			let tr = |a: u32, l: u32| map(&ram, a - rac_engine::omni::window::OVERLAY_WINDOW, l);
 			let mut q = OmniMobyQuery { n_classes: 1, max: 8, ..Default::default() };
 			q.classes[0] = 0;

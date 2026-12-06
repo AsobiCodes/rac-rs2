@@ -10,14 +10,15 @@ Support the project (no pressure tho!): https://ko-fi.com/asobicodes
 
 ## Status
 
-**v0.2.0 is an early release.** Its goal is a game you can play from start to end without crashes and without visual glitches. Expect rough edges; see [Known issues](#known-issues). What is new since v0.1.1: [CHANGELOG.md](CHANGELOG.md).
+**v0.3.0 is an early release.** Its goal is a game you can play from start to end without crashes and without visual glitches. Expect rough edges; see [Known issues](#known-issues). What is new since v0.2.0: [CHANGELOG.md](CHANGELOG.md).
 
 - Gameplay follows the original PS2 game: the game logic is the original code.
 - Widescreen (the picture also fills ultrawide windows) with a square-pixel HUD (Options > Display > HUD > HUD shape), keyboard and mouse with a Controls page (rebind keys, mouse buttons and controller buttons, stick dead zone), gamepads (XInput, DualShock 4, DualSense), and an optional modern camera (mouse look, Static and Smooth camera, Raised or Steady strafe aim, reticle aiming for the Lancer, Heavy Lancer and Pulse Rifle).
 - 47 achievements, with a list in the pause menu, see [Achievements](#achievements).
-- PCSX2 texture packs (HD packs), see [Texture packs](#texture-packs), and script mods, see [Mods](#mods).
+- PCSX2 texture packs (HD packs), see [Texture packs](#texture-packs), and script mods (two are bundled: [Arsenal Mastery](#arsenal-mastery) and [Arsenal Mastery 2016](#arsenal-mastery-2016)), see [Mods](#mods).
 - Optional modern graphics (set Lighting to Enhanced): ambient occlusion, global illumination, sun shadows and sun rays, enhanced water with reflections and waves, volumetric fog and clouds, fire and smoke, explosion fire for several weapons, light from flying rockets, heat shimmer above lava, fur on Ratchet, shiny metal, vegetation, draw distance, frame smoothing, brightness and contrast, a sharp HUD. The Classic settings keep the original look.
-- Modern menu pages (Options, Load, Save, vendor, Weapons, Gadgets, Items, Quick Select, Help, Sound, Galactic Map, Ship Shack) with mouse support. The Classic screens stay available (Menu style row), and the mouse works on most of them too.
+- Modern menu pages (Options, Load, Save, vendor, Weapons, Gadgets, Items, Quick Select, Help, Sound, Galactic Map, in-level Map and Missions, Ship Shack) with mouse support, in the new **Modern 2.0** look since v0.3.0. Modern 1.0 (the v0.2.0 look), Original and Classic stay available (Options > Game > Menu style), and the mouse works on most of the Classic screens too.
+- Over-the-shoulder aim camera (Options > Camera > Strafe aiming), snow and sand you can dig and melt (Options > Graphics > Snow & sand), explosion craters Ratchet can step into, bump mapping on walls and floors (Options > Graphics > Surface detail), clouds fitted to each planet.
 - Upscalers on Windows: AMD FSR and NVIDIA DLSS, with Frame Generation. Vulkan or DirectX 12.
 - Updates: the game checks by itself whether a newer version is out, see [Updating](#updating). The optional [RAC-RS Launcher](#launcher) app installs, starts and updates the game for you.
 - PAL / Europe and USA discs. Windows 10 / 11 and Linux (x86-64).
@@ -33,7 +34,7 @@ When you run setup, it translates the PS2 code from your disc into native Rust (
 
 ## Setup (Windows)
 
-1. Unzip **rac-rs2-0.2.0.zip** anywhere (a folder without special characters in its path is safest).
+1. Unzip **rac-rs2-0.3.0.zip** anywhere (a folder without special characters in its path is safest).
 2. Double-click **Setup.cmd** and pick your `.iso` file (PAL or USA). A tick-box offers to install the **RAC-RS Launcher** as well (an optional app, see [Launcher](#launcher)).
 3. Wait. Setup gets its own private copy of its tools into the `toolchain` folder (nothing is installed on your PC, no admin rights), checks the disc, generates the game code from it and builds the game. The first build takes about 15 minutes on a fast PC and up to about half an hour on a 4-core CPU.
 4. Play: double-click **"Ratchet & Clank 2 (rac-rs)"** on your desktop, or **Play.cmd** in the game folder (Play.cmd also switches on the diagnostic record, see [Reporting a problem](#reporting-a-problem)). `Setup.cmd -Console` runs setup in a console window if something goes wrong.
@@ -65,7 +66,7 @@ When you start the game, it checks online whether a newer version of RAC-RS 2 is
 
 ## Launcher
 
-The **RAC-RS Launcher** ([AsobiCodes/rac-rs-launcher](https://github.com/AsobiCodes/rac-rs-launcher)) is an optional app, the easy way to use this game. Version 0.1.9 or newer knows all of this game's v0.2 features, also the USA disc (for game version 0.2.0 and newer). It can install the game for you (Library > New install > Game: Ratchet & Clank 2; it downloads this release and runs Setup), start it, change the PC options in a Settings page, and update it. The Settings page lists only the options this game really has; Resolution, the Graphics Preset and the key bindings are set in the game's own Options menu. The Mods tab (texture packs) and the Achievements tab are open for game version 0.2.0 and newer. The game works the same without the launcher. In Setup (Windows), the tick-box installs the launcher too, and the desktop shortcut then opens it.
+The **RAC-RS Launcher** ([AsobiCodes/rac-rs-launcher](https://github.com/AsobiCodes/rac-rs-launcher)) is an optional app, the easy way to use this game. Version 0.1.10 or newer knows all of this game's v0.3 features (Menu style, Snow & sand, Strafe aiming, Clouds look, both mods); version 0.1.9 knows the v0.2 ones. It also knows the USA disc (for game version 0.2.0 and newer). It can install the game for you (Library > New install > Game: Ratchet & Clank 2; it downloads this release and runs Setup), start it, change the PC options in a Settings page, and update it. The Settings page lists only the options this game really has; Resolution, the Graphics Preset and the key bindings are set in the game's own Options menu. The Mods tab (texture packs) and the Achievements tab are open for game version 0.2.0 and newer. The game works the same without the launcher. In Setup (Windows), the tick-box installs the launcher too, and the desktop shortcut then opens it.
 
 ## Controls and options
 
@@ -75,7 +76,7 @@ All PC options are in the game's Options menu (pause menu, or the title screen):
 
 **HUD shape:** the game draws its HUD for a stretched 4:3 picture, which looks too wide on a widescreen window. HUD shape = Square (default) draws the boxes with square pixels; PS2 brings back the original width. It needs the sharp HUD and is greyed out with HUD Original or a 4:3 picture.
 
-**Reticle aiming:** hold the aim button (right mouse button or R2) with Camera = Smooth or Static and Strafe aiming = Raised, and a circle at the middle of the screen shows where the shots go. It works for the Lancer, Heavy Lancer and Pulse Rifle; other weapons shoot as in the original.
+**Reticle aiming:** hold the aim button (right mouse button or R2) with Camera = Smooth or Static and Strafe aiming = Raised, and a circle at the middle of the screen shows where the shots go. The Lancer, Heavy Lancer and Pulse Rifle shoot at that circle; the other weapons shoot as in the original and show their ring on their own line of fire.
 
 **Fast travel** (Game tab, Off by default) cuts the wait of 3 to 4 seconds at the end of a flight to another planet.
 
@@ -89,19 +90,43 @@ Texture packs for PCSX2 made for Ratchet & Clank: Going Commando (PAL or USA dis
 
 ## Mods
 
-Script mods in the format of RAC-RS (Ratchet & Clank 1) load from the `mods` folder when the mod loader file `omniloader.dll` is next to the game (Setup puts it there on Windows; on Linux this version does not install it yet, so script mods are Windows only). Options > Mods lists them with an On / Off switch; the row says "Not available" if the loader is missing. A mod can read Ratchet's position, state and health, list the objects of the level, test whether a line hits the level, convert a world point to the screen, read and write bolts and draw text. Hooks on the game's own functions are not available yet. Nothing is preinstalled. On the USA disc mods are told "ntsc" (as in Ratchet & Clank 1), so a mod must list "ntsc" in its `games` to load there; a mod that reads memory addresses by itself (not through the API) reads the PAL places on the USA disc.
+Script mods in the format of RAC-RS (Ratchet & Clank 1) load from the `mods` folder when the mod loader file (`omniloader.dll`) is next to the game; Setup puts it there. **Script mods are Windows only: no mod loader ships for Linux yet.** Options > Mods lists the mods with an On / Off switch; the row says "Not available" if the loader is missing, and names the reason when a mod is refused. Two mods are preinstalled and OFF: [Arsenal Mastery](#arsenal-mastery) and [Arsenal Mastery 2016](#arsenal-mastery-2016).
+
+Since v0.3.0 the loader speaks the current OpenRAC mod interface (1.42), so mods made for OpenRAC load: Xbox Icons and Item Randomizer run on both discs, Difficulty and New Game++ on the PAL disc (they are refused on the USA disc for now). A mod can read Ratchet's position, state and health, list the objects of the level, test whether a line hits the level, convert a world point to the screen, read and write bolts, read the keyboard and mouse, show PNG pictures and draw text in a sharp font. It can hook the game's own functions (a weapon's upgrade, the upgrade scene and the message box after it, damage, the pause pages, menu sounds; PAL and USA), read each weapon's XP, current form and owned flag, the item records and the level badges on the pause Weapons page, and keep its own saved data in your player folder. A game started from a save state, and a mod reloaded from the Mods page in the middle of a level, get the mod's hooks at once. On the USA disc mods are told "ntsc" (as in Ratchet & Clank 1), so a mod must list "ntsc" in its `games` to load there; a mod that reads memory addresses by itself (not through the mod API) reads the PAL places on the USA disc.
+
+## Arsenal Mastery
+
+Arsenal Mastery is a script mod that comes with the game (our own mod, MIT licence; its folder is `mods/arsenal-mastery`). It is **off** until you switch it on: in the launcher's Mods tab, or in the game's Options > Mods. It works on the PAL and the USA disc and needs the mod loader (Windows only).
+
+- Every weapon has 8 levels, V1 to V8, which grow from the game's own weapon experience. A level raises the weapon's **damage** only.
+- At V3 the weapon becomes the game's own evolved weapon. At each level-up the game's own upgrade animation plays, and a damage panel counts the new damage up. (the scene plays while you hold the weapon; a level reached with another weapon in hand gets its scene the next time you hold it).
+- The pause menu's Weapons page shows each weapon's level (V1 to V8) and its progress to the next one.
+- By default the first game goes up to V5 and Challenge Mode up to V8 (the level cap setting "All 8" opens V6 to V8 in the first game). By default the vendors still sell the Mega weapons; the setting "Mega and Ultra by level" makes V6 Mega and V8 Ultra in Challenge Mode.
+- Settings (launcher: Mods tab, Mod settings; defaults in brackets): XP rate (x1), Level cap (V5 in the first game, V8 in Challenge Mode; or all 8), Mega weapons (keep the vendors; or Mega and Ultra by level in Challenge Mode), Level-up scene (every level; only when the weapon changes; off), Level-up panel (on), Enemy rebalance (Off / Standard / Hard; Standard), Weapon power from levels (on) and Level badges (on); under Advanced: Start every weapon at, Weapon damage. Presets: Default, Just the XP, Hard.
+
+The mod's own README is in its folder.
+
+## Arsenal Mastery 2016
+
+Arsenal Mastery 2016 is a second script mod that comes with the game (our own mod, MIT licence; folder `mods/arsenal-mastery-2016`). It is **off** until you switch it on, the same way as Arsenal Mastery, and works on the PAL and the USA disc (Windows only).
+
+- Upgrade paths on a hexagon grid like the 2016 game, with a unique grid shape for every weapon and special "?" cells with a power each (72 powers in all).
+- Enemies drop **Raritanium Shards**: every enemy at least one (setting "Shards per enemy (at least)"; 0 = by chance). You spend them on the grid: open Pause > Weapons and press the **Upgrade** button next to Equip (or the key U).
+- It uses the game's own menu sounds, a sharp font and its own art.
+
+The mod's own README is in its folder.
 
 ## Known issues
 
 - **USA disc:** only the USA v2.00 disc (SCUS-97268) was tried; Setup refuses other USA versions. The USA disc has English only, so the PC menu words stay English there.
-- **Achievements:** "Mutation Complete" (beat the Yeedil boss) is not in the list of 47 yet. A quick save (F5) made with v0.1.x counts for achievements only after you press F5 once in v0.2.0.
-- **Script mods** cannot hook the game's own functions yet, and the list of enemies is not available to them. On Linux they do not load yet (the loader file is not installed there).
-- **Reticle aiming** works for the Lancer, Heavy Lancer and Pulse Rifle only. **Fast travel** (Off by default) cuts only the wait at the end of a flight (3 to 4 seconds).
+- **Achievements:** "Mutation Complete" (beat the Yeedil boss) is not in the list of 47 yet. A quick save (F5) made with v0.1.x counts for achievements only after you press F5 once.
+- **Script mods** are Windows only: no mod loader ships for Linux. On the USA disc the OpenRAC mods Difficulty and New Game++ are refused for now (the log names the reason); Item Randomizer and Xbox Icons run on both discs. Arsenal Mastery 2016's 72 powers have been played through in short tests only.
+- **Reticle aiming** steers the shots of the Lancer, Heavy Lancer and Pulse Rifle only (the other weapons show a ring on their own line of fire). **Fast travel** (Off by default) cuts only the wait at the end of a flight (3 to 4 seconds).
 - **Game and Mods tabs** (Fast travel, script mods, texture packs) are only in the modern Options pages: with Menu style = Classic, switch to Modern to change them, or use the launcher.
 - **Square HUD:** in some space flights the boxes keep the PS2 width while your ship flies close to them. With HUD scale above 100% the whole HUD can get a little smaller for single pictures when both sides have wide boxes. The sharp HUD it uses costs a little speed on slow PCs (the Steam Deck): set HUD shape to PS2 or HUD to Original. If a HUD box ever jumps sideways, HUD shape = PS2 avoids it.
 - **Texture packs** use much video memory with big HD packs, and a pack's own gaps stay as they are (70 to 90% of the world textures match on the main planets).
 - **Ultrawide:** the title menu and Galactic Map painting keep black bars left and right.
-- **Linux is new and only tested under WSL** (Ubuntu with software Vulkan): real graphics drivers and desktops, controllers on Linux, the Linux update notice and the launcher's Linux version with this game are not tried on a real desktop.
+- **Linux is new and only tested under WSL** (Ubuntu with software Vulkan): real graphics drivers and desktops, controllers on Linux, the Linux update notice and the launcher's Linux version with this game are not tried on a real desktop (not on a Steam Deck either).
 - **Speed profile (PGO):** on Windows, Setup builds the game guided by a recording of the game's hot code (`pgo\`), recorded on the code of this version, one per disc (`pgo\<disc serial>.profdata.gz`). The USA disc has its own profile, recorded the same way. `Setup.cmd -NoPgo` builds without it.
 - **Updating from v0.1.x** generates the game code from your disc again once (some minutes, like a first install). If an update ever fails, download the new ZIP, unzip it over your game folder and run Setup again (saves and settings are kept).
 - **Tools reuse** (Setup using the tools of another RAC-RS install) was tested with copies of an R&C2 install; with a real Ratchet & Clank 1 install it falls back to downloading if anything does not match.
@@ -110,7 +135,7 @@ Script mods in the format of RAC-RS (Ratchet & Clank 1) load from the `mods` fol
 - **Textures:** in rare places an object (a crate, a robot) can show a garbled texture. If you see it, press Insert (see below) and tell us where.
 - **Weapon ghost:** after switching weapons a faint copy of the earlier weapon can stay drawn near the hands or hip.
 - **Mouse aiming in first person** (the L1 view) may not turn the view on some PCs.
-- Snow and sand footprints are not in. Some fires and ice that stand in levels have no effect. The Bolt weapons (Heavy Lancer, Blitz Gun) and the Visibomb have no light.
+- Snow and sand: only the listed ground is covered (other ground stays flat), and a game started from a save state shows the layer only after the next level load. Some fires and ice that stand in levels have no effect. The Bolt weapons (Heavy Lancer, Blitz Gun) and the Visibomb have no light.
 - The 60 Hz mode is hidden (it does not work reliably yet).
 - Map names in other languages still behave like the original.
 - Some menu pictures may differ slightly from the original.

@@ -49,10 +49,16 @@ impl App {
 				self.movie_audio = rac_engine::audio::Audio::new();
 			}
 			eprintln!("rac2-play: movie at sector {} ({} bytes, track {}, skip {:?})", r.lba, r.bytes, r.track, r.skip);
+			// The stream takes the mixer's master volume as it opens: the game's Sound Effects option for this movie (movie.rs movie_gain).
+			if let Some(a) = self.movie_audio.as_mut() {
+				a.master = r.gain();
+			}
 			self.playing = Some(Playing { player: Player::start(&self.iso, &r.movie(), r.lang(), self.movie_audio.as_mut()), skipper: Skipper::new(r.skip), index: movie::counts().0, frames: 0, subs: movie::take_script() });
 		}
 		let Some(p) = self.playing.as_mut() else { return false };
 		let mut shown = false;
+		// [PC] rac-rs2#24: retail's TV shows every movie as a 4:3 picture; retail's 512 x 416 frame sits full width in a 4:3 frame of 448 rows (movie.rs TV_LINES).
+		g.movie.tv_lines = Some(movie::tv_lines()); // [b87 R] 416 on USA (review A2 M1)
 		if let Some(f) = p.player.poll() {
 			g.movie.upload(&g.device, &g.queue, &f);
 			p.frames += 1;

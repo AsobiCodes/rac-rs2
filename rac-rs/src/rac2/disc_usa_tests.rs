@@ -269,7 +269,7 @@ fn level_word_maps_between_discs() {
 fn movie_player_on_both_discs() {
 	use super::movie::{END, END_USA, ENTRY, ENTRY_USA, HASH, HASH_USA};
 	let pal = boot_elf("RAC2_PAL_ISO", "E:\\Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)\\Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso", "SCES_516.07");
-	let usa = boot_elf("RAC2_USA_ISO", "E:\\ratchet\\rac2\\usa\\disc\\Ratchet & Clank - Going Commando (USA) (v2.00).iso", "SCUS_972.68");
+	let usa = boot_elf("RAC2_USA_ISO", "DEVTREE\\rac2\\usa\\disc\\Ratchet & Clank - Going Commando (USA) (v2.00).iso", "SCUS_972.68");
 	if pal.is_none() {
 		println!("skipped: no PAL ISO");
 	}
@@ -302,6 +302,7 @@ const ALLOW: &[(&str, &str, &str)] = &[
 	("boot.rs", "VIDEO_60", "PAL only: same line as PAL_FLAG"),
 	("video60.rs", "PAL_FLAG", "PAL 50 / 60 Hz switch: `register` returns on USA and `wanted()` is false there"),
 	("ach.rs", "MIN_RAM", "a RAM length bound, not an address that is read"),
+	("omni_bind.rs", "SIG_AT", "[b86 O2] PAL only: `program_in_ram` takes `usa_program` (disc_usa::scope_of) on USA"),
 	("modern_optlist_set.rs", "S_VIB", "[b74 O2] a table of PAL addresses: `byte` / `act` route each one through va when read or written"),
 	("modern_optlist_set.rs", "S_WIDE", "[b74 O2] same table kind as S_VIB"),
 	("modern_optlist_set.rs", "S_SUBS", "[b74 O2] same table kind as S_VIB"),
@@ -309,6 +310,9 @@ const ALLOW: &[(&str, &str, &str)] = &[
 	("modern_optlist_set.rs", "S_HELP", "[b74 O2] same table kind as S_VIB"),
 	("modern_optlist_set.rs", "LANG", "[b74 O2] passed as a PAL address to `byte` / the `act` write, both route it through va"),
 	("omni_bind.rs", "OVL_LO","[b72 F m3] a scope bound: an address >= OVL_LO is per level, never mapped through the boot scope"),
+	("omni_dyn.rs", "ITEMS", "[b78 I] a mod window reference, not RAM: omni_dyn_items::map finds the level's table by content on both discs"),
+	("omni_dyn.rs", "BADGE", "[b78 P] a mod window reference, not RAM: modern_grid_badge::map maps it to the host-owned zero area"),
+	("modern_grid_badge.rs", "RAM", "[b78 P] host-owned zero area below the ELF image, same on both discs (pc_prompts.rs pool rule)"),
 ];
 
 fn is_id(c: u8) -> bool {
@@ -744,7 +748,7 @@ fn scope_signatures_are_one_per_image() {
 #[test]
 fn scope_follows_the_overlay_in_usa_dumps() {
 	use super::disc_usa::{scope_of, SCOPE_BOOT};
-	const B: &str = "E:/ratchet/scratch_rc2_b42/";
+	const B: &str = "DEVTREE/scratch_rc2_b42/";
 	let rows: &[(&str, i32, u8, u8)] = &[
 		("b70/c/dump_usa/ram02900.bin", 0, SCOPE_BOOT, 0),
 		("b70/c/tdump_usa/ram00520.bin", -1, 0, SCOPE_BOOT),

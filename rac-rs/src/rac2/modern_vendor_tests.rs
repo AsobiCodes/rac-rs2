@@ -122,7 +122,7 @@ fn page_lists_the_rows_and_the_prompt_takes_the_clicks() {
 /// The real replay dump, when this PC has it: bank state 0125 with the Blitz Gun ammo prompt up (field 100).
 #[test]
 fn bank_vendor_dump_reads() {
-	let Ok(ram) = std::fs::read("E:/ratchet/rac2/runs/vendmap/r0125/ram00100.bin") else { return };
+	let Ok(ram) = std::fs::read("DEVTREE/rac2/runs/vendmap/r0125/ram00100.bin") else { return };
 	let t = Texts::find(&ram);
 	let s = read(&ram, &|id| t.and_then(|t| t.get(&ram, id))).expect("shop up in the dump");
 	assert_eq!((s.cur, s.stage, s.qty, s.rows.len()), (3, 2, 22, 4));
@@ -137,7 +137,7 @@ fn bank_vendor_dump_reads() {
 /// the replay dumps, and the rows run to the zero row (the ammo rows of weapons found elsewhere carry no 0xcdb).
 #[test]
 fn finder_reads_every_bank_vendor_level() {
-	let base = "E:/ratchet/rac2/states/fg1";
+	let base = "DEVTREE/rac2/states/fg1";
 	let cases = [("0125", 2u32, 4usize, 2usize), ("0187", 4, 7, 3), ("0260", 6, 12, 9), ("0473", 11, 17, 8), ("0555", 12, 18, 17)];
 	for (st, level, n, cur) in cases {
 		let Ok(ram) = std::fs::read(format!("{base}/{st}/eeMemory.bin")) else { return };
@@ -165,18 +165,18 @@ fn square_asks_the_hand_once_and_the_page_lists_it_as_a_row() {
 	hand::cancel();
 	let s = read_with(&level2(0, 2), &L2, &names).unwrap();
 	let mut g = Game::default();
-	let (out, s1) = drive(&mut g, s.clone(), SQUARE_B);
+	let (out, s1) = drive(&mut g, s.clone(), SQUARE_B, None);
 	assert!(s1.buying && hand::pending(), "Square in the list asks the hand");
 	assert_eq!(out & SQUARE_B, 0, "the Square press is the page's");
-	let (out, _) = drive(&mut g, s.clone(), CROSS_B | TRIANGLE_B);
+	let (out, _) = drive(&mut g, s.clone(), CROSS_B | TRIANGLE_B, None);
 	assert_eq!(out & crate::modern_open::MENU_BTNS, 0, "until the game has bought, no menu press reaches it");
 	hand::cancel();
 	let mut full = s.clone();
 	(full.rows[0].owned, full.rows[3].owned) = (300, 40);
-	let (_, s2) = drive(&mut Game::default(), full, SQUARE_B);
+	let (_, s2) = drive(&mut Game::default(), full, SQUARE_B, None);
 	assert!(!s2.buying && !hand::pending(), "nothing to fill: no request");
 	let prompt = read_with(&level2(2, 2), &L2, &names).unwrap();
-	let (out, s3) = drive(&mut Game::default(), prompt, SQUARE_B);
+	let (out, s3) = drive(&mut Game::default(), prompt, SQUARE_B, None);
 	assert!(!s3.buying && !hand::pending(), "the quantity prompt is up: no request");
 	assert_eq!(out & SQUARE_B, SQUARE_B, "the prompt keeps its buttons");
 	let b = page::build(&facts(&s), &FontMeasure).unwrap();
@@ -193,31 +193,31 @@ fn up_on_row_0_focuses_buy_all_cross_runs_it_down_gives_it_back() {
 	hand::cancel();
 	let s = read_with(&level2(0, 0), &L2, &names).unwrap();
 	let mut g = Game::default();
-	let (out, s1) = drive(&mut g, s.clone(), UP);
+	let (out, s1) = drive(&mut g, s.clone(), UP, None);
 	assert_eq!(out & (LEFT | UP), 0, "the Up press is the page's");
 	assert!(s1.all_focus);
-	let (out, s1) = drive(&mut g, s.clone(), UP);
+	let (out, s1) = drive(&mut g, s.clone(), UP, None);
 	assert_eq!(out, 0, "held: still eaten");
 	assert!(s1.all_focus);
 	let b = page::build(&facts(&s1), &FontMeasure).unwrap();
 	assert!(b.buyall && b.buy.is_some(), "its own card with a live button");
 	let btn = b.buy.unwrap();
 	assert_eq!(b.hit(btn.cx(), btn.cy()), Hit::BuyAll);
-	let (_, s2) = drive(&mut g, s.clone(), 0);
+	let (_, s2) = drive(&mut g, s.clone(), 0, None);
 	assert!(s2.all_focus && !s2.buying);
-	let (out, s3) = drive(&mut g, s.clone(), CROSS_B);
+	let (out, s3) = drive(&mut g, s.clone(), CROSS_B, None);
 	assert!(s3.buying && hand::pending(), "Cross on the row asks the hand");
 	assert_eq!(out & CROSS_B, 0, "the Cross is the row's, not a buy of the row under it");
 	hand::cancel();
 	let mut g = Game::default();
-	drive(&mut g, s.clone(), UP);
-	drive(&mut g, s.clone(), 0);
-	let (out, s4) = drive(&mut g, s.clone(), DOWN);
+	drive(&mut g, s.clone(), UP, None);
+	drive(&mut g, s.clone(), 0, None);
+	let (out, s4) = drive(&mut g, s.clone(), DOWN, None);
 	assert_eq!(out & RIGHT, 0);
 	assert!(!s4.all_focus, "Down gives the focus back to row 0");
 	let s5 = read_with(&level2(0, 2), &L2, &names).unwrap();
 	let mut g = Game::default();
-	let (out, s6) = drive(&mut g, s5, UP);
+	let (out, s6) = drive(&mut g, s5, UP, None);
 	assert_eq!((out & LEFT, s6.all_focus), (LEFT, false), "Up on row 2 walks the game's list");
 }
 
@@ -229,4 +229,30 @@ fn refill_spends_the_bolts_row_by_row() {
 	s.bolts = 180;
 	let f = crate::modern_vendor_buyall::refill(&s);
 	assert_eq!((f.rows, f.rounds, f.cost), (vec![0, 3], 172 + 1, 177), "the Lancer first, the rest buys one Blitz round");
+}
+
+#[test]
+fn a_far_hover_jumps_to_the_row_next_to_it() {
+	// [b102 S1] row 0 -> 5: the cursor word is written to 4 and ONE Right goes out; a hover one row away only steps.
+	let _g = crate::modern_jump::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+	let mut p = Pulse::new(Ask::Row(5, false));
+	assert_eq!(p.step_jump(Some(&L2), 0, 8), RIGHT, "one edge toward the row");
+	let mut ram = vec![0u8; 0x232000];
+	crate::modern_jump::apply(&mut ram);
+	assert_eq!(u32::from_le_bytes(ram[L2.cur as usize..L2.cur as usize + 4].try_into().unwrap()), 4, "the cursor stands next to the target");
+	let mut q = Pulse::new(Ask::Row(1, false));
+	assert_eq!(q.step_jump(Some(&L2), 0, 8), RIGHT);
+	crate::modern_jump::apply(&mut ram);
+	assert_eq!(u32::from_le_bytes(ram[L2.cur as usize..L2.cur as usize + 4].try_into().unwrap()), 4, "one row away: no write");
+	let mut r = Pulse::new(Ask::Row(2, false));
+	assert_eq!(r.step_jump(None, 7, 8), LEFT, "without the words the walk steps");
+	// [b102 review m1] a walk at its step cap (n + 2 = 10 pulses of 4 fields, the cursor never moved) gives up: no edge, no write.
+	let mut g = Pulse::new(Ask::Row(5, false));
+	for _ in 0..40 {
+		g.step(0, 8);
+	}
+	ram[L2.cur as usize..L2.cur as usize + 4].copy_from_slice(&0u32.to_le_bytes());
+	assert_eq!(g.step_jump(Some(&L2), 0, 8), 0, "gave up");
+	crate::modern_jump::apply(&mut ram);
+	assert_eq!(u32::from_le_bytes(ram[L2.cur as usize..L2.cur as usize + 4].try_into().unwrap()), 0, "no cursor write without the edge");
 }

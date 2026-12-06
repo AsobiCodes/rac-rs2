@@ -444,4 +444,116 @@ mod tests {
 			assert_eq!(grass_measures(mean, step, flat, line), want, "texture {name}");
 		}
 	}
+
+	/// [b85 F] The measured leaf textures of R&C1 (census RAC1_VEG_CENSUS, b85/handoff_F2.md): (level:tex, mean colour, `detail` step,
+	/// flat share, line peak, `grain` ratio, direction ratio, leaf?).
+	#[test]
+	fn leaf_rule_on_measured_textures() {
+		#[rustfmt::skip]
+		let table: &[(&str, [f32; 3], f32, f32, f32, f32, f32, bool)] = &[
+			// Real crowns, bushes and jungle: Novalis, Kerwan (palm crowns 0x9278 / 0x9279), Eudora (autumn too), Batalia, Pokitaru.
+			("1:9291", [76.0, 122.0, 68.0], 4.6, 0.04, 2.5, 3.18, 1.04, true), ("1:92c2", [132.0, 158.0, 50.0], 5.2, 0.14, 2.2, 2.27, 1.16, true),
+			("3:7e72", [76.0, 95.0, 14.0], 6.5, 0.00, 1.7, 1.68, 1.16, true), ("3:9278", [106.0, 160.0, 48.0], 5.7, 0.00, 2.2, 2.75, 1.46, true),
+			("3:9279", [68.0, 120.0, 61.0], 4.0, 0.22, 4.0, 2.97, 1.71, true), ("4:822d", [107.0, 70.0, 13.0], 7.4, 0.00, 1.7, 1.86, 1.06, true),
+			("4:8226", [68.0, 91.0, 1.0], 8.9, 0.00, 1.4, 1.83, 1.10, true), ("8:825f", [33.0, 44.0, 28.0], 1.8, 0.49, 2.1, 2.57, 1.42, true),
+			("8:825c", [34.0, 46.0, 27.0], 1.0, 0.79, 3.3, 2.86, 1.02, true), ("8:9200", [109.0, 142.0, 28.0], 4.5, 0.00, 1.6, 3.05, 2.11, true),
+			("11:926f", [61.0, 103.0, 38.0], 4.2, 0.08, 1.4, 1.81, 1.03, true), ("11:9212", [78.0, 126.0, 21.0], 8.3, 0.00, 2.9, 2.66, 1.95, true),
+			// rac-rs#123: Orxon's glow globe and bubbles, Umbris' pipes, beams and plate, Rilgar's panels and yellow tubes, Novalis'
+			// planks and flat brown, Kerwan's grate, Gemlik's teal glass, Kalebo's yellow, Fleet's trims.
+			("10:9231", [108.0, 138.0, 5.0], 3.5, 0.02, 1.7, 3.76, 1.03, false), ("10:921c", [137.0, 193.0, 42.0], 4.2, 0.00, 8.8, 2.71, 1.17, false),
+			("7:720a", [98.0, 134.0, 94.0], 1.9, 0.17, 1.7, 3.65, 8.77, false), ("7:920e", [122.0, 75.0, 0.0], 0.0, 1.00, 0.0, 0.0, 0.0, false),
+			("7:920f", [104.0, 64.0, 0.0], 0.4, 1.00, 4.4, 3.53, 5.55, false), ("7:9211", [92.0, 57.0, 0.0], 0.8, 1.00, 34.1, 3.02, 4.22, false),
+			("7:7207", [58.0, 65.0, 50.0], 2.4, 0.71, 7.3, 2.25, 1.14, false), ("5:9269", [26.0, 47.0, 33.0], 1.9, 0.23, 1.5, 3.09, 1.07, false),
+			("5:926d", [29.0, 51.0, 36.0], 2.2, 0.09, 2.0, 3.04, 1.49, false), ("5:9282", [197.0, 203.0, 53.0], 7.6, 0.00, 2.5, 2.12, 1.35, false),
+			("1:9253", [83.0, 45.0, 16.0], 2.3, 0.29, 9.1, 2.83, 5.90, false), ("1:9223", [82.0, 44.0, 15.0], 0.5, 1.00, 1.8, 2.13, 1.07, false),
+			("3:726a", [93.0, 88.0, 42.0], 9.9, 0.00, 5.7, 2.37, 1.28, false), ("13:9243", [20.0, 142.0, 121.0], 4.1, 0.16, 5.3, 3.49, 1.33, false),
+			("15:9210", [83.0, 56.0, 10.0], 1.9, 0.12, 4.7, 3.30, 2.17, false), ("16:9235", [182.0, 172.0, 6.0], 0.7, 1.00, 1.5, 2.58, 1.04, false),
+			("17:9204", [148.0, 100.0, 2.0], 2.0, 0.75, 17.8, 2.69, 7.53, false),
+		];
+		for &(name, mean, step, flat, line, smooth, dir, want) in table {
+			assert_eq!(leaf_measures(mean, step, flat, line, smooth, dir), want, "texture {name}");
+		}
+	}
+
+	/// [b85 F] The grain measure: noise has a ratio near 1, a smooth ramp about 4 and runs one way.
+	#[test]
+	fn grain_of_noise_and_ramp() {
+		let noise = tile([90, 95, 69], 40, false, false);
+		let (g, d) = grain(&noise);
+		assert!(g < 2.0 && d < 2.0, "noise: {g} {d}");
+		let (w, h) = (32usize, 32usize);
+		let ramp = Texture { w, h, rgba: (0..w * h).map(|n| { let v = (40 + (n / w) * 4) as u8; [v, v, v, 255] }).collect() };
+		let (g, d) = grain(&ramp);
+		assert!(g > 3.0 && d > DIR_MAX, "a one-way ramp: {g} {d}");
+	}
+}
+
+/// [b85 F] How fine a texture's grain is and which way it runs: (the mean luminance step 4 texels apart against the step between
+/// neighbours, the larger against the smaller of the neighbour steps across and down). Noise (grass, leaves) changes as much from
+/// one texel to the next as over four (ratio near 1); a smooth picture (a glow, a pipe's shading, a blurred panel) changes about
+/// four times as much over four texels (ratio 3-4). A pipe's or beam's shading runs one way only (a large direction ratio).
+pub(super) fn grain(t: &Texture) -> (f32, f32) {
+	let (w, h) = (t.w, t.h);
+	if w < 8 || h < 8 {
+		return (1.0, 1.0);
+	}
+	let l = |x: usize, y: usize| {
+		let p = t.rgba[(y % h) * w + x % w];
+		0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
+	};
+	let (mut x1, mut y1, mut d4) = (0.0f32, 0.0f32, 0.0f32);
+	for y in 0..h {
+		for x in 0..w {
+			let v = l(x, y);
+			x1 += (v - l(x + 1, y)).abs();
+			y1 += (v - l(x, y + 1)).abs();
+			d4 += (v - l(x + 4, y)).abs() + (v - l(x, y + 4)).abs();
+		}
+	}
+	let d1 = x1 + y1;
+	(d4 / d1.max(1e-3), x1.max(y1) / x1.min(y1).max(1e-3 * (w * h) as f32))
+}
+
+/// [b85 F] A leaf texture as opposed to a surface that only shares its colour (rac-rs#123: R&C1's glowing green pipes, orange
+/// bridge beams and plates, wood planks, metal grates, green glass), for the levels with terrain fragments (R&C1). Leaves are
+/// grainy everywhere and the same every way; the look-alikes have hard edges (`detail().2`, as `grass_like`), no grain at all,
+/// smooth shading (`grain().0` high with a small neighbour step), shading that runs one way (`grain().1`) or glow-bright colour.
+/// Measured over the 19 levels of R&C1 (census `rac1/engine_tests/veg_census.rs`, b85/handoff_F2.md; test
+/// `leaf_rule_on_measured_textures`).
+pub(super) fn leaf_like(t: &Texture) -> bool {
+	let (step, flat, line) = detail(t);
+	let (smooth, dir) = grain(t);
+	let mean = tex_stats(t).2;
+	leaf_measures(mean, step, flat, line, smooth, dir)
+}
+
+/// `leaf_like` on the measures: the mean opaque colour (bytes), `detail` and `grain`.
+pub(super) fn leaf_measures(mean: [f32; 3], step: f32, flat: f32, line: f32, smooth: f32, dir: f32) -> bool {
+	line < LEAF_LINE_MAX
+		&& !(step < FEATURELESS_STEP && flat > FEATURELESS_FLAT)
+		&& !(smooth >= SMOOTH_GRAIN && step < SMOOTH_STEP)
+		&& dir < DIR_MAX
+		&& mean.iter().cloned().fold(0.0, f32::max) < GLOW_MEAN
+}
+
+/// Hard edges for a leaf texture: R&C1 leaves at most 4.0 (Kerwan's palm crown 0x9279, on the same ties as 0x9278 / 0x927a), the
+/// look-alikes from 4.4 (Umbris' beam 0x920f) up; those under 5 are also caught by the other tests.
+const LEAF_LINE_MAX: f32 = 5.0;
+/// Smooth shading: the step 4 texels apart at least this many times the neighbour step, with a neighbour step under `SMOOTH_STEP`
+/// (R&C1 leaves: at most 3.18 (Novalis 0x9291, step 4.6); Rilgar's dark green panels 3.04 / 3.09 at step 1.9 / 2.2, Orxon's glow
+/// globe 3.76 at 3.5, Umbris' pipes 3.65 at 1.9).
+const SMOOTH_GRAIN: f32 = 3.0;
+const SMOOTH_STEP: f32 = 4.0;
+/// Shading that runs one way: R&C1 leaves at most 2.11, pipes, beams and planks 4.2 and more.
+const DIR_MAX: f32 = 3.0;
+/// Glow-bright: a mean channel at least this (R&C1 leaves at most 160; Rilgar's yellow tubes 203, Kalebo's 182).
+const GLOW_MEAN: f32 = 180.0;
+
+/// [b85 F] A ground texture of a swamp level with terrain fragments (R&C1 Umbris) that may carry the swamp plants: no hard edges, some
+/// grain and no shading that runs one way (rac-rs#123: blades on Umbris' metal ledges and plates). The colour is the shade's business
+/// (`Cover::grows`), so no colour test here.
+pub(super) fn swamp_ground_like(t: &Texture) -> bool {
+	let (step, flat, line) = detail(t);
+	let (_, dir) = grain(t);
+	line < LINE_MAX && !(step < FEATURELESS_STEP && flat > FEATURELESS_FLAT) && dir < DIR_MAX
 }

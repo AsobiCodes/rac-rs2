@@ -157,7 +157,8 @@ fn log_screen_reads(key: u32, words: &[u64], scr: &[bool]) {
 /// RAC2_CRTCLOG: a RAM class still waiting for a texture from texreq (once per class and TEX0; the level file's class draws meanwhile).
 fn log_waiting(key: u32, t: u64) {
 	static SEEN: std::sync::Mutex<Option<std::collections::HashSet<(u32, u64)>>> = std::sync::Mutex::new(None);
-	if std::env::var_os("RAC2_CRTCLOG").is_some() && SEEN.lock().is_ok_and(|mut s| s.get_or_insert_with(Default::default).insert((key, t))) {
+	static ENV_CRTCLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+	if *ENV_CRTCLOG.get_or_init(|| std::env::var_os("RAC2_CRTCLOG").is_some()) && SEEN.lock().is_ok_and(|mut s| s.get_or_insert_with(Default::default).insert((key, t))) {
 		eprintln!("ram class {key:#x} waits for TEX0 {t:016x} (screen spot {}, uploaded lately {:?})", screen_spot(t), crate::gsfull::texreq::uploaded_lately(t));
 	}
 }
@@ -252,7 +253,8 @@ fn ram_chain(tk: u32, t0: u64, l0: &Texture) {
 		let level = |n: usize, m: &Texture| Texture { w: m.w, h: m.h, rgba: if screen(n as u32 + 1) { vec![[0; 4]; m.rgba.len()] } else { m.rgba.clone() } };
 		std::iter::once(Texture { w: l0.w, h: l0.h, rgba: l0.rgba.clone() }).chain(c.iter().take(3).enumerate().map(|(n, m)| level(n, m))).collect()
 	});
-	if std::env::var_os("RAC2_TEXLOG").is_some() {
+	static ENV_TEXLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+	if *ENV_TEXLOG.get_or_init(|| std::env::var_os("RAC2_TEXLOG").is_some()) {
 		eprintln!("rac2: mip chain key {tk:#x} TEX0 {t0:016x}: {:?} levels, K code {}", chain.as_ref().map(|c: &Vec<Texture>| c.len()), k_code(t0));
 	}
 	rac_engine::viewer::gpu::register_runtime_chain(tk, chain);
@@ -387,7 +389,8 @@ impl Classes {
 			self.meshes.insert(id, c.mesh.clone());
 			self.decoded.insert(id, Arc::new(c));
 			self.ram_built.insert(*key, ptr);
-			if std::env::var_os("RAC2_CRTCLOG").is_some() {
+			static ENV_CRTCLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+			if *ENV_CRTCLOG.get_or_init(|| std::env::var_os("RAC2_CRTCLOG").is_some()) {
 				eprintln!("ram class {key:#x} built: {} faces ({} screen-spot TEX0s dropped)", self.meshes[key].faces.len(), scr.iter().filter(|&&s| s).count());
 				for &t in &rc.1 {
 					eprintln!("  TEX0 {t:016x} screen spot {} uploaded lately {:?}", screen_spot(t), crate::gsfull::texreq::uploaded_lately(t));
@@ -423,7 +426,8 @@ impl Classes {
 		if SCREEN_FROM_PICTURE {
 			changed.extend(self.refresh_screen_textures());
 		}
-		if std::env::var_os("RAC2_TEXLOG").is_some() {
+		static ENV_TEXLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+		if *ENV_TEXLOG.get_or_init(|| std::env::var_os("RAC2_TEXLOG").is_some()) {
 			static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 			if CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 1000 == 0 {
 				eprintln!("rac2: texture store: {} GS keys, {} textures, {} prop slots, {} changed now", self.ram_tex.len(), self.tex.len(), self.slots.len(), changed.len());

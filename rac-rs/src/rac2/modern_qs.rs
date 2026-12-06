@@ -406,7 +406,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if crate::modern_tabs::want_back(TAB) {
 		g.walk = QWalk { req: Req { back: true, ..Req::default() }, ..QWalk::default() };
 	}
-	let mut out = b;
+	let mut out = crate::modern_screen::circle_back(b); // [b85 N] rac-rs2#22
 	if g.walk.busy() {
 		// [PC] nav lane: a press held last field is no new edge (a new request mid-pulse): wait one field.
 		let w = if g.walk.phase == 0 && g.last & MENU_BTNS != 0 { 0 } else { g.walk.step(&f) };

@@ -18,7 +18,7 @@
 //!   0x1b23 Wupash Nebula (25), 0x1b22 Jamming Array (26).
 use crate::modern_open;
 pub use text_ids::{tid, untid};
-use rac_engine::input::binds::{BIT, CIRCLE, CROSS, DPAD, TRIANGLE};
+use rac_engine::input::binds::{BIT, CIRCLE, CROSS, DPAD, L1, R1, TRIANGLE};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::Mutex;
 
@@ -174,6 +174,9 @@ pub struct Texts {
 	anchor: u32,
 	/// The language byte the table was chosen for.
 	lang: u8,
+	/// [b103 M2] The level key when found and the hash of sampled records + strings (`modern_text_check`): `still` needs both.
+	key: u32,
+	print: u64,
 }
 
 fn rec_ok(ram: &[u8], a: u32) -> bool {
@@ -201,10 +204,21 @@ impl Texts {
 		FINDER.with(|f| f.borrow_mut().find(ram))
 	}
 
-	/// The anchors in address order, up to `want` of them: the scan stops at the want-th.
+	/// The anchors of intact tables in address order, up to `want` of them: the scan stops at the want-th. [b103 M2] A table whose
+	/// strings are not intact (a dead table left over a level change) is skipped. [b103 K2] (review M1) There is no fallback to such a
+	/// table any more: no intact table = no table (the pause root shows retail's classic page, as before build 103 when none was found).
 	fn scan(ram: &[u8], want: usize) -> Vec<u32> {
 		let top = (ram.len() as u32).min(0x200_0000).saturating_sub(32);
-		(0x10_0000..top).step_by(4).filter(|&a| Texts::anchor_ok(ram, a)).take(want).collect()
+		let mut live = Vec::new();
+		for a in (0x10_0000..top).step_by(4).filter(|&a| Texts::anchor_ok(ram, a)) {
+			if Texts::around(ram, a, 0).intact(ram) {
+				live.push(a);
+				if live.len() >= want {
+					break;
+				}
+			}
+		}
+		live
 	}
 
 	/// The table around `anchor`, for the language `lang`.
@@ -216,12 +230,24 @@ impl Texts {
 		while rec_ok(ram, e + 16) {
 			e += 16;
 		}
-		Texts { start: s, n: (e - s) / 16 + 1, anchor, lang }
+		let n = (e - s) / 16 + 1;
+		let (key, print) = (text_check::level_key_now(ram), text_check::print(ram, s, n, anchor));
+		Texts { start: s, n, anchor, lang, key, print }
 	}
 
-	/// [b50 V4] Still the table of the current language word (a language change at the title moves the column).
+	/// [b103 M2] Whether this table's sampled strings have the packed shape of a live table (`modern_text_check::intact`).
+	fn intact(&self, ram: &[u8]) -> bool {
+		text_check::intact(ram, self.start, self.n, self.anchor)
+	}
+
+	/// [b50 V4] Still the table of the current language word (a language change at the title moves the column). [b103 M2] And of
+	/// the same level key, with the sampled records and strings unchanged since the find (R42 / R48: a dead table whose anchor
+	/// records survived a level change while its strings were overwritten).
 	pub fn still(&self, ram: &[u8]) -> bool {
-		Texts::anchor_ok(ram, self.anchor) && lang_of(ram) == self.lang
+		Texts::anchor_ok(ram, self.anchor)
+			&& lang_of(ram) == self.lang
+			&& text_check::level_key_now(ram) == self.key
+			&& text_check::print(ram, self.start, self.n, self.anchor) == self.print
 	}
 
 	/// The text of `id` (None: no record).
@@ -248,45 +274,59 @@ pub struct Finder {
 	/// Anchors of the last scan, in address order; `complete` = the scan ran to the end of RAM (no more exist).
 	anchors: Vec<u32>,
 	complete: bool,
-	/// (language, level, title state, manager) of the last scan that found nothing, and the calls answered from it since.
+	/// (language, level key, title state, manager) of the last scan that found no intact table, the field of that scan and the
+	/// fields it is trusted for (`wait`: [b103 K2] doubles per repeated miss of the same key, `MISS_FIELDS`..`MISS_FIELDS_MAX`).
 	miss: Option<[u32; 4]>,
-	skipped: u32,
+	miss_at: u64,
+	wait: u64,
 	/// Full-RAM scans made (tests).
 	pub scans: u32,
 }
 
-/// Calls answered from a remembered miss before the RAM is scanned again anyway (a table can appear without any key changing).
-const MISS_RECHECK: u32 = 300;
+/// [b103 M2] (R42) Fields after which a remembered miss is scanned again under the same key. A debug warp clears the old table and
+/// the new level's table arrives later under the SAME key [C b103/M/dumps_w1, warp 19 -> 20: no table at fields 140..600, level
+/// 20's at 800; the pause stayed classic at 1300 / 1600 on rc2_b102_1.exe while its texts were all in RAM].
+pub const MISS_FIELDS: u64 = 30;
+/// [b103 K2] (review M1) The longest wait between two scans of one unchanged key: each further miss doubles the wait up to this, so
+/// a key with no intact table for good (a layout the rule does not judge) costs one full-RAM scan per ~4 s with a page up, not per
+/// 0.5 s. A level-key / language / menu change scans at once.
+pub const MISS_FIELDS_MAX: u64 = 240;
 
 impl Finder {
 	fn key(ram: &[u8]) -> [u32; 4] {
-		[lang_of(ram) as u32, rd(ram, crate::disc_usa::va(LEVEL)), rd(ram, title_state_addr(ram)), manager_word(ram)]
+		[lang_of(ram) as u32, text_check::level_key_now(ram), rd(ram, title_state_addr(ram)), manager_word(ram)]
 	}
 
 	pub fn find(&mut self, ram: &[u8]) -> Option<Texts> {
+		self.find_at(ram, ee_oracle::cold::FIELD.load(Ordering::Relaxed))
+	}
+
+	/// `find` at game field `field`.
+	pub fn find_at(&mut self, ram: &[u8], field: u64) -> Option<Texts> {
 		let lang = lang_of(ram);
 		let col = Texts::column(lang);
-		// The known place first: every anchor of the last scan must still be one.
+		// The known place first: every anchor of the last scan must still be one, and [b103 M2] the chosen table intact.
 		if !self.anchors.is_empty() && self.anchors.iter().all(|&a| Texts::anchor_ok(ram, a)) && (self.complete || self.anchors.len() > col) {
-			let a = *self.anchors.get(col).unwrap_or(&self.anchors[0]);
-			return Some(Texts::around(ram, a, lang));
+			let t = Texts::around(ram, *self.anchors.get(col).unwrap_or(&self.anchors[0]), lang);
+			if t.intact(ram) {
+				return Some(t);
+			}
 		}
 		let key = Finder::key(ram);
-		if self.miss == Some(key) && self.skipped < MISS_RECHECK {
-			self.skipped += 1;
+		if self.miss == Some(key) && field.wrapping_sub(self.miss_at) < self.wait {
 			return None;
 		}
 		self.scans += 1;
 		self.anchors = Texts::scan(ram, col + 1);
 		self.complete = self.anchors.len() < col + 1;
-		self.skipped = 0;
 		if self.anchors.is_empty() {
+			self.wait = if self.miss == Some(key) { (self.wait * 2).clamp(MISS_FIELDS, MISS_FIELDS_MAX) } else { MISS_FIELDS };
 			self.miss = Some(key);
+			self.miss_at = field;
 			return None;
 		}
 		self.miss = None;
-		let a = *self.anchors.get(col).unwrap_or(&self.anchors[0]);
-		Some(Texts::around(ram, a, lang))
+		Some(Texts::around(ram, *self.anchors.get(col).unwrap_or(&self.anchors[0]), lang))
 	}
 }
 
@@ -428,6 +468,29 @@ pub fn extra_step(sel: bool, cur: usize, rows: usize, avail: bool, new: u16) -> 
 		(false, false, 0)
 	} else {
 		(true, false, 0)
+	}
+}
+
+/// [b85 N] L1 / R1 as Left / Right (the pause root's tab walk).
+pub fn shoulders_as_dpad(b: u16) -> u16 {
+	let mut o = b & !(BIT[L1] | BIT[R1]);
+	if b & BIT[L1] != 0 {
+		o |= LEFT;
+	}
+	if b & BIT[R1] != 0 {
+		o |= RIGHT;
+	}
+	o
+}
+
+/// [b85 N] rac-rs2#22 ("B and Y act inconsistently"): retail's lists back out with Triangle only, the PC pages with Circle. With the
+/// controller in use (a mouse click is the game's Circle in the keyboard table, so never with the keyboard) Circle on a modern
+/// sub page is Triangle: one Back button everywhere.
+pub fn circle_back(b: u16) -> u16 {
+	if b & BIT[CIRCLE] != 0 && !crate::pc_prompts::keyboard_in_use() {
+		(b & !BIT[CIRCLE]) | BIT[TRIANGLE]
+	} else {
+		b
 	}
 }
 
@@ -616,9 +679,16 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	// [PC] nav lane: a tab clicked on a sub page (modern_tabs.rs): the root cursor written to it and Cross, in one field.
 	if f.kind == Kind::Pause && !g.drive.busy() {
 		if let Some(tab) = crate::modern_tabs::take_root() {
-			g.drive = Drive { target: Some(tab), confirm: true, at: cursor_at(ram, f.kind), direct: true, ..Drive::default() };
+			if tab >= PAUSE_IDS.len() {
+				crate::modern_tabs::cancel(); // [b85 N] the extra Achievements tab clicked on a sub page: open the list at the root
+				crate::ach::open();
+			} else {
+				g.drive = Drive { target: Some(tab), confirm: true, at: cursor_at(ram, f.kind), direct: true, ..Drive::default() };
+			}
 		}
 	}
+	// [b85 N] rac-rs2#22: L1 / R1 walk the pause root's tabs like Left / Right (retail's root ignores them).
+	let (b, new) = if f.kind == Kind::Pause { (shoulders_as_dpad(b), shoulders_as_dpad(new)) } else { (b, new) };
 	// [b58 M4] The extra Achievements tab under the pause root's seven rows is reached with the arrows too.
 	let b = if f.kind == Kind::Pause && !g.drive.busy() {
 		let (sel, open, mask) = extra_step(EXTRA_SEL.load(Ordering::Relaxed), f.cur, f.rows.len(), rac_engine::achievements::available(), new);
@@ -668,6 +738,10 @@ fn cursor_at(ram: &[u8], kind: Kind) -> u32 {
 /// [b71 M] PAL text ids -> the disc that runs.
 #[path = "modern_text_ids.rs"]
 pub mod text_ids;
+
+/// [b103 M2] Is a cached text table still the live one.
+#[path = "modern_text_check.rs"]
+mod text_check;
 
 #[cfg(test)]
 #[path = "modern_screen_tests.rs"]

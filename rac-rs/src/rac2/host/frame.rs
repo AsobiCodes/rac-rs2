@@ -106,6 +106,8 @@ impl Stage {
 		self.water.field(g, blended, scene.field, held);
 		super::framelog::sub(5);
 		crate::veg::field(g, self.coll.as_deref(), scene); // [PC] the plants bend away from Ratchet and the drawn mobies
+		g.ground_field(scene.hero_group.first().map(|h| [h[0], h[1], h[2]]), scene.field); // [PC] snow/sand prints (engine viewer/groundfx)
+		crate::ground_src::game_field(g, scene); // [b88 D3b] snow / sand sources: craters, walkers, melt
 		super::framelog::sub(6);
 		Some(cam)
 	}
@@ -282,7 +284,8 @@ impl App {
 		self.stage.world_step(g, new_world, self.shots.is_some());
 		drop(pk);
 		let pk = rac_engine::viewer::profile::span("pk_view"); // [b55 N2]
-		let newest = self.shared.view.lock().unwrap().clone();
+		let newest = std::sync::Arc::clone(&self.shared.view.lock().unwrap()); // [b104 FR RV5-F2] pointer copy under the lock
+		let newest = std::sync::Arc::unwrap_or_clone(newest);
 		let game_field = newest.field;
 		super::framelog::note_field(game_field); if rac_engine::diag::on() { crate::diag_facts::publish(&newest); } // [b50 V9] steps per second + the RAC_DIAG facts
 		drop(pk);
@@ -353,6 +356,7 @@ impl App {
 		// [PC] The effect layers between the two newest fields at the smoothed camera's time (ov_blend.rs).
 		crate::fx_movers::note(&scene); // [b45 P7] the hero and the movers for the water rings and wakes
 		self.ov_layers.redraw(g, if ok { self.smooth.blended() } else { None }, cam.as_ref());
+		g.fire_ground(if ok { self.stage.coll.as_deref() } else { None }); // [b103 F] R57: this redraw's explosions leave their ground fire (engine firefx_blast.rs `land`; R&C1 frame_upload.rs)
 		water_only(g, cam.as_ref());
 		super::framelog::layers_done(); // [b50 V9] profiler phase "post" = the effect layers
 		// [PC] The Enhanced passes (Lighting Enhanced, ambient occlusion, global illumination) run only over the world the engine
@@ -408,7 +412,7 @@ impl App {
 	fn take_picture(&mut self) -> Option<bool> {
 		let g = self.gpu.as_mut()?;
 		let _pk = rac_engine::viewer::profile::span("pk_take"); // [b55 N2]
-		let f = {
+		let mut f = {
 			let _s = rac_engine::viewer::profile::span("pk_slot"); // [b56 P2] the slot lock shared with the GS thread
 			self.gs.take()?
 		};
@@ -424,7 +428,7 @@ impl App {
 		} else {
 			crate::hud_layout::note_still(f.field); // [b64 M2] a kept cut is bounded by fields, also on a still picture
 		}
-		self.ov_hold.show(g, &f);
+		self.ov_hold.show(g, &mut f); // [b108 F2] may take the sharp HUD's texels
 		self.ov_overlay = f.overlay;
 		// A field the game draws no world in (a minigame over a black clear): the native draw leaves the level out (engine viewer/no_world.rs).
 		rac_engine::viewer::no_world::set(f.no_world);
@@ -434,7 +438,6 @@ impl App {
 			self.ov_view = self.shared.views.lock().unwrap().of_picture(f.field);
 		}
 		let no_world = f.no_world;
-		let mut f = f;
 		self.layers_new = Some((f.overlay, f.frozen, f.field, std::mem::take(&mut f.layers)));
 		let _s = rac_engine::viewer::profile::span("pk_drop"); // [b56 P2]
 		ov_drop::later(f);

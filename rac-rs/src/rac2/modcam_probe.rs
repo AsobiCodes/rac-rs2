@@ -378,6 +378,15 @@ impl Wall {
 
 	/// Snapshots the restore set; false (nothing to restore) when the result block or the stack window is outside `ram`.
 	pub fn save(&mut self, ram: &[u8], spr: &[u8], hw: &[u8], p: &Plan) -> bool {
+		let ok = self.save_ram(ram, p);
+		if ok {
+			self.save_spr_hw(spr, hw);
+		}
+		ok
+	}
+
+	/// The RAM part of `save` (result block, stack window, key / slot buffers, moby stamps); false = nothing saved.
+	pub fn save_ram(&mut self, ram: &[u8], p: &Plan) -> bool {
 		let r = (p.res & 0x01ff_ffff) as usize;
 		let st = (p.stack & 0x01ff_ffff) as usize;
 		if r.checked_add(p.span).is_none_or(|e| e > ram.len()) || st + p.stack_len > ram.len() {
@@ -391,11 +400,15 @@ impl Wall {
 		grab(&mut self.slot, &mut self.slot_at, ram, slot, SLOT_BYTES);
 		self.stamps.clear();
 		self.stamps.extend(self.mobys.iter().filter_map(|m| Some((*m, rd32(ram, *m as usize + MOBY_STAMP)?, *ram.get(*m as usize + MOBY_TOUCH)?))));
+		true
+	}
+
+	/// The scratchpad and hardware-page part of `save` (16 KB + 64 KB).
+	pub fn save_spr_hw(&mut self, spr: &[u8], hw: &[u8]) {
 		self.spr.clear();
 		self.spr.extend_from_slice(spr);
 		self.hw.clear();
 		self.hw.extend_from_slice(hw);
-		true
 	}
 
 	/// Writes the snapshot back.
@@ -617,6 +630,13 @@ pub struct RetailProbe<'a> {
 	pub rides: u32,
 	/// The moby (RAM address, 0 = terrain) and its class id (+0xaa) of every final hit of this probe, for the log (first 8).
 	pub hit_mobys: Vec<(u32, u16)>,
+	/// [b87 S] The last final hit was hard (terrain, or a moby whose result word res+0x1c is > 0 = a triangle mesh [C b88: read in the retail segment test, 0x2dfb70 / 0x2df340 and the sign test at 0x2dfc78; a trace of a Shoulder aim shows +0x107f for two mobys' triangles and a negative address (0xfec49790) for a primitive]): the Shoulder lead probes count only those (`modcam_shoulder_side`).
+	last_hard: bool,
+	/// [b106 FPS2, review b104 RV5b-F3] The wall's SPR / hw copies equal the live scratchpad and hardware page: set by the restore at
+	/// the end of each `cast_once` (it copies them back whole). The probe holds the only `&mut Cpu` and runs guest code only inside
+	/// `cast_once` (between `save` and `restore`), so nothing changes either block between two tests and the next test skips their
+	/// 80 KB copy. False for a new probe (the game ran since the last one).
+	spr_hw_held: bool,
 }
 
 /// The two words before the finder's entry that retail's callers run (`jal entry-8`): `pcpyld` and `lqc2 vf28, 0(a0)`, the START
@@ -639,7 +659,7 @@ impl<'a> RetailProbe<'a> {
 		}
 		let hero = wall.collect_mobys(&c.mem.ram, table)?;
 		wall.markers = if crate::modcam_marker::enabled() { crate::modcam_marker::find(&c.mem.ram, &wall.mobys) } else { Vec::new() };
-		Some(RetailProbe { c, seg, wall, hero, unit: 1.0, mask: CAM_MASK, calls: 0, hits: 0, rides: 0, hit_mobys: Vec::new() })
+		Some(RetailProbe { c, seg, wall, hero, unit: 1.0, mask: CAM_MASK, calls: 0, hits: 0, rides: 0, hit_mobys: Vec::new(), last_hard: true, spr_hw_held: false })
 	}
 
 	/// The moby the tests ignore is the character the player controls (`modcam_who`; Clank in his sections) instead of the table's
@@ -653,8 +673,9 @@ impl<'a> RetailProbe<'a> {
 
 	/// One run of the segment test; `skip` = mobys it must not test: their stamp (+0xa0) is set to the id this query will use, and the
 	/// test skips a moby whose stamp equals the id (the broadphase already saw it) [I from R&C1 stamps.rs; the run proves it]. The
-	/// contact (None = no hit) and the moby it says it hit (res+0x18, 0 = terrain); None = could not run.
-	fn cast_once(&mut self, a: V3, b: V3, skip: &[u32]) -> Option<(Option<V3>, u32)> {
+	/// contact (None = no hit), the moby it says it hit (res+0x18, 0 = terrain) and the word after it (res+0x1c, > 0 = a moby's triangle
+	/// mesh [C b88: the retail test stores 0x20 - the primitive address (< 0) for a primitive hit and the surface word + 0x1000 (> 0) for a triangle]); None = could not run.
+	fn cast_once(&mut self, a: V3, b: V3, skip: &[u32]) -> Option<(Option<V3>, u32, i32)> {
 		let u = self.unit;
 		let (a, b) = (a.map(|x| x * u), b.map(|x| x * u));
 		if a.iter().chain(&b).any(|x| !x.is_finite()) {
@@ -664,8 +685,11 @@ impl<'a> RetailProbe<'a> {
 		let (buf, stack) = stack_plan(sp, self.c.mem.ram.len())?;
 		let plan = Plan { res: self.seg.res, span: self.seg.span(), stack, stack_len: (STACK_BELOW + STACK_ABOVE) as usize };
 		let regs = Regs::save(self.c);
-		if !self.wall.save(&self.c.mem.ram, &self.c.mem.spr, &self.c.mem.hw, &plan) {
+		if !self.wall.save_ram(&self.c.mem.ram, &plan) {
 			return None;
+		}
+		if !self.spr_hw_held {
+			self.wall.save_spr_hw(&self.c.mem.spr, &self.c.mem.hw);
 		}
 		self.wall.save_vu0(&self.c.mem.vu0d);
 		self.wall.save_vu0m(&self.c.mem.vu0m);
@@ -699,11 +723,13 @@ impl<'a> RetailProbe<'a> {
 		let f = |k: usize| f32::from_le_bytes(self.c.mem.ram[p + k * 4..p + k * 4 + 4].try_into().unwrap());
 		let contact = [f(0), f(1), f(2)];
 		let moby = u32::from_le_bytes(self.c.mem.ram[p - 8..p - 4].try_into().unwrap()) & 0x01ff_ffff;
+		let kind = i32::from_le_bytes(self.c.mem.ram[p - 4..p].try_into().unwrap()); // [b87 S] res+0x1c, read before the restore
 		if trace_on() && self.calls < 40 {
 			self.trace(a, b, hit);
 		}
 		let wrote = self.wall.diag.on.then(|| self.wall.diag.wrote(self.c));
 		self.wall.restore(&mut self.c.mem.ram, &mut self.c.mem.spr, &mut self.c.mem.hw);
+		self.spr_hw_held = true;
 		self.wall.restore_vu0(&mut self.c.mem.vu0d);
 		if self.wall.restore_vu0m(&mut self.c.mem.vu0m) {
 			self.c.mem.vu0m_changed();
@@ -723,7 +749,7 @@ impl<'a> RetailProbe<'a> {
 			self.wall.diag.end(self.c, a, b, hit.then_some(contact), &w);
 		}
 		self.calls += 1;
-		Some(((hit && contact.iter().all(|x| x.is_finite())).then(|| contact.map(|x| x / u)), moby))
+		Some(((hit && contact.iter().all(|x| x.is_finite())).then(|| contact.map(|x| x / u)), moby, kind))
 	}
 
 	/// The camera's hidden helper moby rides on the eye (R&C1: class 1007, `cam_pulse.md`): a boom test that sees it pulls in, it
@@ -733,9 +759,9 @@ impl<'a> RetailProbe<'a> {
 	/// address; R&C2's slot is known now (`modcam_marker.rs`: `basis - 0x465c`, 26/26 dumps) and that helper is hidden from the test, so this distance rule is only a fallback for other riders (a hoverboard or gadget sitting on the eye).
 	fn cast(&mut self, a: V3, b: V3) -> Option<V3> {
 		let mut skip: Vec<u32> = Vec::new();
-		let (mut out, mut last) = (None, 0);
-		while let Some((p, moby)) = self.cast_once(a, b, &skip) {
-			(out, last) = (p, moby);
+		let (mut out, mut last, mut kind) = (None, 0, 0);
+		while let Some((p, moby, k)) = self.cast_once(a, b, &skip) {
+			(out, last, kind) = (p, moby, k);
 			if p.is_none() || skip.len() as u32 >= RIDES || !self.skippable(moby, b) {
 				break;
 			}
@@ -743,6 +769,7 @@ impl<'a> RetailProbe<'a> {
 			skip.push(moby);
 		}
 		self.hits += u32::from(out.is_some());
+		self.last_hard = last == 0 || kind > 0;
 		if out.is_some() && self.hit_mobys.len() < 8 {
 			let class = self.c.mem.ram.get(last as usize + 0xaa..last as usize + 0xac).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
 			self.hit_mobys.push((last, class));
@@ -801,5 +828,11 @@ fn trace_on() -> bool {
 impl Probe for RetailProbe<'_> {
 	fn seg(&mut self, a: V3, b: V3) -> Option<V3> {
 		self.cast(a, b)
+	}
+
+	/// [b87 S] The Shoulder side probes: the contact and whether it is hard (`last_hard`).
+	fn seg_hard(&mut self, a: V3, b: V3) -> Option<(V3, bool)> {
+		let h = self.cast(a, b)?;
+		Some((h, self.last_hard))
 	}
 }

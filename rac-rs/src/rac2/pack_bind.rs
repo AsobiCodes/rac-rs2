@@ -28,6 +28,7 @@ pub static RAC2: Pack = Pack {
 	metal_subdued_classes: &[],
 	// Fire, Smoke and weapon lights on the effect pool's sprites (rac2/fx_rows.rs, host/ov_fire.rs).
 	smoke: crate::fx_rows::SMOKE,
+	ground: crate::ground_table::ROWS,
 	smoke_quads: |_| &[],
 	shot_lights: crate::fx_rows::SHOTS,
 	fire_rows: crate::fx_rows::fire_rows,

@@ -1,7 +1,7 @@
 //! [b60 R] The Camera tab's "Reticle aiming" row (section Aiming, after Strafe aiming; ledger R16): On (default) = while RMB / R2 is
 //! held the covered weapons shoot through the circle at the screen centre (`aim_shot`, `aim_hero`), Off = retail's own strafe aim.
 //! Saved as `reticle=on|off` in pc_options.txt (no key = On). It acts only with the Modern camera (Camera Static or Smooth:
-//! `aim_shot::active` reads `modcam_ui::modern`) and Strafe aiming Raised: otherwise the row is greyed out (keeps its value) and its note says why. `RAC2_AIM` (0 / 1) still overrides it for tests.
+//! `aim_shot::active` reads `modcam_ui::modern`) and Strafe aiming Raised or Shoulder: otherwise the row is greyed out (keeps its value) and its note says why. `RAC2_AIM` (0 / 1) still overrides it for tests.
 use crate::modern_rows::{row, NO, TOG};
 use rac_engine::pcopts::PcOptions;
 use rac_engine::ui::{Cost, UiRow, T5};
@@ -12,11 +12,11 @@ pub const ID: &str = "aim_reticle";
 pub const KEY: &str = "reticle";
 
 const NOTE: T5 = [
-	"Works with Camera Static or Smooth and Strafe aiming Raised",
-	"Fonctionne avec Cam\u{e9}ra Fixe ou Fluide et Vis\u{e9}e en d\u{e9}placement Sur\u{e9}lev\u{e9}e",
-	"Wirkt mit Kamera Statisch oder Sanft und Zielen beim Strafen Erh\u{f6}ht",
-	"Funciona con C\u{e1}mara Est\u{e1}tica o Suave y Apuntar al desplazarse Elevada",
-	"Funziona con Telecamera Statica o Fluida e Mira in movimento Rialzata",
+	"Works with Camera Static or Smooth and Strafe aiming Raised or Shoulder",
+	"Fonctionne avec Cam\u{e9}ra Fixe ou Fluide et Vis\u{e9}e en d\u{e9}placement Sur\u{e9}lev\u{e9}e ou \u{c9}paule",
+	"Wirkt mit Kamera Statisch oder Sanft und Zielen beim Strafen Erh\u{f6}ht oder Schulter",
+	"Funciona con C\u{e1}mara Est\u{e1}tica o Suave y Apuntar al desplazarse Elevada u Hombro",
+	"Funziona con Telecamera Statica o Fluida e Mira in movimento Rialzata o Spalla",
 ];
 
 /// Listed in `modern_rows_input::AIMING` after Strafe aiming.
@@ -45,7 +45,7 @@ pub fn option_on(o: &PcOptions) -> bool {
 	!o.extra_get(KEY).is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false"))
 }
 
-/// The row has an effect: the Modern camera (Static or Smooth) and Strafe aiming Raised.
+/// The row has an effect: the Modern camera (Static or Smooth) and Strafe aiming Raised or Shoulder (both keep `strafe=on`).
 pub fn live(o: &PcOptions) -> bool {
 	o.camera_modern() && o.strafe_on()
 }
@@ -87,8 +87,12 @@ mod tests {
 	fn aim_row_is_live_only_with_the_modern_camera_and_raised_strafe() {
 		let mut o = PcOptions::default();
 		o.strafe = Some(false);
-		assert!(!live(&o), "Steady: greyed");
+		assert!(!live(&o), "Off: greyed");
 		o.strafe = Some(true);
 		assert_eq!(live(&o), o.camera_modern());
+		// [b87 S] Shoulder keeps strafe=on: live like Raised.
+		assert!(crate::modern_rows_input::apply(&mut o, "strafe", 1) && crate::modcam_shoulder_side::from_opts(&o));
+		assert_eq!(live(&o), o.camera_modern(), "Shoulder: live as Raised");
+		assert!(crate::modern_rows_input::apply(&mut o, "strafe", 2) && !live(&o), "Off: greyed");
 	}
 }

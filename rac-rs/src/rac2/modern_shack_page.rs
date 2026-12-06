@@ -351,6 +351,9 @@ pub fn build(f: &Facts, m: &dyn TextMeasure) -> Option<Built> {
 		return None;
 	}
 	let sel = if s.prompt() { s.cur } else { f.focus.unwrap_or(s.cur) }.min(s.entries.len() - 1);
+	if rac_engine::ui::skin::v2() {
+		return Some(v2::build(f, m, sel)); // Modern 2.0 (build 100): modern2_shack.rs
+	}
 	let mut b = Built { prompt: s.prompt(), sel, count: s.entries.len(), ..Built::default() };
 	header(&mut b.prims, f, m);
 	let h = hole();
@@ -363,6 +366,12 @@ pub fn build(f: &Facts, m: &dyn TextMeasure) -> Option<Built> {
 	}
 	Some(b)
 }
+
+#[path = "modern2_shack.rs"]
+mod v2;
+#[cfg(test)]
+#[path = "modern2_shack_tests.rs"]
+mod v2_tests;
 
 #[cfg(test)]
 mod tests {

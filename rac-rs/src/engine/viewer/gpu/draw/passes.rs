@@ -66,7 +66,7 @@ impl Gpu {
 		self.fls_sets(&rows, (maps, post_on && gfx.shadows), gi_level); // [PC] lane dlit2-9: the pipelines with / without the fire-shadow lookup (metalpipe.rs)
 		drop(sp_pre);
 		{
-			let sp_lvl = super::profile::span("e_level");
+			let sp_lvl = super::profile::span("e_level"); self.ground_prepare(enc, scene); // [PC] Snow & sand: tile pool, decay, stamps, clear map, crater rows (groundfx/prepare.rs)
 			let mut pass = self.begin_level_pass(enc, scene, self.upscale.scene_view().unwrap_or(view), (post_on, part_on, water_on, rs || self.upscale.active() || grade)); // [PC] grade: Classic Brightness / Contrast keep the level picture (grade_pass.rs) // [PC] RAC_UPSCALE: a render-size resolve target
 			pass.set_bind_group(0, &self.ubind, &[]); super::levelstats::open(&mut pass, self.msaa.texture().width(), self.msaa.texture().height()); // [probe] RAC_LEVEL_STATS (levelstats.rs): the pass's own (render) size
 			// BRIDGE-35: while the arrival warp plays only its ship batch is drawn.
@@ -78,7 +78,7 @@ impl Gpu {
 			self.pass_world(&mut pass, scene, warp, dc, db, water_on, wrec);
 			self.pass_oceans(&mut pass, scene, warp, water_on, wrec);
 			self.pass_world_quads(&mut pass, cam, warp, water_on, wrec, river, river_groups, strips_water, strip_flows);
-			self.pass_art(&mut pass, warp); // [PC] the pack's world art (R&C1: the Ko-fi drawings on the garage wall, kofi.rs; draw/pass_art.rs); R&C2's replace-blend layers draw in pass_world (layer_fx.rs)
+			self.pass_art(&mut pass, warp); self.pass_ground(&mut pass, scene, cam, u, warp); // [PC] Snow & sand (groundfx/gpu.rs) // [PC] the pack's world art (R&C1: the Ko-fi drawings on the garage wall, kofi.rs; draw/pass_art.rs); R&C2's replace-blend layers draw in pass_world (layer_fx.rs)
 			self.pass_shop_models(&mut pass, scene, cam, eye, aspect, wfar, warp); super::levelstats::close(&mut pass); // [probe] RAC_LEVEL_STATS (levelstats.rs)
 			drop(sp_lvl);
 			let sp_part = super::profile::span("e_part");
@@ -128,8 +128,8 @@ impl Gpu {
 					covered = true;
 				}
 			}
-			let fire_env = super::firefx::FireEnv { device: &self.device, queue: &self.queue, pipeline: &self.pipeline, partfx: &self.partfx, format: self.config.format, depth_format: self.depth_format, view_proj: u.view_proj };
-			self.firefx.draw(&mut pass, &fire_env, cam); // [PC] Fire (firefx.rs)
+			Self::particle_scratch_back(all, lall, runs); // [b107 RVY1-S4] kept for the next frame (pass_particles.rs)
+			self.firefx.draw(&mut pass, &super::firefx::FireEnv { device: &self.device, queue: &self.queue, pipeline: &self.pipeline, partfx: &self.partfx, format: self.config.format, depth_format: self.depth_format, view_proj: u.view_proj }, cam); // [PC] Fire (firefx.rs)
 			self.pass_pool_lines(&mut pass, warp, part_on || covered);
 			drop(sp_part);
 			let sp_post = super::profile::span("e_post");

@@ -48,6 +48,25 @@ pub fn offer(id: &'static str, v: i32, on: bool) {
 	ANY_WITHDRAWN.store(!w.is_empty(), Ordering::Relaxed);
 }
 
+/// (row id, probe) of every row whose value the engine can answer "what really runs" for (J4: the Upscaler row; a chosen upscaler
+/// the driver refused at run time is Off in the picture while the row still holds the choice).
+static RUNNING: Mutex<Vec<(&'static str, fn() -> Option<i32>)>> = Mutex::new(Vec::new());
+
+/// Row `id` has a probe that answers what really runs (None: the row's own value is what runs). Once per row.
+pub fn probe_running(id: &'static str, f: fn() -> Option<i32>) {
+	let mut p = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+	if !p.iter().any(|e| e.0 == id) {
+		p.push((id, f));
+	}
+}
+
+/// What really runs for row `id` when it differs from the row's value (None: the row's value). The dead-row rules read this
+/// (`Dead.by`), so a row that is only dead under a running upscaler stays live while the upscaler is refused.
+pub fn running(id: &str) -> Option<i32> {
+	let f = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|e| e.0 == id).map(|e| e.1)?;
+	f()
+}
+
 /// Row `id`'s note reads `note` from now on (None: its static note again; fgen choice.rs: "Not supported on this graphics card").
 pub fn set_note(id: &'static str, note: Option<&'static super::T5>) {
 	let mut n = NOTES.lock().unwrap_or_else(|e| e.into_inner());

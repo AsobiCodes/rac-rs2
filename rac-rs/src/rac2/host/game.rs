@@ -86,10 +86,24 @@ fn field_pad(ram: &mut [u8], ctl: &mut crate::pc_input::Ctl, field: u64, live: b
 		let _ = ctl.field(ram, field, live, b, s);
 		return (b, s);
 	}
+	// [b80 R m6] Buttons held when a mod's screen closes (Circle / Triangle / R3 = its close keys) stay out of the PC filters until let
+	// go: their memory (previous pad, held-across-switch) is from before the screen, so a held button would read as a fresh press.
+	static PAD_LATCH: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+	let screen = crate::omni_input::screen_held();
+	let mut latch = PAD_LATCH.load(std::sync::atomic::Ordering::Relaxed);
+	let b = crate::omni_input::pad_latch(&mut latch, screen, b);
+	PAD_LATCH.store(latch, std::sync::atomic::Ordering::Relaxed);
+	if screen {
+		// [b79] A script mod's own screen is up (omni_input.rs `screen_held`): the controller goes to the mod as it is, without the PC
+		// menu filters (they ate Circle on the pause root and turned Left / Right into Up / Down); the mod neutralises it for the game.
+		let (b, s) = crate::pc_freecam::filter(b, s);
+		return crate::pc_devtools::filter(b, s);
+	}
 	let (b, s) = modern_filters(ram, b, s);
 	crate::modern_jump::apply(ram); // [PC] nav lane: the mouse's cursor writes, only while a request is pending (modern_jump.rs)
 	// [PC] The mouse in retail menus, the Quick Select wheel and ship fights (pc_input.rs); pad bits / stick bytes only.
 	let (b, s) = ctl.field(ram, field, live, b, s);
+	crate::modern_jump::apply_writes(ram); // [b102 review M1] a cursor write queued inside `ctl` (Classic vendor jump) lands this field
 	// [PC] A neutral pad while the free camera flies (pc_freecam.rs).
 	let (b, s) = crate::pc_freecam::filter(b, s);
 	crate::pc_devtools::filter(b, s) // [PC] neutral while Debug mode's planet list is open
@@ -112,9 +126,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 	// or a lockstep run: the game runs silent.
 	crate::mods_omni::init(&mut m.cpu); // [b56 Q5] script mods (omni loader): nothing happens without a mod folder
 	let mut audio = if r.lockstep || std::env::var_os("RAC2_NOSOUND").is_some() { None } else { rac_engine::audio::Audio::new() };
-	if audio.is_some() {
-		m.record_sound();
-	}
+	if audio.is_some() { m.record_sound(); }
 	// Lockstep: Aranos's world (the loader's first job) is in before the first field.
 	if r.lockstep && !shared.loaded.wait(|l| l >= 1, &shared.quit) {
 		return;
@@ -164,7 +176,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		crate::ramdump::set_field(field);
 		crate::movie_overlay::gate_front(&mut m.cpu); // [b58 Q] the host stub at 0x350f90 only while the front-end copy is there
 		crate::pc_debug::pre_field(&mut m, field);
-		crate::pc_prompts::begin_field(&mut m.cpu.mem, field as u32, live); // [PC] the prompts' device of this field (pc_prompts.rs)
+		crate::pc_prompts::begin_field(&mut m.cpu.mem, field as u32, live); crate::crater_coll::field(&mut m.cpu.mem.ram, field as u32); // [PC] the prompts' device of this field (pc_prompts.rs); [b88 D4] sand-crater collision (crater_coll.rs; one line: game() is at the 150-line limit)
 		crate::modern_vendor_hand::rec_sync(); // [PC] Buy all pending: to pc.bin, or as recorded in a replay (pc_rec.rs)
 		crate::mods_omni::pad(&mut m.cpu); // [b56 Q5] the mods' on_pad (inert without mods)
 		let tf = Instant::now();
@@ -177,6 +189,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		crate::disc_usa::rescope(&m.cpu.mem.ram); // [b70 U2] a level load inside this field: the after-field readers see its scope
 		crate::mods_omni::tick(&mut m.cpu); // [b56 Q5] events + the mods' on_frame (inert without mods)
 		crate::aim_shot::after_field(&m.cpu.mem.ram); // [b58 R] reticle-aiming circle shown or not (reads only)
+		crate::todano_music::after_field(&mut m.cpu.mem.ram); // [b86 T3] Todano facility interior track (level 12 only, option todano_music)
 		field += 1;
 		// [PC] Language remembered (parity row 57, R&C1 pcext `watch_language`): a change of the game's word after the boot's own
 		// write is saved as `lang=` (options.rs).
@@ -238,6 +251,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		super::framelog::game_row(field, t0.elapsed().as_secs_f32() * 1000.0, fr, total - fr - sn - slept, sn, slept);
 	}
 	crate::pc_rec::flush();
+	if !ee_oracle::mc::flush_pending() { eprintln!("memory card: the last save is NOT on disk"); } // [b107 K2] (one line: game() is at the 150-line limit)
 	if r.lockstep {
 		eprintln!("done {field} fields in {:.1} s", t0.elapsed().as_secs_f64());
 		rac_engine::texpack::discover::finish(); // [PC] DEV RAC_TEXNAMES final write + the texture pack's HUD counters (test runs only)
@@ -273,6 +287,8 @@ fn modern_filters(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let (b, s) = crate::modern_vendor::filter(ram, b, s);
 	// [PC] The modern Galactic Map (modern_map.rs): the mouse's pulses.
 	let (b, s) = crate::modern_map::filter(ram, b, s);
+	let (b, s) = crate::modern_area::filter(ram, b, s); // [b102 M3] display only
+	let (b, s) = crate::modern_planet::filter(ram, b, s); // [b103 P2] R49: the planet panel, one press per click
 	// [PC] The modern Ship Shack (modern_shack.rs), the same for level 24's shop.
 	let (b, s) = crate::modern_shack::filter(ram, b, s);
 	// [PC] The modern Weapons / Gadgets / Items pages (modern_grid.rs, modern_items.rs).
@@ -324,8 +340,9 @@ impl Feed {
 		// [PC] The effect pool of this field while Fire / Smoke / weapon lights want it (rac2/fx_pool.rs, host/ov_fire.rs).
 		crate::fx_pool::note(field, &m.cpu.mem.ram, scene.level);
 		crate::fx_shots::note(field, &m.cpu.mem.ram, &scene.mobies); // [b47 X1] the player's shots (explosion gate, rocket lights)
+		crate::ground_src::note(field, &m.cpu.mem.ram, &scene.mobies); // [b103 R50/R51] Lava Gun stream ends + the shield bubble for the snow
 		super::ov_layers::note_camera(field, scene.view.is_some());
-		*shared.view.lock().unwrap() = scene;
+		let _old = std::mem::replace(&mut *shared.view.lock().unwrap(), std::sync::Arc::new(scene)); // [b104 FR RV5-F2] old scene freed outside the lock
 		overlay
 	}
 }

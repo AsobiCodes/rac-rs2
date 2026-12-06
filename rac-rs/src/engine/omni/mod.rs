@@ -47,6 +47,7 @@ pub mod draw;
 pub mod draw_art;
 pub mod draw_demo;
 pub mod draw_map;
+pub mod draw_font;
 pub mod draw_mask;
 pub mod draw_quads;
 pub mod draw_w2s;
@@ -58,6 +59,8 @@ pub mod game;
 pub mod game_ext; // [b56 Q5] readers / spec presence for a game without R&C1's fixed words
 pub mod hooks;
 pub mod host;
+pub mod host_play; // [b84 C] ABI 1.7 play_status + bolts
+pub mod hud_text; // [b84 C] ABI 1.7 hud_text_set
 pub mod input;
 mod input_host;
 pub mod json;
@@ -83,6 +86,7 @@ pub mod pose_host;
 pub mod pose_read;
 pub mod pvars;
 pub mod raycast;
+pub mod spawn; // [b105 AMR1] ABI 1.8 moby_spawn_like (the pack makes the copy)
 pub mod trace;
 pub mod window;
 
@@ -101,6 +105,7 @@ pub use pose_follow::FollowRec;
 /// A recompiled-function table was (re)built: the cache of the built-in hands under the hook entries is void (layer.rs).
 pub fn layer_rebuilt() {
 	layer::rebuilt();
+	original::rebuilt(); // [b79] misses of `call_original` between fields are searched again
 }
 
 /// The layer cache's generation (tests: it moves with table builds only).
@@ -178,6 +183,10 @@ pub fn tick(c: &mut Cpu) {
 	}
 	pose_host::debug_tick(c, o.state);
 	trace::game_pad(n, c, o.state.ntsc);
+	// [b85 R] Before the events and the mods' frame: play_status / hud_text_set then answer for THIS tick (a level's first tick refused a line
+	// as NoLevel, and clear_all wiped one that got in).
+	host_play::tick(&c.mem.ram);
+	spawn::tick(c); // [b105 AMR1] releases the held slots of gone copies; writes nothing while no copy was made
 	events::send(o, c, n);
 	{
 		let _held = lock::enter();

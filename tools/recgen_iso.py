@@ -399,13 +399,19 @@ PFX = ''
 # --skin-ff: skinned_vertex_stream's one-joint vertex loop (+0x694 .. +0x928 of f_1f7440 and its twins): first word, FNV-1a
 # 64 of the 166 words (checked again by nothing at run time: ee-oracle skinff.rs depends on exactly these words).
 SKIN_FF = (0x784b0000, 166, 0xe0a6afc1c2f6f8db)
+# [build 99] R&C2's twin of the loop (its boot ELF: PAL 0x2e13e0, the same 166 words on USA v2.00; 157 words are R&C1's): ee-oracle
+# skinff.rs `Rc2`, whose EE half skinff_ee_rc2.rs tools/rc2_stubs.py generates from these words.
+SKIN_FF_RC2 = (0x48a00000, 166, 0x2da18bf618c44afc)
 def skin_head(L):
-    if word(L) != SKIN_FF[0]:
-        return False
-    h = 0xcbf29ce484222325
-    for a in range(L, L + 4 * SKIN_FF[1], 4):
-        h = ((h ^ word(a)) * 0x100000001b3) & 0xffffffffffffffff
-    return h == SKIN_FF[2]
+    for first, n, want in (SKIN_FF, SKIN_FF_RC2):
+        if word(L) != first:
+            continue
+        h = 0xcbf29ce484222325
+        for a in range(L, L + 4 * n, 4):
+            h = ((h ^ word(a)) * 0x100000001b3) & 0xffffffffffffffff
+        if h == want:
+            return True
+    return False
 
 # Vblank-start poll (sceGsSyncV FUN_00118bd0 +0x40, which spins there while no vsync callback is registered, e.g. on the title
 # menu after the PAL 50/60 Hz switch): `lw rt, off(rs)`; `andi rt, rt, 4`; 3 nops; `beq rt, zero, head`; nop. Its head calls the

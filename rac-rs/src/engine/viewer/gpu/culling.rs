@@ -2,6 +2,11 @@
 
 use super::*;
 
+thread_local! {
+	/// [PC] b106 FPS1 (RV1-F3): per worker thread, the blended fat-vertex triples of the tie job it rewrites (`cull_ties`).
+	static FAT: std::cell::RefCell<Vec<[f32; 4]>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl Gpu {
 	/// [PC] Draw distance (fardraw.rs): the Graphics row's level (with either Lighting) over a retail level drawn by rac-rs;
 	/// None = Low, retail's distances.
@@ -96,21 +101,26 @@ impl Gpu {
 				// [PC] perf round 3: the slot products once per piece (`ties::TieColours`, same bytes as `tie_colour`), and each
 				// distinct fat-vertex slot triple of the LOD blended once (`tie_triples`).
 				let tc = ties::TieColours::new(&cols[i], q);
-				let fat: Vec<[f32; 4]> = tris[i][lod].iter().map(|&t| tc.colour((t, true))).collect();
-				for (d, v) in verts.iter_mut().enumerate() {
-					let k = at + d;
-					if !all && !qdep[k] {
-						continue;
+				// [PC] b106 FPS1 (RV1-F3): the triples go into the worker's own scratch (cleared, then filled with the same values in
+				// the same order) instead of a new Vec per job.
+				FAT.with_borrow_mut(|fat| {
+					fat.clear();
+					fat.extend(tris[i][lod].iter().map(|&t| tc.colour((t, true))));
+					for (d, v) in verts.iter_mut().enumerate() {
+						let k = at + d;
+						if !all && !qdep[k] {
+							continue;
+						}
+						if moved {
+							v.pos = ties::morphed(base[k], morph[k], q);
+						}
+						let c = match slots[k].1 {
+							true => fat[tri[k] as usize],
+							false => tc.colour(slots[k]),
+						};
+						v.colour = [c[0] / 128.0, c[1] / 128.0, c[2] / 128.0, -2.0];
 					}
-					if moved {
-						v.pos = ties::morphed(base[k], morph[k], q);
-					}
-					let c = match slots[k].1 {
-						true => fat[tri[k] as usize],
-						false => tc.colour(slots[k]),
-					};
-					v.colour = [c[0] / 128.0, c[1] / 128.0, c[2] / 128.0, -2.0];
-				}
+				});
 			};
 			// The CPU rewrites every job the GPU does not take (all of them in check mode, which keeps the mirror exact to compare with).
 			let sel: Vec<usize> = (0..jobs.len()).filter(|&k| gcheck || !jobs[k].5).collect();

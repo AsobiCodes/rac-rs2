@@ -1,5 +1,73 @@
 # Changelog
 
+## v0.3.0 (2026-12-06)
+
+Modern 2.0 menus, two Arsenal Mastery mods, an over-the-shoulder camera, snow and sand you can dig, a better mod loader and a round of fixes. Compared with v0.2.0, the last public version.
+
+**Updating from v0.2.0:** the game code is generated from your disc again once (the generator changed: it translates the character skinning loop from your disc), so the first Setup / update takes some minutes, up to the length of a first install. Saves and options carry over. The two mods arrive switched off.
+
+### New
+
+- **Modern 2.0 menus** (the new default): every modern screen has a new look, with a steel frame, a header bar, a gold selection with a glow and navy panels with cut corners. It covers the title menu, Save and Load, the pause menu (Weapons, Gadgets, Items, Quick Select, Help, Achievements), the vendors, the in-level Map, Missions and Ship Shack (Slim Cognito) pages, the Ship Shack, the Galactic Map and the planet panel after it, Options and the Quit question, on the PAL and the USA disc, at 16:9, 16:10 and 21:9. Weapons and gadgets sit on hexagon plates with their ammo and experience bars, also on the Quick Select page. Button prompts show your rebound key or the pad you use.
+- **Menu style:** Options > Game > Menu style has four values: **Modern 2.0**, **Modern 1.0** (the v0.2.0 look), **Original** (the game's own title, pause, shop, map and memory card screens as on the PlayStation 2, with the new Options panel for the PC settings) and **Classic** (the same, except that the title keeps the PS2's own screen-adjust page). `menugrid=cards` in `pc_options.txt` shows the weapons page as cards instead of a honeycomb.
+- **Over-the-shoulder aim camera** (as in RAC-RS 1): Options > Camera > **Strafe aiming** is Raised, Shoulder or Off. Shoulder puts the camera beside Ratchet's shoulder while you aim, feels for walls on both sides, and slides back behind him when you let go. Reticle aiming works in it.
+- **Snow and sand** (also in RAC-RS 1): on the snow of Grelbin and Siberius and on the sand planets (Barlow, Tabora and others) the ground has a real layer. Snow is knee-deep on Ratchet (about 30 cm) and uses the ground's own texture. Walking ploughs a soft trench the width of his body, footprints stay in its floor, enemies leave tracks, and fire melts the snow (also the Lava Gun's stream and the small fires your explosives leave on the ground); the Shield Charger's bubble ploughs a wide path; Ratchet's feet stay visible in his trench; trenches and melted spots fill back in slowly. On sand the tracks are shallower. Options > Graphics > **Snow & sand**: Off, Low, Medium, High (default High; Off is the PS2 look; the Graphics presets set it).
+- **Craters:** an explosion on that snow or sand, and on dirt (Oozla's mud, Barlow, Todano, Tabora's brown ground and more), digs a bowl with a rim (three sizes; in snow an uneven pit down through the layer) that wears the ground's own texture, stays about a minute and settles back slowly (up to 16 at a time; several stay at once, and a bomb in a crater makes it deeper). Blasts throw up clumps, a powder or dust cloud and fine grains, coloured like the ground. Footprints show on a crater's wall.
+- **Craters are real ground:** Ratchet and the enemies step down into a crater (Options > Game > **Craters**, On by default). With it Off the crater is only a picture and the game runs exactly as before.
+- **Surface detail (bump mapping, rac-rs2#10, also in RAC-RS 1):** walls, floors and rocks get a fine grain and a relief made from their own textures, so flat surfaces look less painted-on. Options > Graphics > **Surface detail**: Off, Detail, Detail + Bump (default Detail + Bump; Off is the PS2 look). The Graphics presets set it (Low Off, Medium Detail, High and up Detail + Bump). The row is greyed out while Lighting is Classic.
+- **Arsenal Mastery** (a script mod made for this game, off by default; switch it on in the launcher's Mods tab or in Options > Mods; PAL and USA): every weapon and the OmniWrench has 8 levels, V1 to V8, grown from the game's own weapon experience. A level raises damage only. At V3 the weapon becomes the game's own evolved weapon; each level-up plays the game's own upgrade scene and a damage panel in the game's font counts the damage up; Pause > Weapons shows each weapon's level and its progress to the next. Defaults, all changeable: V5 is the cap in the first game and V8 in Challenge Mode, the vendors keep selling Mega weapons, enemy rebalance Standard, a scene at every level, XP rate x1.
+- **Arsenal Mastery 2016** (a second mod, off by default; same switches; PAL and USA): upgrade paths on a hexagon grid like the 2016 game. Every weapon has its own grid shape and special "?" cells with a power each (72 powers). Spend the **Raritanium Shards** that enemies drop (every enemy drops at least one; the setting "Shards per enemy (at least)" at 0 = by chance), from Pause > Weapons with the new **Upgrade** button next to Equip (or the key U). It uses the game's own menu sounds, a sharp font and its own art. Its setting **Enemies x1 / x2 / x4** adds copies of the enemies, made by the game's own enemy code: they fight, can be killed, drop Shards and give weapon experience; bosses, scripted fights, waves, spawners, the Maktar arena fighters and enemies tied to other objects stay single (x1, the default, is the game as it is).
+- **A better mod loader:** the loader that runs script mods (the same one as RAC-RS 1 now) speaks the current OpenRAC mod interface (1.42), so mods made for OpenRAC load. Xbox Icons and Item Randomizer run on both discs; Difficulty and New Game++ run on the PAL disc. A mod that needs a hook we do not offer is refused, and Options > Mods says why. For mod makers: script mods can hook the game's own functions (weapon upgrade and its scene, damage, item and weapon words, the pause pages, menu sounds), read the keyboard and mouse, show PNG pictures, draw sharp text and keep their own saved data in your player folder; the loader (OmniLoader 0.2.2, host ABI 1.8) can copy a live enemy, warns once per refused function and hooks functions the game moves between levels.
+- **Clouds fitted to each planet:** with Clouds on, the volumetric clouds use a look made for each planet's own sky. The launcher key `cloudlook` turns it back to one look.
+- **World shadows (as in RAC-RS 1):** with Options > Graphics > Lighting on Enhanced and Dynamic shadows on, crates, objects and big buildings cast sun shadows on every planet with a sky. Walls that face away from the sun are not darkened twice, and a roof above you casts none, so rooms and corridors keep their light. The launcher has the finer keys (`worldshadows` objects / painted / all / off, `worldshadowsize`, `worldshadowrise`, `worldshadowface`, `worldshadowroof`).
+- **Fire bursts from explosions of enemies, crates and ships** (Fire Medium / High), not only for your own weapons, and your explosives leave small fires on the ground (as in RAC-RS 1). `fireblasts=weapons` puts the old rule back.
+- **Todano facility music:** the "Megacorp Armory Interior" track is on the disc but the game never asked for it. It plays inside the weapons facility now; `todano_music=retail` turns it off.
+- **Launcher 0.1.10** has the rows for all of this and the Mods tab for both bundled mods.
+
+### Improved
+
+- **Speed:** the character skinning fast path of RAC-RS 1 now also runs in this game, PAL and USA (on a Dobbo test the game thread needed 21 % less processor time per step), and the speed profile (PGO) recorded on an earlier build of this version was carried over to the final code (not recorded again): measured with that earlier build on the developer's PC (Ryzen 9 7900, RTX 5070 Ti) at 1600x900 with default options and no frame cap, v0.3.0 draws as many pictures per second as v0.2.0 within 1 % (Todano 451 -> 447, Dobbo 513 -> 516, Maktar Resort 690 -> 687), and its slowest 1 % of pictures stay within 3 %.
+- **Movies:** PAL movies are as wide as on the PlayStation 2 (they were drawn a little too narrow); USA movies are exactly 4:3. Movie sound follows the Sound Effects bar.
+- **Title fade and View game:** the dark shade left of the title and the menu pages is smooth (160 steps, were 32 bands). "View game" in the pause menu is sharp.
+- **Controller in the menus:** L1 / R1 walk the pause tabs, Circle backs out of the item pages, Options shows controller buttons when you use a pad, and the Achievements list moves with the stick and shows your newest unlocks first.
+- **Reticle ring on every aiming weapon:** with Reticle aiming on, the weapons that keep the game's own aim (Blitz Gun, Seeker Gun and the others) show a ring on their own line of fire, a few metres ahead; the Lancer family keeps the centre ring.
+- **Moving scenery** (such as the trucks on Siberius) follows Frame smoothing and its lighting turns with it, on every planet, and the sky's reflection follows it.
+- **Snow:** Siberius' ice plates and low snow banks stay uncovered by the snow layer.
+- **Less work per frame:** an unchanged pause or Options page is not rebuilt, and the sharp HUD is handed over without a copy.
+- **Shop and pages:** moving the mouse fast down the vendor list jumps to the row with one sound; the Classic vendor's jump to a row is one frame faster; the key hints under the side panel of the vendor, Galactic Map and Ship Shack pages no longer sit on its border; button pictures in the 2.0 pages show your own rebound key or controller button.
+- **Grelbin snow:** 11 snow ground textures were missing from the snow layer's list; all are in, so the snow no longer stops along their edges.
+- **Mods page:** texture pack rows, both mods and the loader's messages are in Options > Mods.
+
+### Fixed
+
+Problems of v0.2.0 that are fixed.
+
+- **The last Aranos flight (second visit) ran at a tenth of the speed** after a cold start (rac-rs2#19): the sound driver's random table is filled from your disc now.
+- **USA disc: crash on the first trip to Maktar** (rac-rs2#23).
+- **Movies squeezed sideways** (rac-rs2#24); **the title fade drawn as lines, the blurred View game and the controller in the menus** (rac-rs2#22).
+- **Black squares for a split second with explosions** (Gorn, Snivelak): the explosion flash brightens the picture under it as on the PS2 now.
+- **Todano facility music** never played: see New.
+- **OpenRAC mods got wrong game addresses** during a trip and after Quit Game; with Difficulty on, a USA New Game went black on level 7.
+- **Ammo and experience bars** of the weapons sit inside their hexagons; the vendor header and footer are right; the Modern 2.0 Help page fits at 21:9; on the title's save-slot page the planet picture no longer runs under the Select / Back hints.
+- **Craters and the game's own ground:** a crater is dropped, not left wrong, when the game reloads the ground (after a death or a load).
+- **A save that Windows refuses for a moment** (antivirus, a full disk, the file open elsewhere) is tried again after 2, 4, 8 and 16 s, then every 30 s and once more when you quit; a quick load (F9) while a save waits loads that newest save.
+
+### Known issues
+
+- **USA disc:** the OpenRAC mods Difficulty and New Game++ are refused there for now (the log names the reason: their level-load hook could crash a level load); the PAL disc runs them.
+- **Linux:** no mod loader ships for Linux, so script mods are Windows only (as in v0.2.0). Real desktops, the Linux update notice and the Linux controller reader are tried only partly.
+- Arsenal Mastery 2016's 72 powers have only been played through in short tests.
+- Reticle aiming steers the shots of the Lancer, Heavy Lancer and Pulse Rifle only; every other aiming weapon shows its ring where its own shot goes.
+- World shadows (Enhanced lighting): on Damosel the big pipes overhead throw long stripes across the plaza (`worldshadowsize=8` hides them).
+- Explosions: the pale disc of the flash on Gorn and the white flash on Snivelak are not drawn as on the PS2 (the black squares are gone); the enemy-death burst is a fire burst of small sparks, not one big fireball.
+- Ratchet can shake on round pipes (rac-rs2#22); we could not reproduce it. The Joba arena's HUD missing at 3440x1440 in New Game+ (rac-rs2#26) could not be reproduced in 3 tries; please tell us if it comes back after restarting the game.
+- Snow, sand and dirt: only the listed ground is covered; other ground stays flat. A crater more than about 64 m away can float slightly above the far, simpler ground. A game started from a save state shows no snow or sand layer until the next level load.
+- Fast travel only cuts the wait at the end of a flight; it is Off by default.
+- On an ultrawide window (21:9) the title menu and Galactic Map painting keep black bars left and right.
+- A hitch about every half second on some PCs comes from other programs (hardware monitor or lighting tools), not from the game.
+- Texture packs: a big HD pack uses much video memory; a pack's own gaps stay as they are.
+- Other known issues of v0.2.0 that this list does not change still apply.
+
 ## v0.2.0 (2026-11-29)
 
 The big update after v0.1: the USA disc, achievements, texture packs, a square HUD, reticle aiming, script mods, smoother frame times and fixes for the problems players reported on GitHub and YouTube. Compared with v0.1.1, the last public version.

@@ -25,9 +25,12 @@ mod alias;
 mod kernels;
 use alias::{alias_free, trx_alias_free};
 mod repl_glue;
+mod readback;
+use readback::{keep_plane, publish_len, Rd, RbPend};
 
 const STRIDE: usize = 80;
 const PLANE: u64 = 512 * 512 * 16;
+
 pub(crate) const CUR: u32 = 0;
 pub(crate) const DCUR: u32 = 1;
 pub(crate) const HELD: u32 = 2;
@@ -211,14 +214,6 @@ pub(crate) struct Gpu {
     pub(crate) name: String,
     /// Debug counters (`Gs::gpu_stats`).
     pub(crate) st: std::collections::BTreeMap<&'static str, u64>,
-}
-
-/// A lazy readback in flight: how many map callbacks have run, how many it needs, and the sharp picture's size.
-struct RbPend {
-    done: std::sync::Arc<std::sync::atomic::AtomicU32>,
-    want: u32,
-    hd: Option<(u32, u32)>,
-    sub: wgpu::SubmissionIndex, // the submission with the copy: a blocking wait waits for it, not for later work (`wait_maps`)
 }
 
 /// The device being opened since `prestart`, and the capture of a dropped `Gs` (`recycle`): opening one takes most of a
@@ -915,7 +910,7 @@ impl Gpu {
     }
 
     /// Runs everything recorded; with `read` (buffer 1 = VRAM or 2 = overlay planes, byte offset) returns that 4 MiB.
-    fn submit(&mut self, read: Option<(usize, u64)>) -> Option<Vec<u32>> {
+    fn submit(&mut self, read: Option<Rd>) -> Option<Vec<u32>> {
         let t_prep = std::time::Instant::now();
         self.close();
         self.since = 0;
@@ -959,8 +954,12 @@ impl Gpu {
         }
         // The sharp HUD's published picture (the stage plane after the planes) goes with the 4 MiB.
         let hdr = if read.is_some() { self.stage_hd.take().zip(self.hd_rb.as_ref()) } else { None };
-        if let Some((b, off)) = read {
-            enc.copy_buffer_to_buffer(&self.bufs[b], off, &self.rb, 0, PLANE);
+        // [b104 RV3-F2] Only the rows asked for, none when the sharp picture goes along and nobody reads the plane.
+        let plane = read.map_or(0, |r| if r.opt && hdr.is_some() && !keep_plane() { 0 } else { r.len.clamp(16, PLANE) });
+        if let Some(r) = read {
+            if plane > 0 {
+                enc.copy_buffer_to_buffer(&self.bufs[r.b], r.off, &self.rb, 0, plane);
+            }
             if let Some(((w, rows), rbh)) = hdr {
                 enc.copy_buffer_to_buffer(&self.bufs[8], HPS * 24, rbh, 0, w as u64 * rows as u64 * 4);
             }
@@ -988,72 +987,19 @@ impl Gpu {
             }
         }
         read?;
+        // [PC] (speed) Only ask for the maps; the GPU copies while the capture records on (lazy: `rb_finish`), else waits here.
+        self.rb_ask(plane, hdr.map(|(d, _)| d), sub);
         if self.lazy {
-            // [PC] (speed) Only ask for the maps; the GPU copies while the capture records on (`rb_finish`).
-            let n = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-            let c = n.clone();
-            self.rb.slice(..).map_async(wgpu::MapMode::Read, move |_| {
-                c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            });
-            let hd = hdr.map(|((w, rows), rbh)| {
-                let c = n.clone();
-                rbh.slice(0..w as u64 * rows as u64 * 4).map_async(wgpu::MapMode::Read, move |_| {
-                    c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                });
-                (w, rows)
-            });
-            self.rb_pend = Some(RbPend { done: n, want: 1 + hd.is_some() as u32, hd, sub });
             return None;
         }
+        // [b104 RV3-F1] The same wait as the lazy path (`gpu_shared::wait_maps`): on the window's device it polls instead of a
+        // blocking `poll(wait_indefinitely)`, which held wgpu's snatch lock for the whole GPU wait and stalled the render thread.
         let t = std::time::Instant::now();
-        self.rb.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        let hdn = hdr.map(|((w, rows), rbh)| (w, rows, rbh.slice(0..w as u64 * rows as u64 * 4)));
-        if let Some((_, _, sl)) = &hdn {
-            sl.map_async(wgpu::MapMode::Read, |_| {});
-        }
         let w = crate::runlog::waiting("the GS capture GPU's picture (readback)");
-        self.dev.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        let v = self.rb_finish_wait(true);
         drop(w);
         *self.st.entry("readback wait us").or_default() += t.elapsed().as_micros() as u64;
-        let mut v = vec![0u32; PLANE as usize / 4];
-        v.copy_from_slice(bytemuck::cast_slice(&self.rb.slice(..).get_mapped_range().ok()?));
-        self.rb.unmap();
-        if let (Some((w, rows, sl)), Some(rbh)) = (hdn, self.hd_rb.as_ref()) {
-            let px: Vec<[u8; 4]> = crate::gscap::hd_buf(bytemuck::cast_slice(&sl.get_mapped_range().ok()?)); // [b56 P2] a reused buffer when the host gave one back
-            rbh.unmap();
-            self.hd_out = Some((w, rows, px));
-        }
-        Some(v)
-    }
-
-    /// [PC] (speed) The lazy readback's picture (stage plane; the sharp picture goes to `hd_out`): `block` waits for the GPU,
-    /// else None while it is still copying.
-    fn rb_finish(&mut self, block: bool) -> Option<Vec<u32>> {
-        let (done, want, hd, sub) = self.rb_pend.as_ref().map(|p| (p.done.clone(), p.want, p.hd, p.sub.clone()))?;
-        let w = block.then(|| crate::runlog::waiting("the GS capture GPU's picture (lazy readback)"));
-        super::gpu_shared::wait_maps(&self.dev, &done, want, block, sub);
-        drop(w);
-        if done.load(std::sync::atomic::Ordering::SeqCst) < want {
-            return None;
-        }
-        self.rb_pend = None;
-        let mut v = vec![0u32; PLANE as usize / 4];
-        v.copy_from_slice(bytemuck::cast_slice(&self.rb.slice(..).get_mapped_range().ok()?));
-        self.rb.unmap();
-        if let (Some((w, rows)), Some(rbh)) = (hd, self.hd_rb.as_ref()) {
-            let px: Vec<[u8; 4]> = crate::gscap::hd_buf(bytemuck::cast_slice(&rbh.slice(0..w as u64 * rows as u64 * 4).get_mapped_range().ok()?)); // [b56 P2]
-            rbh.unmap();
-            self.hd_out = Some((w, rows, px));
-        }
-        Some(v)
-    }
-
-    /// A lazy readback still in flight is waited for and dropped (the buffers go to the next capture).
-    fn rb_drop(&mut self) {
-        if self.rb_pend.is_some() {
-            self.rb_finish(true);
-            self.hd_out = None;
-        }
+        v
     }
 
     /// Soft-float self test: `n` random (and special) operand pairs per operation through `k_sftest` against the CPU's
@@ -1092,7 +1038,7 @@ impl Gpu {
             self.dw = d;
             let st = self.step(K_SFTEST, &[ch.len() as u32], groups((ch.len() as u32).div_ceil(64)));
             self.steps.push(st);
-            let r = self.submit(Some((2, 0))).unwrap_or_default();
+            let r = self.submit(Some(Rd { b: 2, off: 0, len: PLANE, opt: false })).unwrap_or_default();
             out.extend_from_slice(&r[..ch.len()]);
         }
         let ffl = |x: f32| -> f32 { super::ffloor(x) };
@@ -1283,12 +1229,12 @@ impl Gs {
                 // [PC] (speed) The readback in flight goes out first (it uses the same buffers); this one is collected by `gpu_finish`.
                 self.gpu_finish(true);
                 let g = self.gpu.as_mut().unwrap();
-                g.submit(Some((2, STAGE as u64 * PLANE)));
+                g.submit(Some(Rd { b: 2, off: STAGE as u64 * PLANE, len: publish_len(o.rows), opt: true }));
                 self.pend_o = Some((self.ends_run + 1, o));
                 self.prof_add("gpu end job (publish)", t0);
                 return;
             }
-            let px = g.submit(Some((2, STAGE as u64 * PLANE))).unwrap_or_default();
+            let px = g.submit(Some(Rd { b: 2, off: STAGE as u64 * PLANE, len: publish_len(o.rows), opt: true })).unwrap_or_default();
             o.px = bytemuck::allocation::cast_vec(px);
             o.hd = g.hd_out.take().map(|(w, rows, rgba)| Hd { w, rows, rgba, seq: 0 });
             if let Some(h) = &o.hd {

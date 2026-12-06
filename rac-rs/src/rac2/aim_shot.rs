@@ -28,7 +28,7 @@ use crate::aim_point;
 use crate::modcam_pose::V3;
 use ee_oracle::cpu::Cpu;
 use ee_oracle::hs_reloc::{Reloc, RelocHand};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::OnceLock;
 
 /// The hero's aim vector (vec4; w = 0) [C].
@@ -160,6 +160,8 @@ pub fn active() -> bool {
 
 /// The circle is shown (render thread): set by `after_field` from the newest field.
 static SHOW: AtomicBool = AtomicBool::new(false);
+/// [b103 A] Where the circle is drawn: offset from the picture centre in half picture heights (`aim_line::offset`; f32 bits x | y << 32).
+static OFFSET: AtomicU64 = AtomicU64::new(0);
 /// Fields with a redirected shot (log / tests).
 static SHOTS: AtomicU32 = AtomicU32::new(0);
 
@@ -167,11 +169,28 @@ static SHOTS: AtomicU32 = AtomicU32::new(0);
 pub fn after_field(ram: &[u8]) {
 	let field = crate::modcam_ui::current().0;
 	// [b60 R] review R5: only where the producer hook is bound on this level (it sets the vector the covered weapons read)
-	SHOW.store(active() && crate::aim_hero::covered(ram) && crate::aim_hero::bound_recently(field), Ordering::Relaxed);
+	// [b103 A] every weapon: at the centre where the shot follows, at the weapon's own line where it does not, none where no line means
+	// anything (`aim_line::WEAPONS`)
+	let on = active() && crate::aim_hero::bound_recently(field);
+	let at = match crate::aim_line::ring_of(crate::aim_hero::slot(ram)) {
+		crate::aim_line::Ring::Centre => on.then_some([0.0, 0.0]),
+		crate::aim_line::Ring::Line => crate::aim_line::current(field, ram).filter(|_| on),
+		crate::aim_line::Ring::Off => None,
+	};
+	if let Some(o) = at {
+		OFFSET.store(u64::from(o[0].to_bits()) | u64::from(o[1].to_bits()) << 32, Ordering::Relaxed);
+	}
+	SHOW.store(at.is_some(), Ordering::Relaxed);
 }
 
 pub fn show() -> bool {
 	SHOW.load(Ordering::Relaxed)
+}
+
+/// [b103 A] The circle's offset from the picture centre (half picture heights, x right, y up); (0, 0) for the weapons that follow it.
+pub fn offset() -> [f32; 2] {
+	let w = OFFSET.load(Ordering::Relaxed);
+	[f32::from_bits(w as u32), f32::from_bits((w >> 32) as u32)]
 }
 
 /// `RAC2_AIM_LOG=1`: one line per redirected shot.
