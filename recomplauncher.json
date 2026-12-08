@@ -6,10 +6,13 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your disc image (.iso) of Ratchet & Clank 2 for PlayStation 2, the PAL / Europe release (serial SCES-51607). Other versions are not supported yet.",
+      "label": "Your disc image (.iso) of Ratchet & Clank 2 for PlayStation 2: the PAL / Europe release v1.00 (serial SCES-51607) or Going Commando USA v2.00 (serial SCUS-97268). Other versions are not supported yet.",
       "formats": [{ "type": "file", "extensions": ["iso"] }],
-      "check": { "ids": ["SCES-51607"] },
-      "dumps": [{ "name": "Europe (SCES-51607)", "size": 3548545024, "crc32": "36ec8963" }]
+      "check": { "ids": ["SCES-51607", "SCUS-97268"] },
+      "dumps": [
+        { "name": "Europe (SCES-51607)", "size": 3548545024, "crc32": "36ec8963" },
+        { "name": "USA v2.00 (SCUS-97268)", "size": 3824615424, "crc32": "98197b41" }
+      ]
     }
   ],
   "prepare": {
@@ -70,13 +73,15 @@
       "defaults": { "intro": "play" }
     }
   ],
-  "saves": ["{install}/player/card.mcd", "{install}/player/pc_options.txt"],
+  "saves": ["{install}/player/card.mcd", "{install}/player/pc_options.txt", "{install}/player/achievements.json", "{install}/player/omni"],
   "folders": {
     "saves": [{ "path": "{install}/player" }],
-    "logs": [{ "path": "{install}/player" }]
+    "logs": [{ "path": "{install}/player" }],
+    "mods": [{ "path": "{install}/mods" }]
   },
   "actions": [
-    { "id": "player", "label": "Saves and logs", "help": "Your save card, your options and the game's logs.", "open": "saves" }
+    { "id": "player", "label": "Saves and logs", "help": "Your save card, your options and the game's logs.", "open": "saves" },
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
   ],
   "exit_codes": {
     "2": "It couldn't find your disc image, or the game isn't set up yet. Pick your disc again on the game's page and set it up."
