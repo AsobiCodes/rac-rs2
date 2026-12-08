@@ -813,6 +813,34 @@ AddInstallBreadcrumb() {
     return 0
 }
 
+# ---------------------------------------------------------------- RecompLauncher: one run at a time, and nothing to do when built
+# RecompLauncher runs this step again after every new release and ends the whole process tree on Cancel (no trap runs then). So,
+# under RECOMPLAUNCHER=1 only: a lock on generated/setup.lock that the system lets go when the process ends, however it ends; once
+# it is held, the scratch folders of a run that was cut short are removed. Then, when this folder is already built for this version
+# from the same disc image, there is nothing to do: "progress 1 Already built" and exit 0, before the tools or the disc are read.
+if [ "$under_rl" -eq 1 ] && [ "$check_only" -eq 0 ] && [ "$apply_update" -eq 0 ]; then
+    mkdir -p "$gen" || Fail 'could not make the folder generated'
+    if Have flock; then
+        exec 9>"$gen/setup.lock" || Fail 'could not open generated/setup.lock'
+        flock -n 9 || Fail 'another set-up of this game is still running: wait for it to finish, then set it up again'
+    fi
+    rm -f "$gen/.build_rc"
+    rm -rf "$tc/pyx" "$tc/zigx" "$tc/reuse_tmp"
+    if [ "$regenerate" -eq 0 ] && [ "$no_build" -eq 0 ] && [ -n "$iso" ] && [ -f "$gen/play.cfg" ] && [ -f "$gen/built_version.txt" ] \
+       && [ -x build/release/rac2-play ] && [ "$(trim "$(cat "$gen/built_version.txt")")" = "$(trim "$(cat VERSION)")" ]; then
+        built_iso=$(sed -n 's/^iso=//p' "$gen/play.cfg" | head -n 1)
+        case $built_iso in
+            /*) ;;
+            ?*) built_iso=$root/$built_iso ;;
+        esac
+        if [ -n "$built_iso" ] && [ "$built_iso" = "$iso" ]; then
+            printf 'Already built: v%s from %s\n' "$(trim "$(cat VERSION)")" "$iso"
+            printf 'progress 1 Already built\n'
+            exit 0
+        fi
+    fi
+fi
+
 # ---------------------------------------------------------------- (a) tools
 Step '(a) tools'
 Progress 0.01 'Getting the tools (Rust, Python, the C linker)'

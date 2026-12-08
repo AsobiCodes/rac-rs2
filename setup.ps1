@@ -2436,6 +2436,34 @@ if ($ApplyUpdate) {
 
 if (-not $SkipUnblock) { try { Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue } catch { } }
 
+# ---------------------------------------------------------------- RecompLauncher: one run at a time, and nothing to do when built
+# RecompLauncher runs this step again after every new release and ends the whole process tree on Cancel (no finally runs then). So,
+# under RECOMPLAUNCHER=1 only: generated\setup.lock is held open without sharing, which Windows lets go when the process ends, however
+# it ends; once it is held, the scratch folder of a run that was cut short is removed. Then, when this folder is already built for
+# this version from the same disc image, there is nothing to do: "progress 1 Already built" and exit 0, before the tools or the disc are read.
+if ($UnderRecompLauncher -and -not $CheckOnly) {
+    $genDir = Join-Path $root 'generated'
+    New-Item -ItemType Directory -Force -Path $genDir | Out-Null
+    try {
+        $script:SetupLock = [System.IO.File]::Open((Join-Path $genDir 'setup.lock'), [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    } catch {
+        Write-Host 'ERROR: another set-up of this game is still running: wait for it to finish, then set it up again' -ForegroundColor Red
+        exit 1
+    }
+    Remove-Item -LiteralPath (Join-Path $root 'toolchain\reuse_tmp') -Recurse -Force -ErrorAction SilentlyContinue
+    $builtExe = Join-Path $root 'build\release\rac2-play.exe'
+    if ($Iso -and -not $Regenerate -and (Test-Path -LiteralPath $builtExe -PathType Leaf) -and (Get-BuiltVersion) -eq (Get-LocalVersion)) {
+        $builtIso = Get-InstalledIso
+        $askedIso = $Iso.Trim().Trim('"')
+        try { $askedIso = [System.IO.Path]::GetFullPath($askedIso) } catch { }
+        if ($builtIso -and [string]::Equals($builtIso, $askedIso, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Write-Host "Already built: v$(Get-LocalVersion) from $askedIso"
+            Write-Host 'progress 1 Already built'
+            exit 0
+        }
+    }
+}
+
 # ---------------------------------------------------------------- (a) tools
 # A private, pinned copy of Rust, Python and the GNU assembler is downloaded INTO this folder (.\toolchain, about 1.2 GB on disk): nothing is installed
 # on the PC, no admin rights, no PATH or registry change. Rust uses the GNU host (x86_64-pc-windows-gnu): its linker ships with
