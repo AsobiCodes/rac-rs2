@@ -30,6 +30,11 @@ fn lock() -> std::sync::MutexGuard<'static, Option<Shown>> {
 	SHOWN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The map page is the picture now (it drew this frame): the painting under it stays.
+pub(super) fn showing() -> bool {
+	lock().is_some()
+}
+
 /// Not drawn this frame (F1, load frames, a page above it): forget the window state, so `event` swallows no clicks.
 pub(super) fn clear() {
 	*lock() = None;
@@ -39,7 +44,7 @@ pub(super) fn clear() {
 pub(super) fn draw(g: &mut Gpu) -> bool {
 	let Some(map) = m::map() else {
 		*lock() = None;
-		crate::modern_map_art::place(g, false);
+		crate::modern_map_art::place(g, false, false);
 		return false;
 	};
 	let mut s = lock();
@@ -53,10 +58,10 @@ pub(super) fn draw(g: &mut Gpu) -> bool {
 	let f = Facts { map: &map, focus: shown, scroll, lang: look.lang, device: look.device, glyphs: look.glyphs, art: true, t: crate::modern_map_art::clock_s(), pic }; // [b46 W5]
 	let Some(built) = page::build(&f, &FontMeasure) else {
 		*s = None;
-		crate::modern_map_art::place(g, false);
+		crate::modern_map_art::place(g, false, false);
 		return false;
 	};
-	crate::modern_map_art::place(g, true); // [b46 W5] B12: the animated galaxy painting under the page
+	crate::modern_map_art::place(g, true, false); // [b46 W5] B12: the animated galaxy painting under the page
 	g.ui_gpu.set_scene(built.prims.clone()); // valid for the next draw only: every frame while the page is up
 	g.hud.retain(|q| q.tex != RETAIL_OV_TEX && q.tex != RETAIL_HD_TEX);
 	if let Some(hole) = built.hole {

@@ -18,6 +18,26 @@
 //! card.mcd in the player dir: RAC_PLAYER_DIR, else rac-rs/rac2/player), RAC2_NOREC=1 (no session recording), RAC2_NOSOUND=1, RAC2_LOG=1, RAC_TEST_WINDOW=hidden.
 
 pub mod addrs;
+pub mod disc_usa; // [b70 U2] PAL -> USA address translation (`va`; PAL = identity)
+pub mod disc_usa_map; // [b70 U2] generated table of disc_usa
+#[cfg(test)]
+mod disc_usa_tests; // [b70 U2] literal routing scan + movie / level word check on both discs
+pub mod omni_art; // [b78 A] game font + icons for the script mods
+pub mod omni_bind; // [b56 Q5] R&C2's part of the script-mod loader
+pub mod mods_omni; // [b56 Q5]
+pub mod omni_input; // [b79 P2] keyboard + mouse for the script mods
+pub mod omni_cast; // [b59 O] omni.raycast through retail's segment test
+pub mod omni_spawn; // [b105 AMR2b] omni.spawn_like: copies of live enemies for the mods
+pub mod omni_spawn_chain; // [b108 C4] squad copies of omni.spawn_like on retail's per-frame update chain
+pub mod omni_dyn; // [b58 O] the hero record / moby table window of the mod binding
+pub mod omni_dyn_items; // [b78 I] the item record table window
+pub mod aim_point; // [b58 R] reticle aiming: the point under the circle
+pub mod aim_shot; // [b58 R] reticle aiming: the shot hooks
+pub mod modern_rows_aim; // [b60 R] the Reticle aiming row
+pub mod aim_hero; // [b59 R] reticle aiming: the aim vector for every covered weapon
+pub mod aim_line; // [b103 A] reticle ring for every weapon: centre / own retail line / none
+mod aim_reticle; // [b58 R] reticle aiming: the circle
+pub mod mods_page; // [b56 Q5]
 pub mod scan_timing;
 pub mod boot;
 mod install_start;
@@ -28,6 +48,7 @@ mod host;
 pub mod movie;
 pub mod diag_facts; // [b50 V9] RAC_DIAG facts (Pack::diag_facts)
 mod movie_overlay;
+mod front_copy; // [b58 Q] the post-Quit-Game front end's moved data words
 pub mod movie_subs;
 #[cfg(test)]
 mod movie_tests;
@@ -43,6 +64,7 @@ pub mod modcam_pose;
 pub mod modcam_rec;
 pub mod modcam_probe;
 pub mod modcam_shoulder;
+pub mod modcam_shoulder_side; // [b87 S]
 #[cfg(test)]
 mod modcam_pose_tests;
 #[cfg(test)]
@@ -51,12 +73,14 @@ mod modcam_mag_tests;
 mod modcam_probe_tests;
 pub mod modcam_sticks;
 pub mod modcam_ui;
+pub mod late_look; // [b73 L2] R24: the late mouse look (display only)
 pub mod modcam_who;
 pub mod modcam_yield;
 pub mod moby_cull;
 pub mod modern_grid;
 pub mod modern_walk; // [b45 P3]
 pub mod modern_grid_extra;
+pub mod modern_grid_badge; // [b78 P] a mod's per-slot level badge on the Weapons page
 pub mod modern_grid_icons;
 pub mod modern_grid_page;
 pub mod modern_items;
@@ -79,6 +103,11 @@ pub mod modern_load; // [PC] ld lane: the modern Load / Save Game slot pages
 pub mod modern_card_box; // [b57 NG] the title's memory-card message boxes
 pub mod modern_load_page; // [PC] ld lane
 pub mod real_clock; // [PC] ld lane: the real date on the saves of a player session
+pub mod modern_area; // [b102 M3]
+pub mod modern2_area_map;
+pub mod modern2_missions;
+pub mod modern_planet; // [b103 P2] R49
+pub mod modern2_planet; // [b103 P2]
 pub mod modern_map;
 pub mod modern_map_page;
 pub mod modern_map_art; // [b46 W5]
@@ -96,13 +125,25 @@ pub mod modern_rows;
 pub mod modern_rows_upscale;
 pub mod modern_rows_metal;
 pub mod modern_rows_input; // [b45 P2]
+pub mod modern_rows_game; // [b56 R] Fast travel + Mods tab
 pub mod modern_rows_display; // [b45 P2]
 pub mod modern_rows_video;
 pub mod subs_sync;
 pub mod video60;
+pub mod fast_travel; // [b56 Q4] the Fast travel option (default off)
 pub mod modern_rows_fire;
+pub mod modern_rows_crater; // [b88 D3a] Sand craters row
+pub mod modern_rows_snow;
+pub mod modern_rows_detail; // [b104 BM-2] Surface detail row
+pub mod ground_src; // [b88 D3b]
+pub mod crater_coll; // [b88 D4f] sand-crater collision glue (rac_formats::coll_drive)
+pub mod ground_table;
+#[cfg(test)]
+mod ground_dirt; // [b103] R56 dirt census (the rows are in ground_table.rs; its test checks them)
 pub mod modern_rows_hud;
 pub mod hud_layout;
+pub mod wide_sides; // [b59 W]
+pub mod watchdog; // [b60 S]
 pub mod hud_steps;
 pub mod glyph_cells;
 mod metal_materials;
@@ -114,6 +155,10 @@ mod planet_ice;
 mod planet_sky;
 mod options;
 pub mod pack_bind;
+pub mod modern_ach; // [b55 N5]
+pub mod ach; // [b55 N5] achievements (list, detector, hooks)
+pub mod ach_icons; // [b56 Q1] generated: R&C2's achievement icons
+pub mod modern_ach_icons; // [b56 Q1] icons on the Achievements page's cards
 pub mod pc_debug;
 pub mod pc_debug_rows;
 pub mod pc_devtools;
@@ -161,6 +206,9 @@ mod ov_warp;
 mod smooth;
 pub mod texpack;
 pub mod tiecol;
+pub mod tie_move; // [b59 T] ties the game moves at run time (the Siberius trucks)
+pub mod tie_hide; // [b77 G2] ties the game hides at run time (record +0x1e bit 4: the Giant Clank tower)
+pub mod todano_music; // [b86 T3] Todano: the facility interior track retail never requests (option todano_music)
 pub mod under;
 pub mod fx_pool;
 pub mod fx_rows;
@@ -189,12 +237,14 @@ pub fn register() {
 	if let Some(f) = REGISTER.get() {
 		f();
 	}
+	options::disc_language(); // [b70 U2] USA: English only (the disc is known here: after `Machine::cold`)
 	// The movie player hook (movie.rs): skips every movie at once until the window calls `movie::set_serviced(true)`.
 	movie::register();
 	// [PC] The 60 Hz mode row is hidden (video60.rs: the NTSC mode hangs the first level): its hooks are not registered.
 	// The Modern camera's hand on the follow camera update (modcam_hand.rs). [b45 P5] Always registered, so the Camera row
 	// switches Classic <-> Smooth live; with Classic the hand declines (no write, no instruction count): Classic stays bit-exact.
 	modcam_hand::register();
+	aim_shot::register(); // [b58 R] reticle aiming: declines (retail untouched) unless the aim is held with the Modern camera
 	// [PC] Key names in the button prompts while the keyboard is in use (pc_prompts.rs; `keyprompts=off` registers nothing).
 	pc_prompts::register();
 	modern_vendor_hand::register(); // [PC] the modern shop's Buy all ammo in one go (no request = retail's dispatcher untouched)
@@ -253,7 +303,7 @@ pub fn main() -> ExitCode {
 		states::set_start(s);
 	}
 	if !std::path::Path::new(&iso).is_file() {
-		host::sys_crash::report_failure(&format!("disc image not found: {iso:?} (pass the R&C2 PAL ISO, or set RAC2_ISO)"));
+		host::sys_crash::report_failure(&format!("disc image not found: {iso:?} (pass the R&C2 disc image, PAL SCES-51607 or USA SCUS-97268, or set RAC2_ISO)"));
 		return ExitCode::from(2);
 	}
 	// [PC] ld lane: the host's date in the saves of a player's session; scripted and test runs keep the fixed clock (real_clock.rs).
@@ -261,6 +311,7 @@ pub fn main() -> ExitCode {
 	let r = match (dir, wdir) {
 		(Some(d), _) => shots::run(&iso, &d, &o),
 		(None, Some(d)) => {
+			states::wait_for_parent(); // [b60 S] a tour run with RAC2_PARENT_PID set is an F9 child (the old-save banner can be seen); no variable = returns at once
 			// [tests] RAC2_REC_LOCKSTEP=1: a feed run records its session like a played one (pc_rec.rs), to replay it.
 			// Its memory card is the player dir's card.mcd like a played session's (the replay gets the same card; with none the
 			// game would keep the state's card-space word while the replay's blank card rewrites it).

@@ -28,6 +28,7 @@ pub static RAC2: Pack = Pack {
 	metal_subdued_classes: &[],
 	// Fire, Smoke and weapon lights on the effect pool's sprites (rac2/fx_rows.rs, host/ov_fire.rs).
 	smoke: crate::fx_rows::SMOKE,
+	ground: crate::ground_table::ROWS,
 	smoke_quads: |_| &[],
 	shot_lights: crate::fx_rows::SHOTS,
 	fire_rows: crate::fx_rows::fire_rows,
@@ -51,7 +52,7 @@ pub static RAC2: Pack = Pack {
 	is_usa: || false,
 	fur: crate::fur::spec,
 	fur_prop: crate::fur::hero_class,
-	achievements: None,
+	achievements: Some(&crate::ach::PACK), // [b55 N5]
 	// The modern Options page (parity wave 2 B): Cross on the Camera row of the game's Options list (modern_open.rs).
 	// The window side: rac2/host/menu.rs; the ticks play on the game thread's mixer (host/game.rs).
 	ui: Some(&crate::modern_menu::PACK),

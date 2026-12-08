@@ -22,6 +22,10 @@ use rac_engine::input::binds::{BIT, CROSS, TRIANGLE};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+/// [b80 U] The Upgrade button a script mod asks for (R25 / R26) and its binding words.
+#[path = "modern_grid_upgrade.rs"]
+pub mod upgrade;
+
 pub const PAGE_WEAPONS: u32 = 3;
 pub const PAGE_GADGETS: u32 = 4;
 pub const WEAPONS_CURSOR: u32 = 0x39b90;
@@ -186,8 +190,19 @@ pub fn find_items(ram: &[u8]) -> Option<u32> {
 	(0x10_0000..top.saturating_sub(40 * REC_SIZE)).step_by(4).find(|&a| item_tab_ok(ram, a))
 }
 
+/// [b72 I] The records hold the text ids of the disc that runs (USA: 0xa78 -> 0x32e2 [C RAM b71/m/d_pa_usa 3450: table 0x2624f0,
+/// PAL 0x262570]), so the anchors go through `tid`; with the PAL ids no table was found on USA and every grid page stayed classic.
 pub(crate) fn item_tab_ok(ram: &[u8], a: u32) -> bool {
-	rd16(ram, a + 22 * REC_SIZE + 8) == 0xa78 && rd(ram, a + 22 * REC_SIZE + 0x80) == 5000 && rd16(ram, a + 26 * REC_SIZE + 8) == 0xa7a && rd16(ram, a + 39 * REC_SIZE + 8) == 0xa96
+	use crate::modern_screen::tid;
+	rd16(ram, a + 22 * REC_SIZE + 8) == tid(0xa78) && rd(ram, a + 22 * REC_SIZE + 0x80) == 5000 && rd16(ram, a + 26 * REC_SIZE + 8) == tid(0xa7a) && rd16(ram, a + 39 * REC_SIZE + 8) == tid(0xa96)
+}
+
+/// [b72 I] The text of an id READ FROM RAM (an item record's name): `Texts::get` takes PAL ids and moves them through `tid`, an id of
+/// the running disc must not be moved again. PAL: the same as `Texts::get` (`tid` is the identity there).
+pub(crate) fn ram_text(ram: &[u8], t: &Texts, id: u32) -> Option<String> {
+	let a = (0..t.n).map(|k| t.start + 16 * k).find(|&a| rd(ram, a + 4) == id)?;
+	let p = (rd(ram, a) & 0x1ff_ffff) as usize;
+	ram.get(p..(p + 120).min(ram.len())).map(decode)
 }
 
 #[derive(Default)]
@@ -202,6 +217,8 @@ struct Game {
 	seq: u32,
 	/// [PC] nav lane: the pad returned last field (the edge rule of `filter`).
 	last: u16,
+	/// [b80 U] The owned item slot under the Weapons page cursor this field, -1 off the page (`upgrade::set_cursor`).
+	cursor: i32,
 }
 
 impl Game {
@@ -236,12 +253,12 @@ fn cell_of(ram: &[u8], items: u32, texts: &Texts, page: Page, item: u32, icon: u
 	if item == 0 {
 		return Cell::default();
 	}
-	let slot = rd8(ram, crate::modern_vendor::SLOT_MAP + item);
+	let slot = rd8(ram, crate::disc_usa::va(crate::modern_vendor::SLOT_MAP) + item);
 	let rec = items + if slot == 0 { item } else { slot } * REC_SIZE;
-	let owned = rd8(ram, OWNED + item) != 0;
-	let name = texts.get(ram, rd16(ram, rec + 8)).unwrap_or_default();
+	let owned = rd8(ram, crate::disc_usa::va(OWNED) + item) != 0;
+	let name = ram_text(ram, texts, rd16(ram, rec + 8)).unwrap_or_default(); // [b72 I] an id of the running disc
 	let max = rd16(ram, rec + 0x8e);
-	let ammo = (page == Page::Weapons && owned && max > 0).then(|| (rd(ram, crate::modern_vendor::AMMO + 4 * item), max));
+	let ammo = (page == Page::Weapons && owned && max > 0).then(|| (rd(ram, crate::disc_usa::va(crate::modern_vendor::AMMO) + 4 * item), max));
 	let extra = if page == Page::Weapons { crate::modern_grid_extra::extra(ram, items, texts, item, rec, owned) } else { Default::default() };
 	// Retail draws the MAPPED record's icon (+0x3c) in the weapon grid; the cell table's id is the fallback.
 	let icon = if page == Page::Weapons && owned && extra.icon != 0 { extra.icon } else { icon };
@@ -253,25 +270,30 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	let s = crate::modern_open::snap_now(ram)?;
 	let manager = crate::modern_screen::manager(ram, &s);
 	let page = gate(s.page_id, rd(ram, rd(ram, s.page + 0xe0).wrapping_add(0xe4)), manager)?;
+	if page == Page::Weapons {
+		// [b80 U] before the modern-style test: the mod's weapon_cursor also follows the Classic page.
+		let w = |k: u32| rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(WEAPONS_CURSOR) + 4 * k));
+		g.cursor = upgrade::cursor_slot([w(0), w(1), w(2)], &WEAPONS, WEAPON_COLS, |it| rd8(ram, crate::disc_usa::va(OWNED) + it) != 0);
+	}
 	if !READY.load(Ordering::Relaxed) || !crate::modern_open::modern() {
 		return None;
 	}
 	let (texts, tables, items) = g.locate(ram)?;
-	let level = rd(ram, LEVEL);
+	let level = rd(ram, crate::disc_usa::va(LEVEL));
 	crate::modern_grid_icons::want(level);
 	let cell = |base: u32, k: usize, it| cell_of(ram, items, &texts, page, it, if it == 0 { 0 } else { rd16(ram, base + 10 * k as u32) });
 	let (groups, sel) = match page {
 		Page::Weapons => {
-			let c = rd(ram, manager.wrapping_add(WEAPONS_CURSOR));
-			let (col, row) = (rd(ram, manager.wrapping_add(WEAPONS_CURSOR + 4)) as usize, rd(ram, manager.wrapping_add(WEAPONS_CURSOR + 8)) as usize);
+			let c = rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(WEAPONS_CURSOR)));
+			let (col, row) = (rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(WEAPONS_CURSOR) + 4)) as usize, rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(WEAPONS_CURSOR) + 8)) as usize);
 			if c != 1 || col >= WEAPON_COLS || row >= WEAPONS.len() / WEAPON_COLS {
 				return None;
 			}
 			(vec![Group { label: String::new(), cols: WEAPON_COLS, cells: WEAPONS.iter().enumerate().map(|(k, &i)| cell(tables.weapons, k, i)).collect() }], (0, row * WEAPON_COLS + col))
 		}
 		Page::Gadgets => {
-			let c = rd(ram, manager.wrapping_add(GADGETS_CURSOR));
-			let id = rd(ram, manager.wrapping_add(GADGETS_CURSOR + 12));
+			let c = rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(GADGETS_CURSOR)));
+			let id = rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(GADGETS_CURSOR) + 12));
 			let at = GADGETS.iter().enumerate().find_map(|(gi, (its, _))| its.iter().position(|&i| i == id && id != 0).map(|k| (gi, k)))?;
 			if c != 1 {
 				return None;
@@ -281,10 +303,10 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 		}
 	};
 	let tabs = PAUSE_IDS.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
-	let site = site_id(rd(ram, LEVEL)).and_then(|id| texts.get(ram, id)).unwrap_or_default();
+	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| texts.get(ram, id)).unwrap_or_default();
 	let equip = texts.get(ram, T_EQUIP).map(|t| decode(t.as_bytes())).unwrap_or_default();
 	let no_ammo = texts.get(ram, T_NO_AMMO).unwrap_or_default();
-	Some(Facts { page, groups, sel, tabs, site, bolts: rd(ram, BOLTS) as i32, equip, no_ammo, level })
+	Some(Facts { page, groups, sel, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, equip, no_ammo, level })
 }
 
 /// The pulses that bring the game's cursor to a cell (and equip it / go back): two fields pressed, two released, so every press is
@@ -424,7 +446,10 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let mut gg = lock(&GAME);
 	let g = gg.get_or_insert_with(Game::default);
 	g.prev = b;
+	upgrade::begin_field(); // [b80 U]
+	g.cursor = -1;
 	let f = if rac_engine::ui::is_open() { None } else { read(ram, g) };
+	upgrade::set_cursor(g.cursor);
 	let Some(f) = f else {
 		*lock(&FACTS) = None;
 		(g.walk, g.seq, g.last) = (Walk::default(), SEQ.load(Ordering::Relaxed), b);
@@ -436,7 +461,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if seq != g.seq {
 		g.seq = seq;
 		if let Some((to, confirm, back)) = lock(&REQ).take() {
-			let off = if f.page == Page::Weapons { WEAPONS_CURSOR } else { GADGETS_CURSOR };
+			let off = crate::modern_screen::mgr_off(if f.page == Page::Weapons { WEAPONS_CURSOR } else { GADGETS_CURSOR }); // [b71 M] USA -0xb0
 			g.walk = Walk { target: Some(to), confirm, back, at: crate::modern_jump::at(crate::modern_jump::manager(ram), off), ..Walk::default() };
 		}
 	}
@@ -444,7 +469,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if crate::modern_tabs::want_back(f.page.tab()) {
 		g.walk = Walk { back: true, ..Walk::default() };
 	}
-	let mut out = b;
+	let mut out = crate::modern_screen::circle_back(b); // [b85 N] rac-rs2#22
 	if g.walk.busy() {
 		// [PC] nav lane: a press held last field is no new edge (a new request mid-pulse): wait one field.
 		let w = if g.walk.phase == 0 && g.last & crate::modern_open::MENU_BTNS != 0 { 0 } else { g.walk.step(&f) };

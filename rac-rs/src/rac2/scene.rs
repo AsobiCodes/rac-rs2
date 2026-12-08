@@ -71,13 +71,13 @@ pub struct View {
 impl View {
 	pub fn read(m: &ee_oracle::Machine, a: &Addrs) -> Option<View> {
 		let b = a.basis;
-		if m.rdf(b + 0x3c) != 1024.0 {
+		if rf(m, b + 0x3c) != 1024.0 {
 			return None;
 		}
-		let eye = m.rdv3(b + 0x30).map(|v| v / 1024.0);
-		let basis = [m.rdv3(b), m.rdv3(b + 0x10), m.rdv3(b + 0x20)];
-		let (fx, fy) = (m.rdf(a.proj) * addrs::CAM_PROJ_UNIT, m.rdf(a.proj + 0x14) * addrs::CAM_PROJ_UNIT);
-		let half = [m.rdf(a.half), m.rdf(a.half + 4)];
+		let eye = rv3(m, b + 0x30).map(|v| v / 1024.0);
+		let basis = [rv3(m, b), rv3(m, b + 0x10), rv3(m, b + 0x20)];
+		let (fx, fy) = (rf(m, a.proj) * addrs::CAM_PROJ_UNIT, rf(m, a.proj + 0x14) * addrs::CAM_PROJ_UNIT);
+		let half = [rf(m, a.half), rf(m, a.half + 4)];
 		let ok = eye.iter().chain(basis.iter().flatten()).all(|x| x.is_finite()) && fx > 1.0 && fy > 1.0 && half[0] > 1.0 && half[1] > 1.0;
 		ok.then_some(View { eye, basis, fx, fy, half })
 	}
@@ -130,6 +130,12 @@ pub struct Moby {
 	/// minigame grid lines (classes 0xafa / 0xafc, state 0096): the game pulses +0x78 = 0xfe0000XX and the emulated picture's vertex colours are (XX, 0, 0)].
 	/// Drawn in this colour instead of the lit one: only the class's second-to-last packet, one-joint classes ([C] README format facts, `props::class_tint`); not R&C1's colour_start rule.
 	pub tint: Option<u32>,
+	/// [b70 X] The draw alpha +0x23 (0x80 = solid). Retail's moby draw (R&C1's kernel; Todano 0x31db04 / 0x31dbf4) skips a moby under 8 and
+	/// draws it with header alpha fade * +0x23 >> 7 through the blended moby pass (ALPHA 0x8044, TEST 0x5360b): the explosion domes
+	/// (class 0x70, 0x30 / 0x20) are see-through [C: rac2/notes_explosions.md]. The engine applies it as R&C1's (`Kind::Retail`).
+	pub alpha: u8,
+	/// [b70 X] Flag +0x34 bit 0x200: drawn additive (ALPHA_1 0x48, Cs * As + Cd, both faces), R&C1's `is_additive` [C: Todano 0x31e334..0x31e388].
+	pub additive: bool,
 	/// A shadow caster: drawn after the volumes and the darken (retail draws its casters on the deferred list after the volumes,
 	/// so they are never darkened themselves [C: R&C1 shadows.md "Frame position"]).
 	pub late: bool,
@@ -175,6 +181,10 @@ pub struct Scene {
 	/// [PC] The pause menu's root page is current in RAM after this field (modern_screen.rs `pause_up`, read only): the game
 	/// re-points its camera from that field on, before the GS flags the frozen run (host/freeze.rs holds the world from before it).
 	pub paused: bool,
+	/// [b59 T] The game's tie instance matrices this field (tie_move.rs; the same Arc while unchanged, None = no tie table).
+	pub tie_mats: Option<Arc<Vec<crate::tie_move::Mat>>>,
+	/// [b77 G2] Per tie record whether retail skips it this field (tie_hide.rs; the same Arc while unchanged).
+	pub tie_hide: Option<Arc<Vec<bool>>>,
 }
 
 /// The RAM addresses of the running level's render state (`Addrs`), found again whenever the level word changes or the camera
@@ -201,6 +211,18 @@ pub struct Resolver {
 	base: u32,
 	/// [b54] Units whose decode with the level file's textures failed (logged once).
 	file_bad: HashSet<u32>,
+	/// [b59 T] The tie matrix table of the last field (tie_move.rs).
+	tie_mats: crate::tie_move::Reader,
+	/// [b77 G2] The hidden tie flags of the last field (tie_hide.rs).
+	tie_hide: crate::tie_hide::Reader,
+	/// [b106 FPS2, review b104 RV5-F3] `Scene::read`'s own work lists, kept across fields (cleared before use): the run-time mobies'
+	/// positions and the shadow caster records.
+	spawned: Vec<[f32; 3]>,
+	casters: Vec<u32>,
+	/// [b106 FPS2] How many mobies / movers the last field's scene held: the next field's Vecs start that large instead of growing
+	/// (and recopying) from empty. Only a capacity, never content.
+	last_mobies: usize,
+	last_movers: usize,
 }
 
 impl Resolver {
@@ -218,8 +240,16 @@ impl Resolver {
 			crate::gsfull::texreq::level_reset();
 			(self.chrome, self.chrome_hdr) = (None, 0);
 		}
+		// [b76 T] USA: no level image in RAM yet (scope = boot ELF: the load of the level the word names has begun, its overlay is not
+		// in): no render state. The shape scan finds a stale block there and walks a garbage moby table [C: b75 sweep usa_l08: level
+		// word 8 from field ~1000, camera 1b9240 / moby table 1ae024 until the scope change at 1621, 6700 bogus "RAM class" lines,
+		// fields 1000..1500 47 s against PAL's 9 s; the real state 1be280 after it]. PAL: no scope, unchanged.
+		if crate::disc_usa::usa() && crate::disc_usa::scope() == crate::disc_usa::SCOPE_BOOT {
+			self.addrs = None;
+			return None;
+		}
 		if let Some(a) = self.addrs {
-			if m.rdf(a.basis + 0x3c) == 1024.0 && !crate::space_flight::stale(&m.cpu.mem.ram, &a) { // [b47 X5] found again when the flight starts / ends
+			if rf(m, a.basis + 0x3c) == 1024.0 && !crate::space_flight::stale(&m.cpu.mem.ram, &a) { // [b47 X5] found again when the flight starts / ends
 				return Some(a);
 			}
 			self.addrs = None;
@@ -274,7 +304,7 @@ impl Resolver {
 	fn ram_unit(&mut self, m: &ee_oracle::Machine, hdr: u32, ckey: u32, id: u32, part: Option<Part>) {
 		let key = id;
 		let ram = &m.cpu.mem.ram[..32 << 20];
-		let sig = ((m.rd32(hdr + 4) as u64) << 32 | m.rd32(hdr + 0x24) as u64) ^ part.map_or(0, |p| (p.first as u64) << 40 | (p.count as u64) << 48);
+		let sig = ((r32(m, hdr + 4) as u64) << 32 | r32(m, hdr + 0x24) as u64) ^ part.map_or(0, |p| (p.first as u64) << 40 | (p.count as u64) << 48);
 		// [b49 U2b] The class's contents too: the held weapon is one buffer / one class id for every weapon, and two weapons can share both header words and the TEX0 list.
 		let field = self.field;
 		let stamp = match self.stamps.get(&hdr) {
@@ -384,7 +414,8 @@ impl Resolver {
 			}
 		}
 		if let Some(c) = &c {
-			if std::env::var_os("RAC2_LOG").is_some() {
+			static ENV_LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+			if *ENV_LOG.get_or_init(|| std::env::var_os("RAC2_LOG").is_some()) {
 				eprintln!("rac2: RAM class at {hdr:#x}{}: {} triangles, {}TEX0 {:x?}", part.map_or(String::new(), |p| format!(" part {}", p.bit)), c.0.mesh.faces.len(), if file { "level-file textures, " } else { "" }, c.1);
 			}
 			let mut l: Vec<(u32, RamClass)> = self.ram_list.iter().filter(|e| e.0 != key).cloned().collect();
@@ -464,13 +495,13 @@ fn log_tex0() -> bool {
 
 impl Scene {
 	pub fn read(m: &ee_oracle::Machine, res: &mut Resolver) -> Scene {
-		let level = m.rd32(ee_oracle::rc2::LEVEL) as i32;
+		let level = r32(m, ee_oracle::rc2::level_addr()) as i32;
 		let none = Scene { level, ..Scene::default() };
 		let Some(addrs) = res.get(m, level) else { return none };
 		let Some(view) = View::read(m, &addrs) else { return none };
 		// The level's GS Z offset for the layers' and the overlay's depth (engine `layer_tris::set_far_word`).
-		rac_engine::gsfull::layer_tris::set_far_word(m.rdf(addrs.proj - addrs::PROJ_FAR_BELOW));
-		let base = m.rd32(addrs.core) & 0x01ff_ffff;
+		rac_engine::gsfull::layer_tris::set_far_word(rf(m, addrs.proj - addrs::PROJ_FAR_BELOW));
+		let base = r32(m, addrs.core) & 0x01ff_ffff;
 		res.base = base;
 		// [b54] The level file's texture slots, once the world is loaded: the units decoded before it are decoded again.
 		if res.file_tex.is_none() && file_tex_on() {
@@ -483,38 +514,46 @@ impl Scene {
 		let chunk = crate::chunks::ram_sig(&m.cpu.mem.ram, base);
 		// Moby list words: first record, end of the level's own mobies, end of the records the game spawns at run time (weapons,
 		// effects, Ratchet's attachments) [C: Aranos 0x1964480 / 0x1981880 / 0x199a680, level 1 alike].
-		let (mut a, end) = (m.rd32(addrs.moby) & 0x01ff_ffff, m.rd32(addrs.moby + 8) & 0x01ff_ffff);
-		let own_end = m.rd32(addrs.moby + 4) & 0x01ff_ffff;
-		let mut mobies = Vec::new();
-		let mut spawned = Vec::new();
-		let mut movers = Vec::new();
+		let (mut a, end) = (r32(m, addrs.moby) & 0x01ff_ffff, r32(m, addrs.moby + 8) & 0x01ff_ffff);
+		let own_end = r32(m, addrs.moby + 4) & 0x01ff_ffff;
+		let mut mobies = Vec::with_capacity(res.last_mobies);
+		let mut spawned = std::mem::take(&mut res.spawned);
+		spawned.clear();
+		let mut movers = Vec::with_capacity(res.last_movers);
 		let hero_rec = a;
-		let hero = (a < end).then(|| m.rdv3(a + 0x10));
+		let hero = (a < end).then(|| rv3(m, a + 0x10));
 		let known = known(level);
 		// [PC] The mobies the game left out, re-tested only while the render thread wants them (moby_cull.rs `WANT`).
 		let want = crate::moby_cull::want();
 		let dv = if want != 0 { crate::moby_cull::DrawView::read(m, &addrs) } else { None };
 		let pick = Pick { dv: dv.as_ref(), want };
 		// The shadow pass: the caster list (records - 0x180, {moby, fade, straddle} entries) and the records [C].
-		let sh = addrs.shadow.filter(|s| m.rd32(s.gate) != 0);
-		let casters: Vec<u32> = sh.map(|s| (0..48).map(|i| m.rd32(s.records - 0x180 + 8 * i) & 0x01ff_ffff).take_while(|&a| a != 0).collect()).unwrap_or_default();
+		let sh = addrs.shadow.filter(|s| r32(m, s.gate) != 0);
+		let mut casters = std::mem::take(&mut res.casters);
+		casters.clear();
+		if let Some(s) = sh {
+			casters.extend((0..48).map(|i| r32(m, s.records - 0x180 + 8 * i) & 0x01ff_ffff).take_while(|&a| a != 0));
+		}
 		let (shadow_owners, shadows): (Vec<u32>, Vec<_>) = sh.map(|s| crate::shadows::read_indexed(m, s.records)).unwrap_or_default().into_iter().map(|(i, rc)| (casters.get(i).copied().unwrap_or(0), rc)).unzip();
 		if base != 0 && a < end && end - a < 0x40_0000 {
 			while a < end {
-				if let Some(x) = moby_at(m, res, a, base, a >= own_end || known.as_ref().is_some_and(|k| !k.contains(&m.rd32(a + 0x24).wrapping_sub(base))), &pick) {
+				if let Some(x) = moby_at(m, res, a, base, a >= own_end || known.as_ref().is_some_and(|k| !k.contains(&r32(m, a + 0x24).wrapping_sub(base))), &pick) {
 					let drawn = x.cut.is_none();
 					if a >= own_end && drawn {
 						spawned.push(x.pos);
 					}
 					if drawn && a != hero_rec {
-						movers.push((a, x.pos, m.rdf(a + 0xc) / 1024.0));
+						movers.push((a, x.pos, rf(m, a + 0xc) / 1024.0));
 					}
 					mobies.push(Moby { late: drawn && casters.contains(&a), ..x });
 				}
 				a += addrs::MOBY_SIZE;
 			}
 		}
-		Scene { view: Some(view), level, chunk, mobies, ram_classes: res.ram_list.clone(), chrome: res.chrome, shadows, shadow_owners, field: 0, hero_group: hero_group(hero, &spawned), under: crate::under::flag(&m.cpu.mem.ram, level), fog_live: crate::under::fog_lagged(&m.cpu.mem.ram, level), movers, ship_fight: m.rd32(0x18c134) == 49 && m.rd32(0x18c13c) == 9, paused: false }
+		let hero_group = hero_group(hero, &spawned);
+		(res.last_mobies, res.last_movers) = (mobies.len(), movers.len());
+		(res.spawned, res.casters) = (spawned, casters);
+		Scene { view: Some(view), level, chunk, mobies, ram_classes: res.ram_list.clone(), chrome: res.chrome, shadows, shadow_owners, field: 0, hero_group, under: crate::under::flag(&m.cpu.mem.ram, level), fog_live: crate::under::fog_lagged(&m.cpu.mem.ram, level), movers, ship_fight: r32(m, crate::disc_usa::va(0x18c134)) == 49 && r32(m, crate::disc_usa::va(0x18c13c)) == 9, paused: false, tie_mats: res.tie_mats.read(&m.cpu.mem.ram, level), tie_hide: res.tie_hide.read(&m.cpu.mem.ram, level) }
 	}
 }
 
@@ -573,22 +612,62 @@ impl Pick<'_> {
 	}
 }
 
+/// [b85 U] rac-rs2#23 (USA, first trip Oozla -> Maktar: the game thread panicked "range end index 33554435 out of range for slice of
+/// length 32 MB" in `Machine::rd32`): the scene read follows RAM pointers of a moby table that can be junk while a level is replaced
+/// [C: the reporter's recording replayed on build 84 USA, after the Galactic Map's Travel the render state was found again with the
+/// table 0x1b11e0, whose records name class headers such as 0x73f41a / 0xe9fb75, and `metal_tex0` walked their packet lists];
+/// `Machine::rd32` / `rd16` index the 32 MB RAM with no bound, so a word read starting in its last 3 bytes panicked. These readers
+/// give 0 there instead (every in-range read is unchanged).
+fn r32(m: &ee_oracle::Machine, a: u32) -> u32 {
+	rd_u32(&m.cpu.mem.ram, a)
+}
+
+fn rd_u32(ram: &[u8], a: u32) -> u32 {
+	let i = (a & 0x01ff_ffff) as usize;
+	ram.get(i..i + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn r16(m: &ee_oracle::Machine, a: u32) -> u16 {
+	let i = (a & 0x01ff_ffff) as usize;
+	m.cpu.mem.ram.get(i..i + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn rf(m: &ee_oracle::Machine, a: u32) -> f32 {
+	f32::from_bits(r32(m, a))
+}
+
+fn rv3(m: &ee_oracle::Machine, a: u32) -> [f32; 3] {
+	[rf(m, a), rf(m, a + 4), rf(m, a + 8)]
+}
+
+/// [b85 U] A moby class header is qword aligned and leaves room for its 0x48-byte header below the end of RAM [C: all 148 distinct
+/// headers of the RAC2_MOBYLOG runs in b7x / b8x are 16-aligned; the junk table of rac-rs2#23 names 0x73f41a, 0xe9fb75, 0x19c4e5f]:
+/// a record naming anything else is junk and is not decoded (no class, no metal packet walk).
+fn class_hdr_ok(hdr: u32) -> bool {
+	hdr % 16 == 0 && hdr <= 0x0200_0000 - 0x100
+}
+
 /// The moby record at `a` when the game drew it last field, or a moby it left out that `pick` keeps (`Moby::cut`) (`from_ram`: its
 /// class is read from RAM, not the level file).
 fn moby_at(m: &ee_oracle::Machine, res: &mut Resolver, a: u32, base: u32, from_ram: bool, pick: &Pick) -> Option<Moby> {
 	let slot = m.rd8(a + 0x20);
-	let hdr = m.rd32(a + 0x24) & 0x01ff_ffff;
-	if hdr == 0 || slot >= 0xfd {
+	let hdr = r32(m, a + 0x24) & 0x01ff_ffff;
+	if hdr == 0 || slot >= 0xfd || !class_hdr_ok(hdr) {
 		return None;
 	}
 	// +0x31: the game drew the moby last frame (R&C1's `drawn`) [C: Aranos field 2640: 17 of 462 live mobies, the hidden helpers
 	// that ride on Ratchet (classes 0x259, 0x25f) at 0].
 	let cut = if m.rd8(a + 0x31) == 0 { Some(pick.cut(m, a, slot)?) } else { None };
 	let key = hdr.wrapping_sub(base);
-	if hide_class(m.rd32(a + 0xa8) >> 16) || retail_unseen(m.rd32(a + 0xa8) >> 16) {
+	if hide_class(r32(m, a + 0xa8) >> 16) || retail_unseen(r32(m, a + 0xa8) >> 16) {
 		return None;
 	}
-	let from_ram = from_ram || ram_forced(m.rd32(a + 0xa8) >> 16);
+	// [b71 K] Retail's moby draw skips a moby whose draw alpha +0x23 is under 8 (Todano 0x31db04 [C]). [b72 F m2] Before any
+	// texture request (the metal map's `texreq::want` below, `ram_class`): a skipped moby asks for nothing.
+	if m.rd8(a + 0x23) < 8 {
+		return None;
+	}
+	let from_ram = from_ram || ram_forced(r32(m, a + 0xa8) >> 16);
 	// Records spawned at run time (past the level's own) always come from RAM: Ratchet's helmet (0x50a) and boot pieces (0xa73)
 	// have level-file entries whose texture slots name the wrong level textures; the game drew them with TEX0 words it wrote into
 	// their packets [C: Aranos field 2500].
@@ -597,13 +676,13 @@ fn moby_at(m: &ee_oracle::Machine, res: &mut Resolver, a: u32, base: u32, from_r
 	}
 	// Part mask (+0x7c): a piece or an intact moby with limbs on is drawn from the class's part packets, which the base class
 	// does not hold; their classes are decoded from RAM whether the base class comes from the level file or from RAM.
-	let mask = rac_formats::rc2::mobies::part_mask(&m.cpu.mem.ram[..32 << 20], hdr as usize, m.rd32(a + 0x7c) as u16);
+	let mask = rac_formats::rc2::mobies::part_mask(&m.cpu.mem.ram[..32 << 20], hdr as usize, r32(m, a + 0x7c) as u16);
 	if mask != 0 {
 		res.ram_parts(m, hdr, key, mask);
 	}
 	// Class id 0 (+0xaa) = Ratchet: his helmet's metal packet carries the environment map's TEX0, read again whenever his class
 	// header moves (not once per level: a stale word would name other VRAM).
-	if m.rd32(a + 0xa8) >> 16 == 0 && (res.chrome.is_none() || res.chrome_hdr != hdr) {
+	if r32(m, a + 0xa8) >> 16 == 0 && (res.chrome.is_none() || res.chrome_hdr != hdr) {
 		let t = metal_tex0(m, hdr);
 		if t.is_some() {
 			res.chrome_hdr = hdr;
@@ -614,31 +693,32 @@ fn moby_at(m: &ee_oracle::Machine, res: &mut Resolver, a: u32, base: u32, from_r
 			crate::gsfull::texreq::want(t);
 		}
 	}
-	let pos = m.rdv3(a + 0x10);
-	let rows = [m.rdv3(a + 0xc0), m.rdv3(a + 0xd0), m.rdv3(a + 0xe0)];
-	let scale = m.rdf(a + 0x2c);
+	let pos = rv3(m, a + 0x10);
+	let rows = [rv3(m, a + 0xc0), rv3(m, a + 0xd0), rv3(m, a + 0xe0)];
+	let scale = rf(m, a + 0x2c);
 	if !pos.iter().chain(rows.iter().flatten()).all(|x| x.is_finite()) || !scale.is_finite() || zero_basis(&rows) {
 		return None;
 	}
 	let pose = crate::ram_anim::pose_from_ram(&m.cpu.mem.ram, a).ok().filter(|p| !p.is_empty() && p.iter().flatten().all(|x| x.is_finite()));
-	if std::env::var_os("RAC2_MOBYLOG").is_some() {
-		eprintln!("rac2: moby {a:#x} class {:#x} key {key:#x} hdr {hdr:#x} at {pos:?} joints {}", m.rd32(a + 0xa8) >> 16, pose.as_ref().map_or(0, |p| p.len()));
+	static ENV_MOBYLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+	if *ENV_MOBYLOG.get_or_init(|| std::env::var_os("RAC2_MOBYLOG").is_some()) {
+		eprintln!("rac2: moby {a:#x} class {:#x} key {key:#x} hdr {hdr:#x} at {pos:?} joints {}", r32(m, a + 0xa8) >> 16, pose.as_ref().map_or(0, |p| p.len()));
 	}
-	let amb = m.rd32(a + 0x3c);
-	Some(Moby { key, addr: a, pos, rows, scale, mask, pose: pose.map(Arc::new), light: ([amb as u8, (amb >> 8) as u8, (amb >> 16) as u8], m.rd32(a + 0x38)), tint: (m.rd32(a + 0x34) & 0x10 != 0).then(|| m.rd32(a + 0x78)), late: false, cut })
+	let amb = r32(m, a + 0x3c);
+	Some(Moby { key, addr: a, pos, rows, scale, mask, pose: pose.map(Arc::new), light: ([amb as u8, (amb >> 8) as u8, (amb >> 16) as u8], r32(m, a + 0x38)), tint: (r32(m, a + 0x34) & 0x10 != 0).then(|| r32(m, a + 0x78)), alpha: m.rd8(a + 0x23), additive: r16(m, a + 0x34) & 0x200 != 0, late: false, cut })
 }
 
 /// The first GS TEX0 in the AD data of a RAM class's metal packets (header +6 count, +7 first index; the game writes the
 /// environment map's TEX0 there at load) [C: Aranos hero 0x10bc4c0 metal packet 0: 0x80058305ddb08b00, 128x128 T8H at TBP 0xb00].
 fn metal_tex0(m: &ee_oracle::Machine, hdr: u32) -> Option<u64> {
-	let table = m.rd32(hdr) & 0x01ff_ffff;
+	let table = r32(m, hdr) & 0x01ff_ffff;
 	let (count, first) = (m.rd8(hdr + 6) as u32, m.rd8(hdr + 7) as u32);
 	for k in 0..count {
 		let e = table + (first + k) * 16;
-		let (list, qw) = (m.rd32(e) & 0x01ff_ffff, m.rd32(e + 4) & 0xffff);
+		let (list, qw) = (r32(m, e) & 0x01ff_ffff, r32(m, e + 4) & 0xffff);
 		let (mut a, end) = (list, list + qw * 16);
 		while a < end && a < 0x0200_0000 {
-			let c = m.rd32(a);
+			let c = r32(m, a);
 			let cmd = (c >> 24) & 0x7f;
 			if cmd & 0x60 != 0x60 {
 				a += 4;
@@ -653,8 +733,8 @@ fn metal_tex0(m: &ee_oracle::Machine, hdr: u32) -> Option<u64> {
 			if cmd & 0xf == 0xc {
 				for q in (0..bytes).step_by(16) {
 					let at = a + 4 + q;
-					if m.rd32(at + 8) & 0xff == 6 {
-						return Some(m.rd32(at) as u64 | (m.rd32(at + 4) as u64) << 32);
+					if r32(m, at + 8) & 0xff == 6 {
+						return Some(r32(m, at) as u64 | (r32(m, at + 4) as u64) << 32);
 					}
 				}
 			}
@@ -675,6 +755,29 @@ fn zero_basis(rows: &[[f32; 3]; 3]) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// [b85 U] rac-rs2#23: a word read in the last 3 bytes of the 32 MB RAM gives 0 (it panicked); in-range reads are unchanged.
+	#[test]
+	fn word_read_at_the_end_of_ram_does_not_panic() {
+		let mut ram = vec![0u8; 32 << 20];
+		ram[0x1ff_fffc..].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+		assert_eq!(rd_u32(&ram, 0x1ff_fffc), 0x1234_5678);
+		assert_eq!(rd_u32(&ram, 0x21ff_fffc), 0x1234_5678);
+		for a in [0x1ff_fffd, 0x1ff_fffe, 0x1ff_ffff, 0xffff_ffff] {
+			assert_eq!(rd_u32(&ram, a), 0);
+		}
+	}
+
+	/// [b85 U] Junk class headers of rac-rs2#23's table are refused; real (qword-aligned) ones pass.
+	#[test]
+	fn class_header_must_be_aligned_and_inside_ram() {
+		for h in [0x10bc4c0, 0x1964480, 0x1a00000] {
+			assert!(class_hdr_ok(h));
+		}
+		for h in [0x73f41a, 0xe9fb75, 0x19c4e5f, 0x1ff_fffb, 0x1ff_fff0] {
+			assert!(!class_hdr_ok(h));
+		}
+	}
 
 	#[test]
 	fn zero_basis_only_for_all_zero_rows() {

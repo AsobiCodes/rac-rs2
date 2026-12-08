@@ -746,7 +746,7 @@ impl Kernel {
     pub fn fresh(extra_hooks: Option<&str>) -> Kernel {
         let mut k = Kernel::default();
         let mut hk = vec![false; 1 << 23];
-        read_hooks(if crate::ver::rc2() { crate::rc2::HOOKS } else { HOOKS }, &mut k, &mut hk);
+        read_hooks(if crate::ver::rc2() { crate::rc2::hooks() } else { HOOKS }, &mut k, &mut hk);
         if let Some(p) = extra_hooks {
             if let Ok(t) = std::fs::read_to_string(p) {
                 read_hooks(&t, &mut k, &mut hk);

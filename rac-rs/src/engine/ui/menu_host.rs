@@ -92,6 +92,14 @@ pub fn open(front: bool, tab: &str, pad: Option<PadSample>) -> bool {
 	true
 }
 
+/// [b85 N] rac-rs2#22: the page's hint bar starts with the device the pack knows (the page opened with a pad press was showing keycaps
+/// until the next button: the engine only notes a button that goes DOWN while the page is up). Call right after `open`.
+pub fn set_device(pad: bool) {
+	if let Some(ui) = lock().as_mut() {
+		ui.model.device = if pad { super::Device::Pad } else { super::Device::Keyboard };
+	}
+}
+
 /// Leaves the page: pending changes go to the game first, the held buttons stay eaten until released.
 fn finish(slot: &mut Option<Ui>) {
 	if let Some(mut ui) = slot.take() {

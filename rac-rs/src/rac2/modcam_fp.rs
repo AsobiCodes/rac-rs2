@@ -153,7 +153,7 @@ pub fn pre_field(mem: &mut Mem, look: [i16; 2]) {
 		return;
 	}
 	let ram: &[u8] = &mem.ram;
-	let hero_cam = rd(ram, crate::modcam_yield::HERO_CAM);
+	let hero_cam = rd(ram, crate::disc_usa::va(crate::modcam_yield::HERO_CAM));
 	// [b50 V3] Review finding 1: the mode word is read only when the hero's camera word says "look" (4).
 	let mode = (hero_cam == LOOK_MODE).then(|| crate::pc_input::find_mode(ram).map(|m| rd(ram, m as u32))).flatten();
 	LOOKING.store(looking_of(hero_cam, mode), Ordering::Relaxed);
@@ -177,7 +177,7 @@ pub fn pre_field(mem: &mut Mem, look: [i16; 2]) {
 	if look == [0, 0] {
 		return;
 	}
-	let hero = rd(ram, HERO_CELL) & 0x01ff_ffff;
+	let hero = rd(ram, crate::disc_usa::va(HERO_CELL)) & 0x01ff_ffff;
 	if hero == 0 || (hero + HERO_UP + 12) as usize > ram.len() {
 		return;
 	}
@@ -185,7 +185,7 @@ pub fn pre_field(mem: &mut Mem, look: [i16; 2]) {
 	let (dyaw, dpitch) = crate::modcam_pose::turn(look, [0.0; 2], &g);
 	// Retail's own gate of the stick pitch: a camera switch blend running and the previous hero state 2.
 	let blend = rac_formats::bytes::u16_at(ram, basis.wrapping_sub(crate::modcam_blend::BLEND_BELOW_BASIS) as usize).unwrap_or(0);
-	let dpitch = if blend != 0 && rd(ram, HERO_PREV_STATE) == 2 { 0.0 } else { dpitch };
+	let dpitch = if blend != 0 && rd(ram, crate::disc_usa::va(HERO_PREV_STATE)) == 2 { 0.0 } else { dpitch };
 	let fwd = [rf(ram, rec), rf(ram, rec + 4), rf(ram, rec + 8)];
 	let up = [rf(ram, hero + HERO_UP), rf(ram, hero + HERO_UP + 4), rf(ram, hero + HERO_UP + 8)];
 	let Some((rows, pitch)) = turn_view(fwd, up, rf(ram, state + STATE_PITCH), dyaw, dpitch) else { return };

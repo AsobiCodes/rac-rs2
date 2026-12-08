@@ -91,7 +91,7 @@ fn rd(ram: &[u8], a: u32) -> i32 {
 
 /// The gate that holds in this RAM image (EE RAM, offset = address), None = the Modern camera may drive.
 pub fn hero_gate(ram: &[u8]) -> Option<Gate> {
-	gate_of(rd(ram, HERO_STATE), rd(ram, HERO_GROUP), rd(ram, HERO_CAM))
+	gate_of(rd(ram, crate::disc_usa::va(HERO_STATE)), rd(ram, crate::disc_usa::va(HERO_GROUP)), rd(ram, crate::disc_usa::va(HERO_CAM)))
 }
 
 /// Retail drives the camera in this field (for other packages: e.g. the cursor rule may read it).
@@ -158,7 +158,7 @@ mod tests {
 			("0294", false), // heli-pack glide
 		];
 		for (st, want) in cases {
-			let Ok(ram) = std::fs::read(format!("E:/ratchet/rac2/states/fg1/{st}/eeMemory.bin")) else {
+			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{st}/eeMemory.bin")) else {
 				eprintln!("state bank not present: skipped");
 				return;
 			};

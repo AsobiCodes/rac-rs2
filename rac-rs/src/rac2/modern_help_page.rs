@@ -12,6 +12,9 @@ use rac_engine::ui::kit::TextMeasure;
 use rac_engine::ui::prim::{Align, Border, FontRole, Prim, Rect, Rgba, TextRun};
 use rac_engine::ui::theme::*;
 
+#[path = "modern2_help.rs"]
+mod help2;
+
 const PAD: f32 = 20.0;
 const ROW_H: f32 = 58.0;
 /// The picture hole's box in the detail panel; the icon is fitted inside it.
@@ -53,7 +56,7 @@ pub const OPEN: [&str; 5] = ["Select", "Choisir", "Ausw\u{e4}hlen", "Elegir", "S
 
 #[allow(clippy::too_many_arguments)]
 fn text(out: &mut Vec<Prim>, x: f32, y: f32, role: FontRole, px: f32, colour: Rgba, align: Align, max_w: f32, s: &str) {
-	out.push(Prim::Text(TextRun { x, y, role, px, colour, align, max_w, track: 0.0, text: s.to_string() }));
+	out.push(Prim::Text(TextRun { x, y, role, px, colour, align, max_w, track: 0.0, text: if rac_engine::ui::skin::v2() { rac_engine::ui::inline::modern2(s) } else { s.to_string() } }));
 }
 
 fn fill(out: &mut Vec<Prim>, rect: Rect, radius: f32, fill: Rgba, border: Option<(f32, Rgba)>) {
@@ -63,6 +66,9 @@ fn fill(out: &mut Vec<Prim>, rect: Rect, radius: f32, fill: Rgba, border: Option
 /// The page body. `aspect` = the game picture's aspect (the overlay fills the picture rect, so a crop of w x h overlay pixels
 /// shows with aspect (w * aspect) : (h * 512 / 448)).
 pub fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32) -> Built {
+	if rac_engine::ui::skin::v2() {
+		return help2::build(f, m, aspect);
+	}
 	let mut out = Vec::new();
 	fill(&mut out, GRID_PANEL, 16.0, PANEL, Some((1.0, HAIRLINE)));
 	let inner = GRID_PANEL.inset(PAD);

@@ -321,7 +321,9 @@ impl Gs {
         if l.blk_gen.is_empty() {
             return l.up_gen != since;
         }
-        texreq::tex_spans(tex0).iter().any(|&(lo, hi)| l.blk_gen[(lo.min(NBLK)) as usize..hi.min(NBLK) as usize].iter().any(|&g| g > since))
+        // [RV3b-B1] A palette span past block 0x3fff counts its wrapped blocks at 0.. too (`texreq::in_vram`).
+        let up = |&(lo, hi): &(u32, u32)| l.blk_gen[lo as usize..hi as usize].iter().any(|&g| g > since);
+        texreq::tex_spans(tex0).iter().any(|&(lo, hi)| texreq::in_vram(lo, hi).iter().any(up))
     }
 
     /// The field about to be fed is a frozen-screen one (pause / title menu over the picture the game froze): its layers are not

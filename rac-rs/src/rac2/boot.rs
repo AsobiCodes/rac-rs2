@@ -8,11 +8,14 @@ pub fn boot(iso: &str) -> Result<(Machine, std::sync::mpsc::Receiver<Job>), Stri
 	crate::options::cold_language();
 	let mut m = Machine::cold(iso, "")?;
 	if !ee_oracle::ver::rc2() {
-		return Err(format!("{iso}: not the Ratchet & Clank 2 PAL disc (SCES_516.07)"));
+		return Err(format!("{iso}: not a Ratchet & Clank 2 disc (PAL SCES-51607 or USA SCUS-97268)"));
 	}
+	log_disc();
 	// The recompiled retail code (oracle/rc2gen): a set runs only while all its functions match RAM, so the boot and the menus
 	// run on the interpreter until the code they use is in place. ORACLE_REC=0 keeps the interpreter alone.
 	crate::register();
+	// [b57 Q] The movie player of the front end the game loads after Quit Game (interpreted: only a host stub reaches it).
+	crate::movie_overlay::hook_front(&mut m);
 	let n = m.enable_rec();
 	if std::env::var_os("RAC2_LOG").is_some() {
 		eprintln!("rac2-play: rec {}", if n > 0 { format!("on ({n} functions at boot)") } else { "off".into() });
@@ -28,9 +31,10 @@ pub fn boot_state(iso: &str, dir: &str) -> Result<(Machine, std::sync::mpsc::Rec
 	*ee_oracle::statefile::ISO.lock().unwrap() = Some(iso.to_string());
 	let mut m = Machine::load_resume(dir);
 	if !ee_oracle::ver::rc2() {
-		return Err(format!("{iso}: not the Ratchet & Clank 2 PAL disc (SCES_516.07)"));
+		return Err(format!("{iso}: not a Ratchet & Clank 2 disc (PAL SCES-51607 or USA SCUS-97268)"));
 	}
 	crate::register();
+	crate::movie_overlay::hook_front(&mut m); // [b57 Q] as in `boot`
 	state_video_mode(&mut m);
 	let n = m.enable_rec();
 	eprintln!("rac2-play: state {dir} (ram hash {:016x}), rec {}", ram_hash(&m), if n > 0 { format!("on ({n} functions)") } else { "off".into() });
@@ -39,11 +43,19 @@ pub fn boot_state(iso: &str, dir: &str) -> Result<(Machine, std::sync::mpsc::Rec
 	Ok((m, rx))
 }
 
+/// One line per run: which R&C2 disc runs and its video mode (USA SCUS-97268 = NTSC from its SYSTEM.CNF, PAL = 50 Hz).
+fn log_disc() {
+	let d = ee_oracle::ver::disc();
+	eprintln!("rac2-play: disc {} ({}), {} fields a second", d.serial(), if ee_oracle::ver::rc2_usa() { "USA" } else { "PAL" },
+		if ee_oracle::ver::ntsc() { "59.94" } else { "50" });
+}
+
 /// A state saved in the game's 60 Hz mode (`addrs::PAL_FLAG` = 0, or the progressive word `addrs::VIDEO_60` = 1) resumes at 59.94
 /// fields a second, as the oracle's SetGsCrt does when the game resets the video (oracle hle.rs: omode 2 / 0x50); the sound
 /// driver's tick offset first (`video_mode` reads the old mode).
 fn state_video_mode(m: &mut Machine) {
-	let ntsc = m.rd32(crate::addrs::PAL_FLAG) == 0 || m.rd32(crate::addrs::VIDEO_60) != 0;
+	// [b70] the USA disc (SCUS-97268) is always NTSC; the two words are PAL places.
+	let ntsc = crate::disc_usa::usa() || m.rd32(crate::addrs::PAL_FLAG) == 0 || m.rd32(crate::addrs::VIDEO_60) != 0;
 	if ntsc != ee_oracle::ver::ntsc() {
 		m.cpu.snd.video_mode(ntsc);
 		ee_oracle::ver::set_ntsc(ntsc);
@@ -66,16 +78,16 @@ pub fn wide_override() -> bool {
 }
 
 pub fn apply_wide(m: &mut Machine) {
-	if m.rd8(crate::addrs::WIDE) == 0 {
-		m.cpu.mem.wr8(crate::addrs::WIDE, 1);
+	if m.rd8(crate::disc_usa::va(crate::addrs::WIDE)) == 0 {
+		m.cpu.mem.wr8(crate::disc_usa::va(crate::addrs::WIDE), 1);
 	}
 }
 
 /// While the game has begun its New Game load (level word 0) and the loader's destination word is still 0, writes `n` there.
 pub fn apply_level_override(m: &mut Machine, n: u32) {
-	use ee_oracle::rc2::{LEVEL, NEXT_LEVEL};
-	if m.rd32(LEVEL) == 0 && m.rd32(NEXT_LEVEL) == 0 {
-		m.cpu.mem.wr32(NEXT_LEVEL, n);
+	let (level, next) = (ee_oracle::rc2::level_addr(), ee_oracle::rc2::next_level_addr()); // [b70] per disc
+	if m.rd32(level) == 0 && m.rd32(next) == 0 {
+		m.cpu.mem.wr32(next, n);
 	}
 }
 

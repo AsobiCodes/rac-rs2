@@ -85,7 +85,8 @@ fn rd32(ram: &[u8], a: usize) -> Option<u32> {
 /// mode <= 8 and the previous mode <= 8 at +4, then -2 at +8, or 0 at +8 inside a menu (mode = previous mode, not 0).
 /// Places: 0x1a8f80 (most levels), 0x1a8fc0 (level 1 and the level-25 state 0043), 0x1a8c60 (boot state 0000).
 pub fn find_mode(ram: &[u8]) -> Option<usize> {
-	[0x1a8f80, 0x1a8fc0, 0x1a8c60].into_iter().find(|&x| mode_rule(ram, x))
+	// [b59 S] R5: the boot title's place goes through `front_copy::addr` (after Quit Game the copy keeps the word at 0x1a8c70)
+	[crate::disc_usa::va(0x1a8f80), crate::disc_usa::va(0x1a8fc0), crate::front_copy::addr(crate::disc_usa::va(0x1a8c60), ram) as usize].into_iter().find(|&x| mode_rule(ram, x))
 }
 
 fn mode_rule(ram: &[u8], x: usize) -> bool {
@@ -249,7 +250,7 @@ impl Ctl {
 	}
 
 	fn ship(&mut self, ram: &[u8], mut s: [u8; 4], dx: f32, dy: f32) -> ([u8; 4], bool) {
-		let fight = rd32(ram, HERO_STATE) == Some(49) && rd32(ram, HERO_GROUP) == Some(9);
+		let fight = rd32(ram, crate::disc_usa::va(HERO_STATE)) == Some(49) && rd32(ram, crate::disc_usa::va(HERO_GROUP)) == Some(9);
 		if !fight {
 			self.ship = (0.0, 0.0);
 			return (s, false);

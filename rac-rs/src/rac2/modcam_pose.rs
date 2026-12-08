@@ -14,13 +14,14 @@
 //! forward, row 1 = left, row 2 = up; the mouse turns the view the way it moves (right = look right), `look` is x right, y down.
 //! Classic = this module is not used at all (the caller registers nothing), so retail stays bit-exact.
 
-use crate::modcam_shoulder::{AIM_CEIL, AIM_LIFT, Lift};
+use crate::modcam_shoulder::{AIM_CEIL, Lift};
+use crate::modcam_shoulder_side::Sh;
 use crate::modcam_frame::{FLAT, Frame};
 use crate::modcam_look::{LookOff, view_of};
 use rac_engine::fmath::Fm;
 
 mod snap;
-pub use snap::WORDS;
+pub use snap::{WORDS, WORDS_SH};
 
 pub type V3 = [f32; 3];
 pub type Rows = [V3; 3];
@@ -38,7 +39,7 @@ pub const MOUSE: f32 = 0.003;
 pub const WHEEL_STEP: f32 = 0.5;
 /// Static: share of the way the pivot covers toward the hero per field; boom release outward per field (m); shortest boom (m).
 const FOLLOW: f32 = 0.35;
-const RELEASE: f32 = 0.1;
+pub(crate) const RELEASE: f32 = 0.1;
 const MIN_LEN: f32 = 0.2;
 /// Below this boom length (m) the camera rises over the hero; the rise ends once the boom has RISE_BAND more room; its spring.
 const RISE_MIN: f32 = 1.8;
@@ -397,6 +398,11 @@ impl Dy {
 /// game exactly as it was (stage B: save / restore of everything the retail routine touches).
 pub trait Probe {
 	fn seg(&mut self, a: V3, b: V3) -> Option<V3>;
+	/// [b87 S] The contact and whether it is a wall (terrain or a moby's triangle mesh) and not a moby primitive (an enemy): the
+	/// Shoulder side probes (`modcam_shoulder_side`). Default: every contact is a wall.
+	fn seg_hard(&mut self, a: V3, b: V3) -> Option<(V3, bool)> {
+		self.seg(a, b).map(|h| (h, true))
+	}
 }
 
 /// A probe that never hits (open space; tests).
@@ -491,6 +497,8 @@ pub struct Cam {
 	aiming: bool,
 	/// The strafe-aim lift of the pivot (`modcam_shoulder.rs`).
 	lift: Lift,
+	/// [b87 S] The Shoulder row's side shift and mode blend (`modcam_shoulder_side.rs`); inert on Raised / Off.
+	sh: Sh,
 	dy: Dy,
 	dyn_was: bool,
 	/// Trace of the last wall test: base reach, safe reach, rise goal.
@@ -507,6 +515,8 @@ pub struct Cam {
 	cold: bool,
 	/// The field of the last seed since `reset` (`seeded`).
 	seeded: Option<u32>,
+	/// [b75 M] The inputs of this field's wall test (pivot, yaw, written pitch, boom goal; `boom_at`), None when `boom` did not run.
+	at: Option<(V3, f32, f32, f32)>,
 }
 
 impl Cam {
@@ -532,6 +542,7 @@ impl Cam {
 			fr: FLAT,
 			aiming: false,
 			lift: Lift::ZERO,
+			sh: Sh::ZERO,
 			dy: Dy::ZERO,
 			dyn_was: false,
 			tr: [0.0; 3],
@@ -541,6 +552,7 @@ impl Cam {
 			age: 0,
 			cold: false,
 			seeded: None,
+			at: None,
 		}
 	}
 
@@ -572,6 +584,7 @@ impl Cam {
 		self.blend = 0;
 		self.aiming = false;
 		self.lift.reset();
+		self.sh.reset();
 		self.look.clear();
 		self.seeded = None;
 	}
@@ -582,6 +595,7 @@ impl Cam {
 		self.blend = 0;
 		self.aiming = false;
 		self.lift.reset();
+		self.sh.reset();
 		self.look.clear();
 	}
 
@@ -607,6 +621,16 @@ impl Cam {
 		self.lift.value()
 	}
 
+	/// [b87 S] The Strafe aiming row this field (`modcam_hand`): true = Shoulder.
+	pub fn set_shoulder(&mut self, on: bool) {
+		self.sh.set_on(on);
+	}
+
+	/// [b87 S] The Shoulder side shift in force (m; infinity = none), for the log.
+	pub fn shoulder_side(&self) -> f32 {
+		self.sh.side()
+	}
+
 	pub fn live(&self) -> bool {
 		self.live
 	}
@@ -629,10 +653,16 @@ impl Cam {
 	pub fn trace(&self) -> [f32; 3] {
 		self.tr
 	}
+	/// [b75 M] This field's wall test inputs (pivot, yaw, written pitch, boom goal) for the late look's wall planes
+	/// (`late_look::walls_of`); None = the boom did not run this field.
+	pub fn boom_at(&self) -> Option<(V3, f32, f32, f32)> {
+		self.at
+	}
 
 	/// One field. `Some(pose)` = write it into the camera record; `None` = leave retail's pose.
 	pub fn step(&mut self, i: &PoseIn, p: &mut dyn Probe) -> Option<Pose> {
 		self.field = i.field;
+		self.at = None;
 		let jumped = self.seen && len3(sub(i.hero, self.hero_last)) > JUMP;
 		self.seen = true;
 		self.hero_last = i.hero;
@@ -643,6 +673,7 @@ impl Cam {
 		if i.retail_drives {
 			self.aiming = false;
 			self.lift.reset();
+			self.sh.reset();
 			return self.hand_back(&i.retail);
 		}
 		// Orbit frame from the hero's smoothed up (flat ground: the world frame, nothing below changes).
@@ -667,6 +698,9 @@ impl Cam {
 		self.move_pivot(i, piv_goal);
 		let (pivot, goal_len) = self.boom_goal(smooth, p);
 		let pivot = self.lifted(pivot, p);
+		// [b87 S] Shoulder: the pivot steps aside to the camera's right (wall-tested) and the boom shortens; Raised / Off: unchanged.
+		let rows = self.fr.rows(self.yaw, 0.0);
+		let (pivot, goal_len) = self.sh.apply(p, pivot, scale3(rows[1], -1.0), rows[0], self.lift.t(), goal_len, self.len, self.tr[1], self.cfg.dt);
 		let pose = self.boom(pivot, goal_len, smooth, p);
 		self.age = self.age.saturating_add(1);
 		Some(pose)
@@ -676,12 +710,14 @@ impl Cam {
 	/// while the lift exists. The wall pull-in and the rise logic of `boom` then work from the lifted pivot.
 	fn lifted(&mut self, pivot: V3, p: &mut dyn Probe) -> V3 {
 		let fr = self.fr;
+		// [b87 S] The row's lift parameters (Raised's constants exactly while the row is not Shoulder and no blend is left).
+		let lp = self.sh.lift_params(self.cfg.dt);
 		let ceiling = if self.lift.wants_ceiling(self.aiming) {
-			p.seg(pivot, fr.lift(pivot, AIM_LIFT + AIM_CEIL)).map(|h| fr.along(sub(h, pivot)))
+			p.seg(pivot, fr.lift(pivot, lp.max + AIM_CEIL)).map(|h| fr.along(sub(h, pivot)))
 		} else {
 			None
 		};
-		let up = self.lift.step(self.aiming, ceiling);
+		let up = self.lift.step_with(self.aiming, ceiling, lp);
 		fr.lift(pivot, up)
 	}
 
@@ -714,6 +750,7 @@ impl Cam {
 		self.pivot = piv_goal;
 		(self.rise, self.rise_v, self.rise_goal) = (0.0, 0.0, 0.0);
 		self.lift.reset();
+		self.sh.reset();
 		self.live = true;
 		self.blend = 0;
 		self.reseed_dy(i.hero);
@@ -1021,9 +1058,10 @@ impl Cam {
 			self.dy.len_v = v;
 			(safe + y).min(safe)
 		} else {
-			(self.len + RELEASE).min(safe)
+			(self.len + self.sh.release(self.aiming, self.cfg.dt)).min(safe)
 		};
 		self.tr = [base, safe, rise_goal];
+		self.at = Some((pivot, yaw, pitch, goal_len));
 		let e = fr.eye(pivot, yaw, pitch, self.len);
 		// After a seed the rows start on retail's view and fade to the orbit's (`modcam_look.rs`); the eye is the orbit's.
 		let (ry, rp) = self.look.apply(yaw, pitch);

@@ -71,3 +71,10 @@ fn binds_reload_only_when_a_bind_key_changed() {
 	}
 	assert!(binds_changed(Some(&a), &PcOptions::parse("fps=60\n")), "kbm removed");
 }
+
+#[test]
+fn ui_lang_is_english_on_usa() {
+	assert_eq!(ui_lang_for(true, Some(Lang::Fr)), Some(Lang::En));
+	assert_eq!(ui_lang_for(false, Some(Lang::Fr)), Some(Lang::Fr));
+	assert_eq!(ui_lang_for(false, None), None);
+}

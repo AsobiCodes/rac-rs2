@@ -7,7 +7,7 @@
 //! - Mouse up/down and left/right (Like camera / Normal / Inverted): keys `mouse_ud` / `mouse_lr` (`normal|inverted`, Like camera = no
 //!   key), as R&C1's; the Modern camera reads them live (P5).
 //! - Quick Select mouse (`wheelmouse=on`, default Off) and Start skips cutscenes (`skipcut=on|off`, default on).
-use crate::modern_rows::{row, CH, NO, TOG};
+use crate::modern_rows::{row, CH, NO, OFF, TOG};
 use rac_engine::pcopts::PcOptions;
 use rac_engine::ui::{Cost, UiRow, T5};
 use std::sync::atomic::{AtomicI8, AtomicU8, Ordering};
@@ -124,26 +124,27 @@ pub static SKIPCUT: [UiRow; 1] = [row(
 	None,
 )];
 
-/// [b46 W6] C11: R&C1's "Strafe aiming" row (key `strafe=on|off`, engine PcOptions.strafe_on, default on) with the two values R&C2 has:
-/// Raised (the Modern camera lifts and the aim circle shows while strafing: today's feel) and Steady (the camera keeps its pose while
-/// strafing, as retail R&C2). R&C1's Shoulder / Off values are not offered (Shoulder is not ported; Off = Steady here, RMB still strafes).
-const STRAFES: &[T5] = &[["Raised", "Sur\u{e9}lev\u{e9}e", "Erh\u{f6}ht", "Elevada", "Rialzata"], ["Steady", "Stable", "Ruhig", "Estable", "Stabile"]];
-pub static AIMING: [UiRow; 1] = [row(
+/// [b46 W6] C11, [b87 S]: R&C1's "Strafe aiming" row with the values R&C2 has: Raised (the Modern camera lifts while strafing; key
+/// `strafe=on`, no `aimcam`), Shoulder (over-the-shoulder aim, `modcam_shoulder_side.rs`; `strafe=on` + `aimcam=shoulder`) and Off
+/// (`strafe=off`: the camera keeps its pose while strafing, as retail R&C2; RMB still strafes). R&C1's Steady is not offered: it imitates
+/// R&C2's own strafe camera, which Off is. Any other `aimcam` value reads as Raised (R&C1 mapping, `pcinput.rs strafe_row`).
+const STRAFES: &[T5] = &[["Raised", "Sur\u{e9}lev\u{e9}e", "Erh\u{f6}ht", "Elevada", "Rialzata"], ["Shoulder", "\u{c9}paule", "Schulter", "Hombro", "Spalla"], OFF];
+pub static AIMING: [UiRow; 2] = [row( // [b60 R] + Reticle aiming
 	"strafe",
 	CH,
 	["Strafe aiming", "Vis\u{e9}e en d\u{e9}placement", "Zielen beim Strafen", "Apuntar al desplazarse", "Mira in movimento"],
 	[
-		"Hold the right mouse button to strafe. Raised lifts the camera while you strafe, Steady keeps the camera as it is, like Ratchet & Clank 2.",
-		"Maintenez le bouton droit pour viser en vous d\u{e9}pla\u{e7}ant. Sur\u{e9}lev\u{e9}e l\u{e8}ve la cam\u{e9}ra, Stable garde la cam\u{e9}ra telle quelle, comme dans Ratchet & Clank 2.",
-		"Halte die rechte Maustaste zum Strafen. Erh\u{f6}ht hebt die Kamera beim Strafen, Ruhig l\u{e4}sst die Kamera unver\u{e4}ndert, wie in Ratchet & Clank 2.",
-		"Mant\u{e9}n el bot\u{f3}n derecho del rat\u{f3}n para apuntar al desplazarte. Elevada sube la c\u{e1}mara, Estable deja la c\u{e1}mara tal cual, como en Ratchet & Clank 2.",
-		"Tieni premuto il tasto destro del mouse per mirare mentre ti sposti. Rialzata alza la telecamera, Stabile lascia la telecamera com'\u{e8}, come in Ratchet & Clank 2.",
+		"Hold the right mouse button to strafe. Raised lifts the camera while you strafe, Shoulder aims over the shoulder, Off keeps the camera as it is, like Ratchet & Clank 2.",
+		"Maintenez le bouton droit pour viser en vous d\u{e9}pla\u{e7}ant. Sur\u{e9}lev\u{e9}e l\u{e8}ve la cam\u{e9}ra, \u{c9}paule vise par-dessus l'\u{e9}paule, Non garde la cam\u{e9}ra telle quelle, comme dans Ratchet & Clank 2.",
+		"Halte die rechte Maustaste zum Strafen. Erh\u{f6}ht hebt die Kamera beim Strafen, Schulter zielt \u{fc}ber die Schulter, Aus l\u{e4}sst die Kamera unver\u{e4}ndert, wie in Ratchet & Clank 2.",
+		"Mant\u{e9}n el bot\u{f3}n derecho del rat\u{f3}n para apuntar al desplazarte. Elevada sube la c\u{e1}mara, Hombro apunta sobre el hombro, No deja la c\u{e1}mara tal cual, como en Ratchet & Clank 2.",
+		"Tieni premuto il tasto destro del mouse per mirare mentre ti sposti. Rialzata alza la telecamera, Spalla mira da sopra la spalla, No lascia la telecamera com'\u{e8}, come in Ratchet & Clank 2.",
 	],
 	STRAFES,
 	0,
 	Cost::None,
 	None,
-)];
+), crate::modern_rows_aim::RETICLE]; // [b60 R] the Reticle aiming row (modern_rows_aim.rs)
 
 // ---- the retail invert words ---------------------------------------------------------------------------------------------------
 
@@ -188,14 +189,15 @@ pub fn word_of(reversed: bool) -> u32 {
 /// word (a loaded save brings its own). Nothing is written while the choice equals the word (retail untouched).
 pub fn sync(m: &mut ee_oracle::Machine) {
 	for a in 0..2 {
-		let cur = m.rd32(WORDS[a]);
+		let wa = crate::disc_usa::va(WORDS[a]); // [b70 U2] the word on the disc that runs
+		let cur = m.rd32(wa);
 		let p = PENDING[a].swap(-1, Ordering::Relaxed);
 		if p >= 0 && word_of(p != 0) != cur {
 			let w = word_of(p != 0);
 			for (i, b) in w.to_le_bytes().iter().enumerate() {
-				m.cpu.mem.wr8(WORDS[a] + i as u32, *b);
+				m.cpu.mem.wr8(wa + i as u32, *b);
 			}
-			crate::pc_rec::note_write(crate::pc_rec::Stage::After, WORDS[a], &w.to_le_bytes());
+			crate::pc_rec::note_write(crate::pc_rec::Stage::After, wa, &w.to_le_bytes());
 			eprintln!("rac2: {} {} (the game's camera word)", if a == 0 { "Left / Right" } else { "Up / Down" }, if p != 0 { "Reversed" } else { "Normal" });
 			MIRROR[a].store(p as u8, Ordering::Relaxed);
 		} else {
@@ -225,6 +227,7 @@ pub fn mouse_mode(o: &PcOptions, key: &str) -> i32 {
 
 /// `get` of these rows (modern_menu.rs `value`).
 pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
+	if let Some(v) = crate::modern_rows_aim::value(o, id) { return Some(v); } // [b60 R]
 	if let Some(v) = invert_value(id) {
 		return Some(v);
 	}
@@ -234,13 +237,14 @@ pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
 	match id {
 		"wheel" => Some(o.extra_get("wheelmouse").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1" | "true")) as i32),
 		"skipcut" => Some(o.skipcut_on() as i32),
-		"strafe" => Some(!o.strafe_on() as i32), // [b46 W6] C11: 0 Raised (on), 1 Steady (off)
+		"strafe" => Some(strafe_value(o)), // [b87 S] 0 Raised, 1 Shoulder, 2 Off
 		_ => None,
 	}
 }
 
 /// `set` of these rows; false = not one of them.
 pub fn apply(o: &mut PcOptions, id: &str, v: i32) -> bool {
+	if crate::modern_rows_aim::apply(o, id, v) { return true; } // [b60 R]
 	if invert_set(id, v) {
 		return true;
 	}
@@ -255,15 +259,58 @@ pub fn apply(o: &mut PcOptions, id: &str, v: i32) -> bool {
 	match id {
 		"wheel" => o.extra_set("wheelmouse", (v != 0).then(|| "on".to_string())),
 		"skipcut" => o.skipcut = Some(v != 0),
-		"strafe" => o.strafe = Some(v == 0),
+		"strafe" => strafe_set(o, v), // [b87 S]
 		_ => return false,
 	}
 	true
 }
 
+/// [b87 S] The Strafe aiming row from the file: Off when `strafe=off` (whatever `aimcam` says), Shoulder with `aimcam=shoulder`, else Raised.
+fn strafe_value(o: &PcOptions) -> i32 {
+	if !o.strafe_on() {
+		2
+	} else if crate::modcam_shoulder_side::from_opts(o) {
+		1
+	} else {
+		0
+	}
+}
+
+/// [b87 S] Raised = `strafe=on` without `aimcam`, Shoulder = `strafe=on` + `aimcam=shoulder`, Off = `strafe=off` (keeps `aimcam`, as R&C1).
+fn strafe_set(o: &mut PcOptions, v: i32) {
+	use crate::modcam_shoulder_side::{KEY, SHOULDER};
+	match v {
+		1 => {
+			o.strafe = Some(true);
+			o.extra_set(KEY, Some(SHOULDER.to_string()));
+		}
+		2 => o.strafe = Some(false),
+		_ => {
+			o.strafe = Some(true);
+			o.extra_set(KEY, None);
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn strafe_row_is_raised_shoulder_off_with_r_and_c1_keys() {
+		let mut o = PcOptions::parse("");
+		assert_eq!(value(&o, "strafe"), Some(0), "default Raised");
+		assert_eq!(STRAFES.len(), 3);
+		assert!(apply(&mut o, "strafe", 1) && value(&o, "strafe") == Some(1) && o.strafe_on());
+		let o2 = PcOptions::parse(&o.to_text());
+		assert_eq!((o2.extra_get("aimcam"), value(&o2, "strafe")), (Some("shoulder"), Some(1)), "Shoulder survives the file");
+		assert!(apply(&mut o, "strafe", 2) && value(&o, "strafe") == Some(2) && !o.strafe_on());
+		assert_eq!(o.extra_get("aimcam"), Some("shoulder"), "Off keeps aimcam (R&C1)");
+		assert!(apply(&mut o, "strafe", 0) && value(&o, "strafe") == Some(0) && o.strafe_on() && o.extra_get("aimcam").is_none());
+		assert_eq!(value(&PcOptions::parse("strafe=off\n"), "strafe"), Some(2), "the old Steady file = Off");
+		assert_eq!(value(&PcOptions::parse("aimcam=steady\n"), "strafe"), Some(0), "R&C1's Steady reads as Raised");
+		assert_eq!(value(&PcOptions::parse("strafe=off\naimcam=shoulder\n"), "strafe"), Some(2));
+	}
 
 	#[test]
 	fn rows_round_trip_and_defaults_are_r_and_c_ones() {

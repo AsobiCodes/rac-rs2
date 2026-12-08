@@ -124,7 +124,7 @@ pub fn pre_field(m: &mut ee_oracle::Machine, field: u64) {
 	if p & P_AMMO != 0 {
 		s.ammo = match s.ammo {
 			Some(_) => None,
-			None => Some(std::array::from_fn(|i| m.rd32(AMMO + 4 * i as u32))),
+			None => Some(std::array::from_fn(|i| m.rd32(crate::disc_usa::va(AMMO) + 4 * i as u32))),
 		};
 		s.retry = 0;
 		let full = s.ammo.is_some() && find_table(&m.cpu.mem.ram, &mut s);
@@ -135,18 +135,18 @@ pub fn pre_field(m: &mut ee_oracle::Machine, field: u64) {
 		}, Instant::now()));
 	}
 	if p & P_BOLTS != 0 {
-		let b = (m.rd32(BOLTS) as i32).saturating_add(BOLT_ADD).min(BOLT_CAP);
-		wr(m, BOLTS, b as u32);
+		let b = (m.rd32(crate::disc_usa::va(BOLTS)) as i32).saturating_add(BOLT_ADD).min(BOLT_CAP);
+		wr(m, crate::disc_usa::va(BOLTS), b as u32);
 		s.note = Some(("+10000 BOLTS".into(), Instant::now()));
 		eprintln!("debug keys: field {field}: bolts {b}");
 	}
-	let lvl = m.rd32(crate::pc_warp::LEVEL);
+	let lvl = m.rd32(crate::disc_usa::va(crate::pc_warp::LEVEL));
 	crate::pc_devtools::set_level(lvl);
 	warp(m, &mut s, field);
 	if s.god {
-		let (h, max) = (m.rd32(HEALTH) as i32, m.rd32(MAX_HEALTH) as i32);
+		let (h, max) = (m.rd32(crate::disc_usa::va(HEALTH)) as i32, m.rd32(crate::disc_usa::va(MAX_HEALTH)) as i32);
 		if h > 0 && h < max {
-			wr(m, HEALTH, max as u32);
+			wr(m, crate::disc_usa::va(HEALTH), max as u32);
 			if log {
 				eprintln!("debug keys: field {field}: health {h} -> {max}");
 			}
@@ -154,11 +154,11 @@ pub fn pre_field(m: &mut ee_oracle::Machine, field: u64) {
 	}
 	if lvl != std::mem::replace(&mut s.lvl, lvl) && s.ammo.is_some() {
 		// A level change or a load: the old maxima would refill the new save's ammo.
-		s.ammo = Some(std::array::from_fn(|i| m.rd32(AMMO + 4 * i as u32)));
+		s.ammo = Some(std::array::from_fn(|i| m.rd32(crate::disc_usa::va(AMMO) + 4 * i as u32)));
 	}
 	ammo_top(m, &mut s, field, log);
 	if let Some(h) = poke {
-		wr(m, HEALTH, h);
+		wr(m, crate::disc_usa::va(HEALTH), h);
 		eprintln!("debug keys: field {field}: test poke health {h}");
 	}
 }
@@ -197,10 +197,10 @@ fn slot_max(ram: &[u8], items: u32, i: u32) -> Option<u32> {
 	use crate::modern_grid::OWNED;
 	use crate::modern_vendor::SLOT_MAP;
 	let byte = |a: u32| ram.get(a as usize).copied().unwrap_or(0) as u32;
-	let map = byte(SLOT_MAP + i);
+	let map = byte(crate::disc_usa::va(SLOT_MAP) + i);
 	let max = rd16(ram, items + if map == 0 { i } else { map } * crate::modern_vendor::REC_SIZE + 0x8e);
-	let upgrade_of_another = (0..SLOTS as u32).any(|k| k != i && byte(OWNED + k) != 0 && byte(SLOT_MAP + k) == i);
-	(byte(OWNED + i) != 0 && max > 0 && !upgrade_of_another).then_some(max)
+	let upgrade_of_another = (0..SLOTS as u32).any(|k| k != i && byte(crate::disc_usa::va(OWNED) + k) != 0 && byte(crate::disc_usa::va(SLOT_MAP) + k) == i);
+	(byte(crate::disc_usa::va(OWNED) + i) != 0 && max > 0 && !upgrade_of_another).then_some(max)
 }
 
 /// The ammo word to write for one slot (None = leave it): up to `max` (the table's), else back to the highest seen (`top`).
@@ -222,7 +222,7 @@ fn ammo_top(m: &mut ee_oracle::Machine, s: &mut St, field: u64, log: bool) {
 	let table = if find_table(&m.cpu.mem.ram, s) { s.items } else { None };
 	let Some(top) = s.ammo.as_mut() else { return };
 	for (i, t) in top.iter_mut().enumerate() {
-		let a = AMMO + 4 * i as u32;
+		let a = crate::disc_usa::va(AMMO) + 4 * i as u32;
 		let max = match table {
 			Some(tab) => match slot_max(&m.cpu.mem.ram, tab, i as u32) {
 				Some(mx) => Some(mx),

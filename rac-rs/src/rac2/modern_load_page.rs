@@ -92,7 +92,9 @@ pub fn build(f: &Facts, sel: usize, look: Look) -> Built {
 pub fn hole(panel: Rect) -> Rect {
 	let aspect = (PICTURE[2] * TV_ASPECT) / (PICTURE[3] * OV_W / OV_H);
 	let top = panel.bottom() + GAP;
-	let h = (HINT_Y - ABOVE_HINTS - top).min(PIC_H).min(panel.w * 0.6 / aspect).max(0.0);
+	// [b102 C1] Modern 2.0 draws its hint row higher (page2::HINT_Y 656): the picture ran under "Select / Back" at every aspect
+	let hint_y = if rac_engine::ui::skin::v2() { rac_engine::ui::kit::page2::HINT_Y } else { HINT_Y };
+	let h = (hint_y - ABOVE_HINTS - top).min(PIC_H).min(panel.w * 0.6 / aspect).max(0.0);
 	Rect::new(panel.x, top, h * aspect, h)
 }
 
@@ -114,6 +116,10 @@ pub fn picture(f: &Facts, panel: Option<Rect>) -> Option<(Rect, Vec<Prim>)> {
 		return None;
 	}
 	let mut out = Vec::new();
+	if rac_engine::ui::skin::v2() {
+		v2::around_picture(&mut out, h, &s.planet, &s.site); // Modern 2.0 (build 100): modern2_load.rs
+		return Some((h, out));
+	}
 	fill(&mut out, Rect::new(h.x - 2.0, h.y - 2.0, h.w + 4.0, h.h + 4.0), 6.0, Rgba::rgba(0, 0, 0, 0.0), Some((1.0, PILL_BORDER)));
 	let x = h.right() + 24.0;
 	text(&mut out, x, h.y + h.h * 0.5 - 14.0, FontRole::SemiBold, 22.0, TEXT, Align::Left, 0.0, &s.planet);
@@ -136,7 +142,7 @@ pub fn minus(r: Rect, hole: Rect) -> Vec<Rect> {
 
 /// A full-screen scrim of the kit (the title's left gradient strips, the pause shell's veil): colour (5, 8, 15), 10000 units tall.
 fn is_scrim(rect: &Rect, fill: &Rgba) -> bool {
-	rect.h >= 9000.0 && (fill.r, fill.g, fill.b) == (5, 8, 15)
+	rect.h >= 9000.0 && ((fill.r, fill.g, fill.b) == (5, 8, 15) || (rac_engine::ui::skin::v2() && v2::is_scrim(rect, fill)))
 }
 
 /// The page's draw list with the picture's hole cut out of every scrim (the retail crop drawn under the UI shows through
@@ -164,3 +170,9 @@ pub fn with_picture(prims: Vec<Prim>, pic: Option<&(Rect, Vec<Prim>)>) -> Vec<Pr
 	out.extend(extra.iter().cloned());
 	out
 }
+
+#[path = "modern2_load.rs"]
+mod v2;
+#[cfg(test)]
+#[path = "modern2_load_tests.rs"]
+mod v2_tests;

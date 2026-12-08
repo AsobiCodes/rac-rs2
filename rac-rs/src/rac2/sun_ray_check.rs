@@ -5,6 +5,10 @@
 
 use rac_formats::mesh::Mesh;
 
+/// [b86 E] The painted sun per level (shadow asymmetry + Lambert fit; uses `hit`).
+#[path = "sun_fit.rs"]
+mod sun_fit;
+
 /// Distance along `d` from `o` to triangle `abc` (Moller-Trumbore, both faces), None without a hit in front.
 fn hit(o: [f32; 3], d: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> Option<(f32, f32, f32)> {
 	let sub = |x: [f32; 3], y: [f32; 3]| [x[0] - y[0], x[1] - y[1], x[2] - y[2]];

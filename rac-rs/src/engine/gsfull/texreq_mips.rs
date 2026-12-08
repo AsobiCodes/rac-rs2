@@ -95,7 +95,9 @@ pub fn level_tex0(tex0: u64, r: &Regs, n: u32) -> u64 {
             bp += (w * h * bpp / 8).div_ceil(256);
             bw = (bw / 2).max(1);
         }
-        (bp, bw)
+        // [b104 RV3-B2] The GS wraps block addresses at 14 bits (TBP0 is a 14-bit field): masked, a level near the top of VRAM
+        // no longer spills into TBW / PSM.
+        (bp & 0x3fff, bw)
     } else {
         let (m, k) = if n <= 3 { (r[1], n - 1) } else { (r[2], n - 4) };
         let w = m >> (20 * k);
@@ -117,7 +119,7 @@ pub fn level_words(tex0: u64) -> Vec<u64> {
 /// SAFETY: `m` points at VRAM_SIZE bytes.
 pub(crate) unsafe fn read_chain(m: *const u8, tex0: u64) -> bool {
     let words = level_words(tex0);
-    if std::env::var_os("RAC2_TEXLOG").is_some() {
+    if super::texreq::texlog() {
         eprintln!("texreq_mips: read {tex0:016x} regs {:x?} levels {words:016x?}", regs(tex0));
     }
     // SAFETY: as this fn's.
@@ -173,6 +175,17 @@ mod tests {
         assert_eq!(level_tex0(t, &r, 1) & 0x3fff, 0x329b + 64, "128x128 PSMT8 = 64 blocks");
         assert_eq!(level_tex0(t, &r, 2) & 0x3fff, 0x329b + 64 + 16);
         assert_eq!((level_tex0(t, &r, 1) >> 14) & 0x3f, 1);
+    }
+
+    /// [b104 RV3-B2] A level base past block 0x3fff wraps as the GS's 14-bit TBP: TBW / PSM stay the level's.
+    #[test]
+    fn level_tex0_mtba_wraps_the_base_at_14_bits() {
+        let t = 0x8005_cc65_dd30_b29bu64 & !0x3fff | 0x3fe0;
+        let r = [0x200 | 3 << 2 | 4 << 6, 0, 0];
+        let l1 = level_tex0(t, &r, 1);
+        assert_eq!(l1 & 0x3fff, (0x3fe0 + 64) & 0x3fff);
+        assert_eq!((l1 >> 14) & 0x3f, 1);
+        assert_eq!((l1 >> 20) & 0x3f, (t >> 20) & 0x3f);
     }
 
     /// Only a mipmapping TEX1 (MXL > 0, MMIN 2..5) is kept.

@@ -51,8 +51,8 @@ pub fn read(ram: &[u8], manager: u32) -> Option<(u32, u32, bool, usize)> {
 	if manager == 0 {
 		return None;
 	}
-	let (sfx, music, st) = (rd(ram, SFX), rd(ram, MUSIC), rd(ram, STEREO));
-	let cursor = rd(ram, manager.wrapping_add(OBJ_OFF + CURSOR_OFF));
+	let (sfx, music, st) = (rd(ram, crate::disc_usa::va(SFX)), rd(ram, crate::disc_usa::va(MUSIC)), rd(ram, crate::disc_usa::va(STEREO)));
+	let cursor = rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(OBJ_OFF) + CURSOR_OFF)); // [b71 M] USA 0x3da78 [C RAM shape]
 	(sfx <= VOLUME_MAX && music <= VOLUME_MAX && st <= 1 && cursor < 3).then_some((sfx, music, st == 1, cursor as usize))
 }
 

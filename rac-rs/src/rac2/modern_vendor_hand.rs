@@ -32,10 +32,16 @@ const AT_TEXT: u32 = 0x614;
 const AT_HEADER: u32 = 0x61c;
 const AT_CUE: u32 = 0x82c;
 const AT_POST: u32 = 0x84c;
-const CHECKS: [(u32, u32); 4] = [(0x610, 0xaf85_8a10), (0x618, 0x2404_0bdc), (0x818, 0x2404_0bdd), (0x830, 0x2405_0011)];
+/// [b72 V] The checked words of the vendor code; the two `li a0, id` immediates hold the disc's own text id (USA 0x2c61 / 0x2c62).
+fn checks_with(tid: impl Fn(u32) -> u32) -> [(u32, u32); 4] {
+	[(0x610, 0xaf85_8a10), (0x618, 0x2404_0000 | tid(0xbdc)), (0x818, 0x2404_0000 | tid(0xbdd)), (0x830, 0x2405_0011)]
+}
+fn checks() -> [(u32, u32); 4] {
+	checks_with(crate::modern_screen::tid)
+}
 /// Text ids of the header line: bought / not enough bolts.
-const ID_THANKS: u64 = 0xbdc;
-const ID_NO_BOLTS: u64 = 0xbdd;
+const ID_THANKS: u32 = 0xbdc;
+const ID_NO_BOLTS: u32 = 0xbdd;
 /// The bolts word: gp - 0x75f0 (retail's store; 0x1a7a80 on every level).
 const BOLTS_GP: u32 = 0x75f0;
 const MAX_ROWS: u32 = crate::modern_vendor::MAX_ROWS as u32;
@@ -122,7 +128,7 @@ impl Vendor {
 		let w = |a: u32| ram.get(a as usize..a as usize + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
 		let block = lui_addiu(w(d + 0x4), w(d + 0xc))?;
 		let e = jal_target(w(d + 0x30), d + 0x30)?;
-		if CHECKS.iter().any(|&(o, x)| w(e + o) != x) {
+		if checks().iter().any(|&(o, x)| w(e + o) != x) {
 			return None;
 		}
 		let words = crate::modern_vendor_find::decode(ram, e as usize, 0)?;
@@ -181,9 +187,9 @@ pub fn buy_all(c: &mut Cpu, v: &Vendor) -> (u32, bool) {
 		}
 	}
 	for item in items {
-		let rec = v.table + c.mem.rd8(SLOT_MAP + item) as u32 * REC_SIZE;
+		let rec = v.table + c.mem.rd8(crate::disc_usa::va(SLOT_MAP) + item) as u32 * REC_SIZE;
 		let (unit, max) = (c.mem.rd16(rec + 0x88) as i32, c.mem.rd16(rec + 0x8e) as i32);
-		let owned = c.mem.rd32(AMMO + 4 * item) as i32;
+		let owned = c.mem.rd32(crate::disc_usa::va(AMMO) + 4 * item) as i32;
 		if unit <= 0 || owned >= max {
 			continue;
 		}
@@ -203,7 +209,7 @@ pub fn buy_all(c: &mut Cpu, v: &Vendor) -> (u32, bool) {
 		bought += 1;
 	}
 	if bought > 0 || broke {
-		c.s(4, if bought > 0 { ID_THANKS } else { ID_NO_BOLTS });
+		c.s(4, crate::modern_screen::tid(if bought > 0 { ID_THANKS } else { ID_NO_BOLTS }) as u64);
 		c.call(v.text);
 		let t = c.g(2);
 		c.s(4, t);

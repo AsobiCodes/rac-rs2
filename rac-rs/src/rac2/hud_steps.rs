@@ -7,6 +7,17 @@
 //! at the chosen scale, all pieces with the same transform, so the box moves whole; everything in the middle of a segment stays where the game
 //! draws it (centred); what a piece leaves behind is filled with a stretch of its inner column (HUD free by construction, hud_layout.rs
 //! `segs_of`), and the margins beside a 16:9 picture in a wider window with a stretch of its outer column.
+//! [b61] Square HUD (`sx` < 1): with the game's own widescreen row the picture is anamorphic (the game draws its 2D at 4:3 sizes for a TV that
+//! stretches it to 16:9), so the boxes looked a third too wide. Each piece is drawn `sx` as wide about its anchor (its picture or window
+//! corner) and the middle of the box rows (the weapon-level meter) `sx` as wide about the picture's centre: the HUD keeps the shape it has in
+//! the game's 4:3 picture, at the place the game puts it.
+//! [b62] The picture rect is the caller's (a letterboxed picture: 16:10 windows, the Steam Deck, the Aspect ratio row; review M1). At the
+//! scale 100 % the band of the box rows is covered exactly once (piece, then its fill up to the middle, the middle, the other fill, the other
+//! piece; a side without a piece is filled from the outer column), so a uniform layer over the whole picture (a fade, the pause dimming)
+//! keeps its level everywhere (hud_layout.rs accepts such a picture for the square HUD; review M3).
+//! [b64] Bottom boxes (the arena's round counter, user 2026-11-27 "Make it square"): a second band of segments counted from the
+//! picture's BOTTOM edge (`quads_tb` `bot`), drawn as the top band mirrored: the pieces anchored to the bottom corners, the rows between
+//! the two bands as the game draws them.
 use rac_engine::overlay::Quad;
 
 /// Rows `v0 .. v1` (fractions of the picture's height) with a left box piece `l` wide and a right box piece `r` wide (0 = none).
@@ -18,119 +29,169 @@ pub struct Seg {
 	pub r: f32,
 }
 
-/// The quads of texture `tex` (`tw` x `th` texels, the picture `ar` wide / high) in a window `sw` x `sh`: segments `segs` (contiguous from
-/// row 0, at least one piece) at `scale`. None = the window is narrower than the picture or the segments are not usable.
-pub fn quads(tex: usize, sw: f32, sh: f32, ar: f32, tw: u32, th: u32, corners: bool, scale: f32, segs: &[Seg]) -> Option<Vec<Quad>> {
-	let h = segs.last()?.v1;
-	let pw = sh * ar;
-	let x0 = (sw - pw) * 0.5;
-	if sh <= 0.0 || ar <= 0.0 || x0 < -0.5 || !(0.0..=1.0).contains(&h) || segs.iter().any(|s| s.v1 <= s.v0 || s.l + s.r > 0.95) {
+/// The quads of texture `tex` (`tw` x `th` texels) drawn into the picture rect `pic` (x, y, w, h in window pixels) of a window `sw` x `sh`:
+/// segments `segs` (contiguous from row 0, at least one piece) at `scale`, `sx` = the extra width factor of the square HUD (1 = as the game
+/// draws it). None = the picture rect is not inside the window or the segments are not usable.
+#[allow(clippy::too_many_arguments)]
+pub fn quads(tex: usize, sw: f32, sh: f32, pic: [f32; 4], tw: u32, th: u32, corners: bool, scale: f32, sx: f32, segs: &[Seg]) -> Option<Vec<Quad>> {
+	quads_tb(tex, sw, sh, pic, tw, th, corners, scale, sx, segs, &[])
+}
+
+/// [b64] What one band is drawn with (`band`).
+struct Ctx {
+	tex: usize,
+	x0: f32,
+	py: f32,
+	pw: f32,
+	ph: f32,
+	s: f32,
+	sx: f32,
+	ax_l: f32,
+	ax_r: f32,
+	htx: f32,
+}
+
+/// [b64] `quads` with a top band `top` (contiguous from row 0) and a bottom band `bot` (its rows counted from the picture's BOTTOM edge:
+/// `v0 .. v1` = fractions of the height above the bottom, contiguous from 0); either may be empty, not both. One scale for both bands.
+#[allow(clippy::too_many_arguments)]
+pub fn quads_tb(tex: usize, sw: f32, sh: f32, pic: [f32; 4], tw: u32, _th: u32, corners: bool, scale: f32, sx: f32, top: &[Seg], bot: &[Seg]) -> Option<Vec<Quad>> {
+	let ht = top.last().map_or(0.0, |s| s.v1);
+	let hb = bot.last().map_or(0.0, |s| s.v1);
+	let [x0, py, pw, ph] = pic;
+	let inside = pw > 1.0 && ph > 1.0 && x0 >= -0.5 && py >= -0.5 && x0 + pw <= sw + 0.5 && py + ph <= sh + 0.5;
+	// [b67 n4] Pieces that would overlap (l + r > 1, e.g. after hud_cut.rs `add_clean` moved both inner edges) are refused here with the
+	// rest of the too-wide rows; NaN fractions too (they passed the comparisons). [b68 n4-67] Any non-finite fraction (l = -inf with a
+	// finite r summed to -inf and passed).
+	let bad = |segs: &[Seg]| segs.iter().any(|s| !(s.v1 > s.v0) || !(s.l + s.r <= 0.95) || ![s.v0, s.v1, s.l, s.r].iter().all(|f| f.is_finite()));
+	if !inside || (top.is_empty() && bot.is_empty()) || !(0.0..=1.0).contains(&(ht + hb)) || !(0.25..=1.0).contains(&sx) || bad(top) || bad(bot) {
 		return None;
 	}
-	let x0 = x0.max(0.0);
-	let (lmax, rmax) = segs.iter().fold((0.0f32, 0.0f32), |a, s| (a.0.max(s.l), a.1.max(s.r)));
-	let (lmin, rmin) = segs.iter().fold((1.0f32, 1.0f32), |a, s| (if s.l > 0.0 { a.0.min(s.l) } else { a.0 }, if s.r > 0.0 { a.1.min(s.r) } else { a.1 }));
-	let s = if lmax + rmax > 0.0 { scale.min(if corners { sw } else { pw } / ((lmax + rmax) * pw)) } else { scale };
+	let (x0, py) = (x0.max(0.0), py.max(0.0));
+	// [b68 n4-67] The widest pieces from the clamped segments (the ones drawn).
+	let (top, bot) = (clamped(top), clamped(bot));
+	let (lmax, rmax) = top.iter().chain(&bot).fold((0.0f32, 0.0f32), |a, s| (a.0.max(s.l), a.1.max(s.r)));
+	let s = if lmax + rmax > 0.0 { scale.min(if corners { sw } else { pw } / ((lmax + rmax) * pw * sx)) } else { scale };
 	let (ax_l, ax_r) = if corners { (0.0, sw) } else { (x0, x0 + pw) };
-	let (htx, hty) = (0.5 / tw.max(1) as f32, 0.5 / th.max(1) as f32);
+	let c = Ctx { tex, x0, py, pw, ph, s, sx, ax_l, ax_r, htx: 0.5 / tw.max(1) as f32 };
 	let q = |rect: [f32; 4], uv: [f32; 4]| Quad { tex, rect, uv, colour: [1.0; 4], angle: 0.0, corners: None };
 	let mut out = Vec::new();
 	// The margins beside the picture: the stretched outer columns.
+	let right = sw - x0 - pw;
 	if x0 > 0.5 {
-		out.push(q([0.0, 0.0, x0, sh], [htx, 0.0, htx, 1.0]));
-		out.push(q([x0 + pw, 0.0, x0, sh], [1.0 - htx, 0.0, 1.0 - htx, 1.0]));
+		out.push(q([0.0, 0.0, x0, sh], [c.htx, 0.0, c.htx, 1.0]));
 	}
-	// Rows below the boxes: the picture as the game draws it.
-	if h < 1.0 {
-		out.push(q([x0, h * sh, pw, (1.0 - h) * sh], [0.0, h, 1.0, 1.0]));
+	if right > 0.5 {
+		out.push(q([x0 + pw, 0.0, right, sh], [1.0 - c.htx, 0.0, 1.0 - c.htx, 1.0]));
 	}
-	let (mut dest_l, mut dest_r) = (Vec::new(), Vec::new());
-	let (mut last_l, mut last_r) = (None, None);
-	for g in segs {
-		let (y, hh) = (g.v0 * sh, (g.v1 - g.v0) * sh);
-		// The middle of the rows, in place.
-		let mw = (1.0 - g.l - g.r) * pw;
-		if mw > 0.01 {
-			out.push(q([x0 + g.l * pw, y, mw, hh], [g.l, g.v0, 1.0 - g.r, g.v1]));
-		}
-		let (dy, dh) = (g.v0 * sh * s, hh * s);
-		if g.l > 0.0 {
-			// Beside the piece: from its new inner edge (the narrowest piece's) to the old inner edge, a stretch of its inner column.
-			let (from, to) = (ax_l + lmin * pw * s, x0 + g.l * pw);
-			if to - from > 0.01 {
-				out.push(q([from, y, to - from, hh], [g.l - htx, g.v0, g.l - htx, g.v1]));
-			}
-			dest_l.push(q([ax_l, dy, g.l * pw * s, dh], [0.0, g.v0, g.l, g.v1]));
-			last_l = Some(g);
-		}
-		if g.r > 0.0 {
-			let (from, to) = (x0 + (1.0 - g.r) * pw, ax_r - rmin * pw * s);
-			if to - from > 0.01 {
-				out.push(q([from, y, to - from, hh], [1.0 - g.r + htx, g.v0, 1.0 - g.r + htx, g.v1]));
-			}
-			dest_r.push(q([ax_r - g.r * pw * s, dy, g.r * pw * s, dh], [1.0 - g.r, g.v0, 1.0, g.v1]));
-			last_r = Some(g);
-		}
+	// Rows between the bands: the picture as the game draws it.
+	if ht + hb < 1.0 {
+		out.push(q([x0, py + ht * ph, pw, (1.0 - ht - hb) * ph], [0.0, ht, 1.0, 1.0 - hb]));
 	}
-	// Under a piece that shrank (scale < 1): a stretch of its bottom row down to where the box used to end.
-	if let Some(g) = last_l.filter(|_| s < 1.0) {
-		out.push(q([ax_l, g.v1 * sh * s, g.l * pw * s, g.v1 * sh * (1.0 - s)], [0.0, g.v1 - hty, g.l, g.v1 - hty]));
-	}
-	if let Some(g) = last_r.filter(|_| s < 1.0) {
-		out.push(q([ax_r - g.r * pw * s, g.v1 * sh * s, g.r * pw * s, g.v1 * sh * (1.0 - s)], [1.0 - g.r, g.v1 - hty, 1.0, g.v1 - hty]));
-	}
-	out.extend(dest_l);
-	out.extend(dest_r);
+	let mut pieces = Vec::new();
+	band(&c, &top, false, &mut out, &mut pieces);
+	band(&c, &bot, true, &mut out, &mut pieces);
+	out.extend(pieces);
 	Some(out)
 }
 
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	/// The picture of a 1920x1080 window with a 16:9 picture: a tall left box piece for the first rows, a narrow one below.
-	fn segs() -> Vec<Seg> {
-		vec![Seg { v0: 0.0, v1: 0.08, l: 0.31, r: 0.30 }, Seg { v0: 0.08, v1: 0.13, l: 0.20, r: 0.30 }]
-	}
-
-	fn find(qs: &[Quad], rect_x: f32, rect_y: f32) -> Option<&Quad> {
-		qs.iter().find(|q| (q.rect[0] - rect_x).abs() < 0.5 && (q.rect[1] - rect_y).abs() < 0.5)
-	}
-
-	#[test]
-	fn the_middle_stays_in_place_and_the_pieces_go_to_the_corners() {
-		let qs = quads(1, 2560.0, 1080.0, 16.0 / 9.0, 1920, 1080, true, 1.0, &segs()).expect("quads");
-		let (pw, x0) = (1920.0, 320.0);
-		// The meter's rows: the first segment's middle starts at the left box's end, the second one's further left (the tip stays whole).
-		let m1 = find(&qs, x0 + 0.31 * pw, 0.0).expect("middle 1");
-		assert_eq!(m1.uv, [0.31, 0.0, 0.70, 0.08]);
-		let m2 = find(&qs, x0 + 0.20 * pw, 0.08 * 1080.0).expect("middle 2");
-		assert_eq!(m2.uv, [0.20, 0.08, 0.70, 0.13]);
-		// The pieces: left at the window's left edge, right at its right edge, same size as in the picture at 100 %.
-		let l1 = qs.iter().find(|q| q.rect[0] == 0.0 && (q.rect[2] - 0.31 * pw).abs() < 0.5 && q.uv[0] == 0.0).expect("left piece 1");
-		assert_eq!(l1.uv, [0.0, 0.0, 0.31, 0.08]);
-		let r1 = qs.iter().find(|q| q.uv == [0.70, 0.0, 1.0, 0.08] && (q.rect[0] + q.rect[2] - 2560.0).abs() < 0.5).expect("right piece 1");
-		assert!((r1.rect[2] - 0.30 * pw).abs() < 0.5);
-		// A margin stretch exists on both sides.
-		assert!(find(&qs, 0.0, 0.0).is_some() && find(&qs, x0 + pw, 0.0).is_some());
-	}
-
-	#[test]
-	fn the_scale_grows_the_pieces_about_their_corner_and_stops_where_they_would_touch() {
-		let qs = quads(1, 2560.0, 1080.0, 16.0 / 9.0, 1920, 1080, true, 1.4, &segs()).expect("quads");
-		let l2 = qs.iter().find(|q| q.uv == [0.0, 0.08, 0.20, 0.13]).expect("left piece 2");
-		assert!((l2.rect[0]).abs() < 0.5 && (l2.rect[1] - 0.08 * 1080.0 * 1.4).abs() < 0.5 && (l2.rect[2] - 0.20 * 1920.0 * 1.4).abs() < 0.5);
-		// Too big to fit side by side: the scale is cut where the two pieces meet.
-		let wide = [Seg { v0: 0.0, v1: 0.1, l: 0.45, r: 0.45 }];
-		let q3 = quads(1, 1920.0, 1080.0, 16.0 / 9.0, 1920, 1080, true, 1.5, &wide).expect("quads");
-		let l = q3.iter().find(|q| q.uv == [0.0, 0.0, 0.45, 0.1]).unwrap();
-		assert!(l.rect[2] <= 960.5, "{:?}", l.rect);
-	}
-
-	#[test]
-	fn a_window_narrower_than_the_picture_or_bad_segments_give_none() {
-		assert!(quads(1, 1000.0, 1080.0, 16.0 / 9.0, 1920, 1080, true, 1.0, &segs()).is_none());
-		assert!(quads(1, 2560.0, 1080.0, 16.0 / 9.0, 1920, 1080, true, 1.0, &[]).is_none());
-		assert!(quads(1, 2560.0, 1080.0, 16.0 / 9.0, 1920, 1080, true, 1.0, &[Seg { v0: 0.1, v1: 0.1, l: 0.2, r: 0.2 }]).is_none());
-	}
+/// [b67 n4] The segments with each piece width in 0 ..= 1 and the left piece + the right piece never wider than the picture (a negative
+/// width is no piece), so the two pieces of a row never cover the same columns.
+fn clamped(segs: &[Seg]) -> Vec<Seg> {
+	segs.iter()
+		.map(|g| {
+			let l = g.l.clamp(0.0, 1.0);
+			Seg { l, r: g.r.clamp(0.0, 1.0 - l), ..*g }
+		})
+		.collect()
 }
+
+/// [b64] One band's quads (the fills into `out`, the box pieces into `pieces`, drawn last), computed as a top band; `flip` mirrors them
+/// about the picture's middle row (rects and texture rows alike), which makes a bottom band of segments counted from the bottom.
+fn band(c: &Ctx, segs: &[Seg], flip: bool, out: &mut Vec<Quad>, pieces: &mut Vec<Quad>) {
+	let (x0, py, pw, ph, s, sx, htx) = (c.x0, c.py, c.pw, c.ph, c.s, c.sx, c.htx);
+	let q = |rect: [f32; 4], uv: [f32; 4]| {
+		let (rect, uv) = if flip { ([rect[0], 2.0 * py + ph - rect[1] - rect[3], rect[2], rect[3]], [uv[0], 1.0 - uv[3], uv[2], 1.0 - uv[1]]) } else { (rect, uv) };
+		Quad { tex: c.tex, rect, uv, colour: [1.0; 4], angle: 0.0, corners: None }
+	};
+	let (lmin, rmin) = segs.iter().fold((1.0f32, 1.0f32), |a, s| (if s.l > 0.0 { a.0.min(s.l) } else { a.0 }, if s.r > 0.0 { a.1.min(s.r) } else { a.1 }));
+	// A piece's width on screen: `w` (fraction of the picture's width) at the scale and the square factor.
+	let pwx = |w: f32| w * pw * s * sx;
+	// Where column `u` (fraction of the picture's width) of the middle lands: squeezed about the picture's centre.
+	let cx = x0 + 0.5 * pw;
+	let mid_x = |u: f32| cx + (x0 + u * pw - cx) * sx;
+	let (ax_l, ax_r) = (c.ax_l, c.ax_r);
+	// At 100 % every piece stays in its own rows, so each segment's fill starts at its own piece (exact cover); a scaled piece leaves other
+	// rows, so the fill starts beside the narrowest one.
+	let exact = s == 1.0;
+	let (mut dest_l, mut dest_r) = (Vec::new(), Vec::new());
+	for g in segs {
+		let (y, hh) = (py + g.v0 * ph, (g.v1 - g.v0) * ph);
+		// The middle of the rows, in place (`sx` < 1: squeezed about the picture's centre).
+		let (m0, m1) = (mid_x(g.l), mid_x(1.0 - g.r));
+		if m1 - m0 > 0.01 {
+			out.push(q([m0, y, m1 - m0, hh], [g.l, g.v0, 1.0 - g.r, g.v1]));
+		}
+		let (dy, dh) = (py + g.v0 * ph * s, hh * s);
+		if g.l > 0.0 {
+			// Beside the piece: from its new inner edge to where the middle now starts, a stretch of its inner column.
+			let (from, to) = (ax_l + pwx(if exact { g.l } else { lmin }), m0);
+			if to - from > 0.01 {
+				out.push(q([from, y, to - from, hh], [g.l - htx, g.v0, g.l - htx, g.v1]));
+			}
+			dest_l.push(q([ax_l, dy, pwx(g.l), dh], [0.0, g.v0, g.l, g.v1]));
+		} else if m0 - x0 > 0.01 {
+			// No piece in these rows: what the squeezed middle leaves at the picture's edge, a stretch of the outer column.
+			out.push(q([x0, y, m0 - x0, hh], [htx, g.v0, htx, g.v1]));
+		}
+		if g.r > 0.0 {
+			let (from, to) = (m1, ax_r - pwx(if exact { g.r } else { rmin }));
+			if to - from > 0.01 {
+				out.push(q([from, y, to - from, hh], [1.0 - g.r + htx, g.v0, 1.0 - g.r + htx, g.v1]));
+			}
+			dest_r.push(q([ax_r - pwx(g.r), dy, pwx(g.r), dh], [1.0 - g.r, g.v0, 1.0, g.v1]));
+		} else if x0 + pw - m1 > 0.01 {
+			out.push(q([m1, y, x0 + pw - m1, hh], [1.0 - htx, g.v0, 1.0 - htx, g.v1]));
+		}
+	}
+	// Under the pieces that shrank (scale < 1): [b67] the fill beside them carried on in place (each segment's inner column, HUD free and
+	// add-checked over all its rows), from the edge to where the fill beside them starts. Was: a stretch of the last piece row, which in
+	// the flights is the radar's top tab (a solid pale-blue block above the shrunken radar, tour b66_fl_scale75). [b68 n1-67] Over each
+	// piece segment's own rows minus the rows the shrunken pieces of that side cover (was: rows `end * s .. end` only, which left a hole
+	// in a piece segment above a segment without a piece). Rows of a segment without a piece on that side are already filled.
+	if s < 1.0 {
+		for left in [true, false] {
+			let piece = |g: &Seg| if left { g.l } else { g.r };
+			let drawn: Vec<(f32, f32)> = segs.iter().filter(|g| piece(g) > 0.0).map(|g| (g.v0 * s, g.v1 * s)).collect();
+			for g in segs.iter().filter(|g| piece(g) > 0.0) {
+				for (a, b) in uncovered(g.v0, g.v1, &drawn) {
+					let (w, (y, hh)) = (pwx(if left { lmin } else { rmin }), (py + a * ph, (b - a) * ph));
+					let (x, u) = if left { (ax_l, g.l - htx) } else { (ax_r - w, 1.0 - g.r + htx) };
+					out.push(q([x, y, w, hh], [u, a, u, b]));
+				}
+			}
+		}
+	}
+	pieces.extend(dest_l);
+	pieces.extend(dest_r);
+}
+
+/// [b68 n1-67] The parts of rows `v0 .. v1` that no range of `drawn` covers (in order).
+fn uncovered(v0: f32, v1: f32, drawn: &[(f32, f32)]) -> Vec<(f32, f32)> {
+	let mut cov: Vec<(f32, f32)> = drawn.iter().map(|&(a, b)| (a.max(v0), b.min(v1))).filter(|&(a, b)| b > a).collect();
+	cov.sort_by(|x, y| x.0.total_cmp(&y.0));
+	let (mut out, mut at) = (Vec::new(), v0);
+	for (a, b) in cov {
+		if a > at {
+			out.push((at, a));
+		}
+		at = at.max(b);
+	}
+	if v1 > at {
+		out.push((at, v1));
+	}
+	out
+}
+
+#[cfg(test)]
+#[path = "hud_steps_tests.rs"]
+mod tests;

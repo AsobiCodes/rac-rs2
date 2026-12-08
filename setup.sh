@@ -9,7 +9,7 @@
 #
 # Steps, in order:
 #   (a)  the tools: download and unpack Rust, Python and the C linker (once; skipped when they are there)
-#   (b)  check that the .iso is Ratchet & Clank 2 PAL/EU (SCES-51607)
+#   (b)  check that the .iso is Ratchet & Clank 2 PAL/EU (SCES-51607) or Going Commando USA v2.00 (SCUS-97268)
 #   (c)  generate the game code from the disc with tools/recgen_iso.py (boot + 27 levels), into oracle/rc2gen
 #   (c2) translate the VU0 programs of the disc (prog0, prog9hi) and write empty stand-ins for the unused VU files (tools/rc2_stubs.py)
 #   (d)  build the game with cargo (release) into ./build
@@ -973,8 +973,9 @@ if [ -z "$iso" ]; then
             '' \
             '      ./setup.sh --iso "<path to your disc>.iso"' \
             '' \
-            '  The supported disc is Ratchet & Clank 2 PAL / Europe v1.00' \
-            '  (serial SCES-51607, En/Fr/De/Es/It). Other regions and versions are not supported yet.' >&2
+            '  The supported discs are Ratchet & Clank 2 PAL / Europe v1.00' \
+            '  (serial SCES-51607, En/Fr/De/Es/It) and Going Commando USA v2.00' \
+            '  (serial SCUS-97268). Other regions and versions are not supported yet.' >&2
         exit 1
     fi
     if [ "$n_found" -eq 1 ]; then
@@ -1017,7 +1018,7 @@ if [ -z "$iso" ]; then
             fi
         done
         iso=$newest
-        printf '  disc image: %s (the newest in the rom folder)\n' "$iso"
+        printf '  disc image: %s (the newest of the %s images in the rom folder; pass --iso "<path>" to use another)\n' "$iso" "$n_found"
     fi
 fi
 
@@ -1054,7 +1055,7 @@ fi
 
 # The generator flags, as in setup.ps1. --shared-slow writes the memory-access slow paths
 # as shared helpers instead of inlining them.
-gen_flags='--no-comments --compact --shared-slow --outline-mem --direct-mem --vu-guard'
+gen_flags='--no-comments --compact --shared-slow --outline-mem --direct-mem --skin-ff --vu-guard'   # [build 99] --skin-ff: R&C2's skinning loop head (tools/rc2_stubs.py writes its fast path)
 
 # ---------------------------------------------------------------- (b) disc image
 Step '(b) disc image'
@@ -1064,15 +1065,22 @@ Progress 0.08 'Checking your disc image'
 disc_size=0
 disc_sha1=''
 disc_name=''
+disc_serial=''
 # -L: follow a symlink, so an ISO linked into the rom folder is measured by its size and not the link's.
 len=$(stat -L -c %s -- "$iso")
 case $len in
     3548545024)
         disc_size=3548545024
         disc_sha1=5A64211823E62FAF33C0E86F1AD4DF962A028ED0
-        disc_name='PAL / Europe (SCES-51607)' ;;
+        disc_name='PAL / Europe v1.00 (SCES-51607)'
+        disc_serial=SCES-51607 ;;
+    3824615424)
+        disc_size=3824615424
+        disc_sha1=EEBA0FFF2118B14CBF838E6638EF7AF3E72C0C31
+        disc_name='USA v2.00 (SCUS-97268)'
+        disc_serial=SCUS-97268 ;;
     *)
-        Fail "wrong size: $len bytes. Expected 3548545024 (Ratchet & Clank 2 PAL/EU, SCES-51607, En/Fr/De/Es/It). Other regions and versions are not supported." ;;
+        Fail "wrong size: $len bytes. Expected 3548545024 (Ratchet & Clank 2 PAL/EU v1.00, SCES-51607, En/Fr/De/Es/It) or 3824615424 (Ratchet & Clank: Going Commando, USA v2.00, SCUS-97268). Other regions and versions are not supported." ;;
 esac
 printf '  %s (%d bytes)\n' "$iso" "$len"
 printf '  disc: Ratchet & Clank 2 %s (by size)\n' "$disc_name"
@@ -1149,7 +1157,9 @@ fi
 orc=oracle
 genout=oracle/rc2gen
 stamp=$gen/done_rc2.txt
-gen_files='tools/recgen_iso.py tools/share_iso.py tools/fn_bounds_rc2.tsv oracle/src/rc2/stubs.txt'
+gen_files='tools/recgen_iso.py tools/share_iso.py tools/fn_bounds_rc2.tsv oracle/src/rc2/stubs.txt oracle/src/rc2/cold_hooks.txt'      # [v0.2.0] cold_hooks.txt is read by recgen too
+# [v0.2.0] the USA disc has its own function list and boot hooks; the PAL list above stays as it was
+if [ "$disc_serial" = SCUS-97268 ]; then gen_files="$gen_files tools/fn_bounds_rc2_usa.tsv oracle/src/rc2/cold_hooks_usa.txt"; fi
 gen_hash=$(Stamp $gen_files)
 want="$sha1 $disc_size flags=$(join_words ' ' $gen_flags) gen=$gen_hash"
 # A stamp that is empty means something upstream failed to compute. Two empty stamps would
@@ -1160,10 +1170,44 @@ if [ -f "$stamp" ]; then have=$(trim "$(cat "$stamp")"); fi
 [ -f "$genout/game/src/lib.rs" ] || have=''
 [ -f "$genout/rec/r2l27_00/Cargo.toml" ] || have=''
 
+# [v0.2.0] R&C2 has two discs whose crates share names. The disc the existing crates were made from is kept in generated/gen_disc_rc2.txt
+# (written before the first level is generated; an install of v0.2.0 has only the stamp, whose first word is the SHA-1). Crates of another
+# disc, or crates of an unknown origin when the disc is the USA one, are removed first, so PAL and USA crates are never mixed in oracle/rc2gen.
+disc_mark=$gen/gen_disc_rc2.txt
+if [ "$regenerate" -eq 1 ] || [ "$have" != "$want" ]; then
+    prev_sha=''
+    # unknown content (empty or garbled marker / stamp = a crash while it was written) counts as another disc: the wipe is safe
+    if [ -f "$disc_mark" ]; then prev_sha=$(trim "$(cat "$disc_mark")")
+    elif [ -f "$stamp" ]; then prev_sha=$(trim "$(cat "$stamp")"); prev_sha=${prev_sha%% *}; fi
+    prev_sha=$(printf '%s' "$prev_sha" | tr '[:lower:]' '[:upper:]')
+    if [ -f "$disc_mark" ] || [ -f "$stamp" ]; then
+        case $prev_sha in
+            *[!0-9A-F]*|'') prev_sha=UNKNOWN ;;
+            *) [ ${#prev_sha} -eq 40 ] || prev_sha=UNKNOWN ;;
+        esac
+    fi
+    if [ -d "$genout/rec" ] || [ -d "$genout/game" ] || [ -L "$genout/rec" ] || [ -L "$genout/game" ]; then
+        if { [ -n "$prev_sha" ] && [ "$prev_sha" != "$sha1" ]; } || { [ -z "$prev_sha" ] && [ "$disc_serial" != SCES-51607 ]; }; then
+            # the wipe deletes recursively: never through a linked oracle / oracle/rc2gen into another tree
+            if [ -L "$root/oracle" ] || [ -L "$root/$genout" ]; then Fail 'oracle or oracle/rc2gen is a link: use a real folder, then run setup again'; fi
+            printf '  the generated code is from another disc image: removing it first (oracle/rc2gen)\n'
+            rm -f "$stamp"      # first: a wipe that stops half way must not leave a stamp that says "generated"
+            # a link is removed itself, never its target (a test install may link to a batch tree): generation then goes into a fresh folder
+            for d in game rec; do
+                if [ -L "$root/$genout/$d" ]; then rm -f "$root/$genout/$d"; else rm -rf "$root/$genout/$d"; fi
+            done
+            { [ ! -e "$root/$genout/rec" ] && [ ! -e "$root/$genout/game" ]; } || Fail 'could not remove the old generated code (oracle/rc2gen/rec and oracle/rc2gen/game): close programs that use it, or delete the folder oracle/rc2gen by hand, then run setup again'
+            have=''
+        fi
+    fi
+fi
+
 if [ "$regenerate" -eq 1 ] || [ "$have" != "$want" ]; then
     # The generators write in place and only touch files whose content differs, so
     # cargo rebuilds by file mtime and an unchanged regenerate costs nothing extra.
     rm -f "$stamp"
+    mkdir -p "$gen"
+    printf '%s\n' "$sha1" >"$disc_mark"
     rm -rf "$gen/logs"
     mkdir -p "$gen/logs"
     # Upstream's sharing pass, step one of three. share_iso.py groups the functions that every
@@ -1175,7 +1219,9 @@ if [ "$regenerate" -eq 1 ] || [ "$have" != "$want" ]; then
     [ $? -eq 0 ] || Fail 'listing the generated files failed (tools/share_iso.py --snapshot)'
     # The shared templates of the previous generation go (setup.ps1 does the same): the sharing pass below refuses to run on
     # a rec/ that already has sh_NN crates, and it rebuilds them from the new level crates, which recgen_iso.py writes in full.
-    for sh_d in "$root/$genout"/rec/sh_*; do
+    # R&C2's shared crates are named r2sh_NN (share_iso.py SH_DIR): without them in this list every regeneration after the
+    # first install (an update that changes a generator file) stopped with "rec/ already has sh_ crates" (rac-rs2 PR #14).
+    for sh_d in "$root/$genout"/rec/sh_* "$root/$genout"/rec/r2sh_*; do
         [ -d "$sh_d" ] && rm -rf "$sh_d"
     done
     # Levels 0..27 (27 = the front-end sets, pseudo-level), --jobs of them at a time. The levels are started in order and reaped in
@@ -1237,7 +1283,7 @@ Step '(c2) generating the VU microcode translations from the disc image'
 Progress 0.40 'Translating the graphics code from your disc'
 # R&C2: the two VU0 programs the game runs all the time (prog0, prog9hi) are translated from the disc image
 # (tools/vu/vu0gen.py); without them the game logic runs on the interpreter, about 4x slower. The rest
-# (VU0 prog1, the skinning fast path, VU1) gets empty stand-ins: R&C2 does not use them.
+# (VU0 prog1, R&C1's skinning loop, VU1) gets empty stand-ins: R&C2 does not use them; with prog0 translated, R&C2's own skinning loop gets its fast path.
 python3 -I tools/rc2_stubs.py --tree "$root" --iso "$iso"
 [ $? -eq 0 ] || Fail 'generating the VU translations failed (tools/rc2_stubs.py)'
 if head -n 1 "$orc/src/vu0_prog0.rs" 2>/dev/null | grep -q 'Stub'; then
@@ -1320,6 +1366,30 @@ fi
 # can be slower than the Windows player build.
 # --features rac-rs-exe/windows_gui is the public build: it also writes panics and the final error to player/crash.log
 # (the feature name is historical; on Linux it also turns on the update notice window and the crash/panic message windows).
+# The final link of rac2-play opens every generated library at once (about 1,200 files). Arch, Fedora and SteamOS give a
+# program 1024 open files by default, and the link then stops with "unable to search for static library ...:
+# ProcessFdQuotaExceeded" (rac-rs2#11, rac-rs#124, rac-rs-launcher#6; Ubuntu under WSL allows 10240, so the release
+# check never saw it). The soft limit of this shell goes up to the hard limit (at most 65536); cargo and the linker inherit it.
+nofile_soft=$(ulimit -S -n 2>/dev/null)
+nofile_hard=$(ulimit -H -n 2>/dev/null)
+case $nofile_hard in
+    unlimited) nofile_want=65536 ;;
+    ''|*[!0-9]*) nofile_want='' ;;
+    *) nofile_want=$nofile_hard; [ "$nofile_want" -le 65536 ] || nofile_want=65536 ;;
+esac
+case $nofile_soft in
+    ''|unlimited|*[!0-9]*) ;;
+    *)
+        if [ -n "$nofile_want" ] && [ "$nofile_soft" -lt "$nofile_want" ]; then
+            ulimit -S -n "$nofile_want" 2>/dev/null || true
+        fi
+        nofile_now=$(ulimit -S -n 2>/dev/null)
+        printf '  open files allowed for the build: %s (was %s)\n' "$nofile_now" "$nofile_soft"
+        case $nofile_now in
+            ''|unlimited|*[!0-9]*) ;;
+            *) [ "$nofile_now" -ge 4096 ] || printf '  WARNING: this system allows only %s open files per program; the final link may run out of open files. Raise the hard limit (for example "nofile" in /etc/security/limits.conf, or DefaultLimitNOFILE in /etc/systemd/user.conf), log in again and run setup again.\n' "$nofile_now" ;;
+        esac ;;
+esac
 if [ -z "$cargo_jobs" ] && [ -z "$CARGO_BUILD_JOBS" ]; then
     cargo_jobs=$(AutoCargoJobs)
     printf '  compiling with %s parallel jobs (the cores and the free memory decide; --cargo-jobs N changes it)\n' "$cargo_jobs"

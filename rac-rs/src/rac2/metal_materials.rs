@@ -15,15 +15,15 @@ pub static METAL_TEXTURES: &[(u64, u8)] = &[
 	(0x000acee0cabeae94, B), (0x0020e98ceb44395f, P), (0x00cb16d2322d01cd, P), (0x00e7316c5935e6cd, P),
 	(0x015007f07c423e64, P), (0x0197a1f2eb286dd5, B), (0x019888297db7cc7d, P), (0x031cd75f2b3e97d9, P),
 	(0x042352dc5f245429, B), (0x0527a23ffd73568b, P), (0x0545c617f0ae9d26, P), (0x057a366f08714f15, P),
-	(0x06a1dccbb505aee8, P), (0x06e65169de3a4959, P), (0x0702ab8c9574c06a, B), (0x0719b5d4a3590a69, P),
+	(0x06a1dccbb505aee8, P), (0x06a7348e34145260, B), (0x06e65169de3a4959, P), (0x0702ab8c9574c06a, B), (0x0719b5d4a3590a69, P),
 	(0x07894234c8baf7bb, P), (0x080979bb7ca4238c, B), (0x08415a50dc6acedb, P), (0x0860d0bc038a6bcd, P),
-	(0x086e9ea149c81724, B), (0x087d0c1e9ca36439, D), (0x08c0ad1e60565869, B), (0x0b287ee31fff054b, B),
+	(0x086e9ea149c81724, B), (0x087d0c1e9ca36439, D), (0x08c0ad1e60565869, B), (0x093054fcef45a6e2, P), (0x0b287ee31fff054b, B),
 	(0x0b487550a86fac82, P), (0x0b87b0ae5fe7832f, P), (0x0c27c39c66dc442f, B), (0x0c759661454dc276, M),
 	(0x0cfa09af4929f75d, P), (0x0d0dfb463589e665, B), (0x0de85ab0244c3b7e, P), (0x0f2e85504353d47b, P),
 	(0x0fb50e6605142c41, B), (0x0ff017675614eb6f, P), (0x0ffc4a1198b3bb74, D), (0x10297d2d4b42ecf5, D),
 	(0x10a907adc526bc46, P), (0x110d964d879ab70a, P), (0x11593b25da0e7bf9, P), (0x1169ff0fc7bec2eb, P),
 	(0x11929b8e18dcba57, B), (0x11b502f7f0828781, B), (0x13025bce36cf6479, D), (0x137186e96a3e1eaa, P),
-	(0x13923a989ef2dca0, B), (0x1464b4773932155b, P), (0x15c310e7571c3262, P), (0x163d701d2984bb2a, B),
+	(0x13923a989ef2dca0, B), (0x1464b4773932155b, P), (0x15c310e7571c3262, P), (0x161a1c065400f3a5, P), (0x163d701d2984bb2a, B),
 	(0x16e9b54d23d42719, B), (0x16f895c7d4493374, P), (0x172fbb7abfcd3ae3, B), (0x1761335c5ea288b2, D),
 	(0x17829a157b36beef, D), (0x179c49548d5e1190, P), (0x17a997a03bef442f, P), (0x17da82dca3f684f5, P),
 	(0x17e8d490ad13521e, D), (0x18f7440d3c59a747, P), (0x191e2c6f592ee8e5, B), (0x1a0c8095e8ba7f92, B),
@@ -50,7 +50,7 @@ pub static METAL_TEXTURES: &[(u64, u8)] = &[
 	(0x3e5ab650ac7c2cd8, P), (0x3e76026f7b2988bb, D), (0x3e801a6c19c55f23, P), (0x3f13cc247e6b087f, P),
 	(0x3f24696c0efa5779, B), (0x3f4bdc2303db46fd, B), (0x3f4f56fbfd9a2c73, D), (0x3f5a34051685d954, P),
 	(0x3f82702091da26db, D), (0x3fd2ecd9eca2c20d, P), (0x406503d8a7b19bfa, B), (0x4080af2f76b63c16, B),
-	(0x40827b1790de828c, D), (0x40b4aeb255102e3b, B), (0x411d10eda8e1dcb3, P), (0x417dffb82137bcb9, P),
+	(0x40827b1790de828c, D), (0x40b4aeb255102e3b, B), (0x40dba599c19e288a, P), (0x411d10eda8e1dcb3, P), (0x417dffb82137bcb9, P),
 	(0x4196bb4f4fb04082, D), (0x41ad009eb0d5c30f, P), (0x41be538cb1e7d5cd, P), (0x42491e6f5ec945a3, B),
 	(0x425d0fc6ab1229bb, D), (0x427a69ed2644020f, P), (0x42a94cf8d9918916, B), (0x42c85e151797f43f, B),
 	(0x42d19e313b13187e, D), (0x43234a9acfb1bf09, P), (0x4419c527fa951857, P), (0x44242655b3cde670, M),
@@ -74,7 +74,7 @@ pub static METAL_TEXTURES: &[(u64, u8)] = &[
 	(0x623cd16119584e64, P), (0x62947f8c5f15764a, P), (0x62b601c10e84828a, P), (0x62cf39483488e8d3, P),
 	(0x62dc3e07a04d4ecc, B), (0x6449c6bbe872cc33, B), (0x6452f3dbced410d8, M), (0x648fcaf42703127d, D),
 	(0x6578797a2fe9aace, P), (0x6595f2d0732a2f21, D), (0x65e1ae08f9856ecf, P), (0x663044885089eeec, P),
-	(0x6752c2db92c0cab7, D), (0x67e0d76299e35f2e, D), (0x69a35ebcbe74d7c5, D), (0x6bc33339713a9828, B),
+	(0x6696a1f489f330a9, B), (0x6752c2db92c0cab7, D), (0x67e0d76299e35f2e, D), (0x69a35ebcbe74d7c5, D), (0x6bc33339713a9828, B),
 	(0x6bdb5f21d67701f0, P), (0x6c0075ce18229f71, P), (0x6c5860d67156ccad, B), (0x6d4b3dea08b885db, P),
 	(0x6d6def6a9cbfd237, B), (0x6eea0dc82baeb3fd, B), (0x6ff33fc5fa09219a, B), (0x701e12301208dd49, B),
 	(0x70fe25c055b84ee8, B), (0x712ba068a64fc2bc, P), (0x71c308f78a625b17, P), (0x71cce7d5c077b244, P),
@@ -83,8 +83,8 @@ pub static METAL_TEXTURES: &[(u64, u8)] = &[
 	(0x7600d03233b185cb, P), (0x7611b1809880a20e, P), (0x763bccad7f6fdaa4, B), (0x772a1835b7d95c45, P),
 	(0x77f79886d3568e3e, B), (0x78c1ba74fb16bd7e, B), (0x7933608c8e638ad3, B), (0x79731fd2fc3b5417, P),
 	(0x7988d13fb1beebd2, M), (0x79a0310d3ca6e630, P), (0x79c6064b3ab4e58e, P), (0x7a0c6c13c181d060, P),
-	(0x7aa38ac9ac5ae9ed, P), (0x7ac6103674105cf1, P), (0x7acc7693b696d94d, P), (0x7bc7b4a8187a9393, P),
-	(0x7c7eb930990d1608, D), (0x7c973fdebee53a67, P), (0x7ce3ab745c5f366a, B), (0x7d96c46dd0098017, P),
+	(0x7a34933fc3f0aac0, B), (0x7aa38ac9ac5ae9ed, P), (0x7ac6103674105cf1, P), (0x7acc7693b696d94d, P), (0x7bc7b4a8187a9393, P),
+	(0x7c7eb930990d1608, D), (0x7c973fdebee53a67, P), (0x7ce3ab745c5f366a, B), (0x7d2c6995bdfebe5e, B), (0x7d96c46dd0098017, P),
 	(0x7d9790a977535660, P), (0x7dc381f5053bb98b, B), (0x7e9a93dd4c491576, B), (0x7eb9454b6c641fbd, P),
 	(0x7f42437a9c746581, P), (0x7feae9f8f9b74c98, P), (0x80a2ce3de2d91d7f, B), (0x80bf39eb8a275bb3, P),
 	(0x81118a43984b28b3, P), (0x818115c8a0b58365, P), (0x81bc2827031a9706, B), (0x820c1f6f9e5db630, P),
@@ -101,13 +101,13 @@ pub static METAL_TEXTURES: &[(u64, u8)] = &[
 	(0x903eaa88523fc8b7, P), (0x915c072631b31b11, P), (0x9197ed33f4e45217, B), (0x9245e2b616723b92, B),
 	(0x93348c02c56bd679, B), (0x93f8ab66b5aa3525, P), (0x9428978fe98da77d, D), (0x94c4862257d47dec, B),
 	(0x956503109da32d91, P), (0x958aac2c3db41ec4, P), (0x95ef1a6c50ba7464, P), (0x96fe4b12f3cf2773, P),
-	(0x976ea067851bc7e5, P), (0x9788a8ff50a65395, P), (0x97e62ca2d20b72e7, P), (0x9835995f57a4b815, P),
+	(0x976ea067851bc7e5, P), (0x97769dad3ebfac75, P), (0x9788a8ff50a65395, P), (0x97e62ca2d20b72e7, P), (0x9835995f57a4b815, P),
 	(0x98ba6f342c473334, B), (0x995e44d889231f94, P), (0x9962a8cf750d4ac8, P), (0x996c72254e1448d8, P),
 	(0x99c92c236fb63f7b, P), (0x99e53e2d27aba7da, P), (0x99edb897375a3e23, P), (0x9a976ee61cf0881b, P),
 	(0x9aef1328b8054a45, P), (0x9b102cdd321f38f2, D), (0x9bfa4b7304cb5647, M), (0x9c487cea029cbc2b, P),
 	(0x9dc1cf21ca62595c, P), (0x9e6be2fbf416b74c, P), (0x9ed9c030faa11948, B), (0x9edffd4fa83ab75f, P),
 	(0x9f39024775f608f5, P), (0xa053ad1ddf710406, P), (0xa09956605f6bba38, P), (0xa20c9bc9a38f05c1, P),
-	(0xa25dd9fa979c5019, P), (0xa2e681f897c74735, P), (0xa2ff6a740cf55984, P), (0xa3b99326f3c1e647, P),
+	(0xa25dd9fa979c5019, P), (0xa29f1b015fe9e552, B), (0xa2e681f897c74735, P), (0xa2ff6a740cf55984, P), (0xa3b99326f3c1e647, P),
 	(0xa40c8c26e9a001a9, B), (0xa4165af2b43ada6f, P), (0xa4497c791716617e, P), (0xa452b6d40264d141, P),
 	(0xa4c8ea6f452d6468, P), (0xa50535d3627a555d, P), (0xa5595f192296b42c, B), (0xa5d6d6b36ebce022, P),
 	(0xa5f2ceaa4347c0b1, B), (0xa5f6d3dc54de8eeb, P), (0xa604dc5d0ae60f8a, P), (0xa69a834be087b6a1, P),
@@ -135,9 +135,9 @@ pub static METAL_TEXTURES: &[(u64, u8)] = &[
 	(0xcda6d3be37da16a1, P), (0xcdb429dbaa3cbb70, B), (0xce824253c59d24c1, P), (0xcef9f736980ce788, B),
 	(0xcf73686a6c592160, P), (0xd0471d01b0604f94, P), (0xd0851d19948ecb07, D), (0xd18df0e564ffed03, P),
 	(0xd2467e3a0ea9fb8f, P), (0xd32892410841b29f, P), (0xd39aa405a250d80b, P), (0xd3a97359d2a43de6, P),
-	(0xd3dc73c1c505c34a, P), (0xd4139299d15991f5, B), (0xd4f2b7fb64568077, P), (0xd523f58066043c2f, D),
+	(0xd3dc73c1c505c34a, P), (0xd4139299d15991f5, B), (0xd4f2b7fb64568077, P), (0xd5023a186c83a63d, B), (0xd523f58066043c2f, D),
 	(0xd5543423589611fd, P), (0xd59de7becca17090, P), (0xd6133cf49c16c774, B), (0xd6688d9c1c9c92e4, P),
-	(0xd68f0baabe384e53, P), (0xd716d973a61c838c, D), (0xd7a55e95cc8bca93, B), (0xd7b8b9b3a2f6a49d, D),
+	(0xd68f0baabe384e53, P), (0xd716d973a61c838c, D), (0xd79e3968c983065c, D), (0xd7a55e95cc8bca93, B), (0xd7b8b9b3a2f6a49d, D),
 	(0xd80fd9d3fdb29bbb, P), (0xd81cb2cf79fadb35, P), (0xd834854f9b8afaa6, P), (0xd86fff10cfdb8c8f, P),
 	(0xd8ce0575c0bc4909, P), (0xd9623339fb271194, P), (0xda3cdf998520a563, P), (0xda409bc931411822, D),
 	(0xda4dabd8b02d1892, B), (0xda65ca743a4ce6a3, P), (0xdaaaa4b2a19b5aee, P), (0xdb2d4b23252634c6, P),
@@ -149,14 +149,14 @@ pub static METAL_TEXTURES: &[(u64, u8)] = &[
 	(0xe582d2842f7991b3, P), (0xe58e0a2f85f1daff, P), (0xe607bb05c69e42d7, P), (0xe667315805f44ee0, P),
 	(0xe6d0b35db82f83ce, B), (0xe74f8d0113bc4cec, P), (0xe7fa8ff2c3a205d6, B), (0xe84556d71dc9e0d4, P),
 	(0xea2e7e0c710a255f, P), (0xeb918fa32122a2e1, P), (0xec9dbfa354017461, B), (0xed01f323480006f6, P),
-	(0xee33f7466f99b9b4, M), (0xeec7347565ba5d43, B), (0xeec81040daffc97a, B), (0xef25e91b4ab6e9ae, P),
+	(0xed861a71c01d76e4, B), (0xee33f7466f99b9b4, M), (0xeec7347565ba5d43, B), (0xeec81040daffc97a, B), (0xef25e91b4ab6e9ae, P),
 	(0xef89b09a22c65f3e, P), (0xefe47f20eac55e2e, P), (0xf07469530be20c7c, P), (0xf160b7803c1c63fc, B),
 	(0xf1bf2fcac81cc1a2, D), (0xf286177dd81bd49f, P), (0xf2cc4b6a21d7c80f, B), (0xf3179caecc814376, P),
 	(0xf327ea4d7feb309c, B), (0xf34750e1aeefc89f, B), (0xf3dbf11ce7553a07, B), (0xf3ef9f504d320e0f, P),
 	(0xf440192655347e9b, P), (0xf4616cd76a5a51a3, P), (0xf587d9e3a15737b6, P), (0xf5d662c66c7b8b79, P),
 	(0xf609452f1384e7e9, B), (0xf65aa49fd98c79b5, P), (0xf75db91c3820518e, P), (0xf777c061edf4b91d, P),
 	(0xf7b72c4ef160bbcc, D), (0xf831fe54c8c031e8, P), (0xf858b71950e952b7, D),
-	(0xf928a8ee3605596d, P), (0xf963e7a5063ec8c3, D), (0xf99dd0dd9cbf5b2a, B), (0xfa4f093a8e370323, M),
+	(0xf8ec79e7df956be8, P), (0xf928a8ee3605596d, P), (0xf963e7a5063ec8c3, D), (0xf99dd0dd9cbf5b2a, B), (0xfa4f093a8e370323, M),
 	(0xfa6505c60e4ee651, B), (0xfaaf742d42ab3c8b, B), (0xfc13823a7561814b, P), (0xfc66e58e2aaea756, B),
 	(0xfcfb2076dac17455, P), (0xfd92c2efa4a9261a, P), (0xfdac70aa34e0ead0, P), (0xfdb24e2c273b14d5, P),
 	(0xffb887dfd8013c8d, B), (0xfffac2772bc29e3c, B),
@@ -167,10 +167,19 @@ pub static SUBDUED: &[u64] = &[
 	0x0c27c39c66dc442f, 0x163d701d2984bb2a, 0x191e2c6f592ee8e5, 0x1ee6850222da65af,
 	0x2fb2ea5ba670b701, 0x35017433a3fef9b3, 0x3b0a545e17665e51, 0x3d9b380579ce4b40,
 	0x448584a8d9d37efc, 0x46690799f74a8c16, 0x4e14f0e061cf8c79,
-	0x60b4adcfca81530f, 0x6c5860d67156ccad, 0x7214eb26814c3731, 0x81bc2827031a9706, 0x9245e2b616723b92,
+	0x60b4adcfca81530f, 0x6c5860d67156ccad, 0x7214eb26814c3731, 0x7a34933fc3f0aac0, 0x81bc2827031a9706, 0x9245e2b616723b92,
 	0xc0cc1ef88b520e48, 0xc233ea5d35846fc1, 0xcef9f736980ce788,
 	0xd4139299d15991f5, 0xda65ca743a4ce6a3, 0xdcc35f703b3f3136, 0xf2cc4b6a21d7c80f,
 	0xf34750e1aeefc89f, 0xfa6505c60e4ee651,
+];
+
+/// [PC] b70 USA disc (SCUS-97268): the USA textures that replace 13 PAL rows (levels 3 and 4 were re-quantised / rebuilt on
+/// USA; b70 package F, `scratch_rc2_b42/b70/handoff_F.md`). None of them occurs on the PAL disc, so they never match there.
+pub static USA_TWINS: &[u64] = &[
+	0x06a7348e34145260, 0x093054fcef45a6e2, 0x161a1c065400f3a5, 0x40dba599c19e288a,
+	0x6696a1f489f330a9, 0x7a34933fc3f0aac0, 0x7d2c6995bdfebe5e, 0x97769dad3ebfac75,
+	0xa29f1b015fe9e552, 0xd5023a186c83a63d, 0xd79e3968c983065c, 0xed861a71c01d76e4,
+	0xf8ec79e7df956be8,
 ];
 
 #[cfg(test)]
@@ -180,6 +189,7 @@ mod tests {
 		let t = super::METAL_TEXTURES;
 		assert!(t.windows(2).all(|w| w[0].0 < w[1].0) && super::SUBDUED.windows(2).all(|w| w[0] < w[1]));
 		assert!(super::SUBDUED.iter().all(|s| t.iter().any(|r| r.0 == *s)));
+		assert!(super::USA_TWINS.iter().all(|s| t.iter().any(|r| r.0 == *s)));
 		assert!(t.len() > 500);
 	}
 }

@@ -3,13 +3,22 @@
 
 use super::*;
 
+type PartRun = (bool, bool, u32, u32, u32);
+
+thread_local! {
+	/// [b107 RVY1-S4] `particle_runs`' Vecs, kept across frames (cleared, capacity kept; handed back by `particle_scratch_back`):
+	/// no allocation per frame.
+	static SCRATCH: std::cell::RefCell<(Vec<Vertex>, Vec<Vertex>, Vec<PartRun>)> = std::cell::RefCell::default();
+}
+
 impl Gpu {
-	pub(super) fn particle_runs(&self, warp: bool) -> (Vec<Vertex>, Vec<Vertex>, Vec<(bool, bool, u32, u32, u32)>, bool) {
+	pub(super) fn particle_runs(&self, warp: bool) -> (Vec<Vertex>, Vec<Vertex>, Vec<PartRun>, bool) {
 			// One vertex / index buffer for every run (the retail pool order makes many small runs), one draw per run;
 			// retail pool lines (`LINE_KEY` runs) come from their own vertex buffer, drawn in walk order.
-			let mut all: Vec<Vertex> = Vec::new();
-			let mut lall: Vec<Vertex> = Vec::new();
-			let mut runs: Vec<(bool, bool, u32, u32, u32)> = Vec::new();
+			let (mut all, mut lall, mut runs) = SCRATCH.with(|s| std::mem::take(&mut *s.borrow_mut()));
+			all.clear();
+			lall.clear();
+			runs.clear();
 			// [PC] Water Enhanced with Particles Classic: the particles' cover pass ran (partfx.rs `cover`).
 			let mut covered = false;
 			for ((_, additive, key), verts) in self.part_verts.iter().filter(|_| !warp) {
@@ -31,6 +40,11 @@ impl Gpu {
 				all.extend_from_slice(verts);
 			}
 		(all, lall, runs, covered)
+	}
+
+	/// Hands `particle_runs`' Vecs back for the next frame.
+	pub(super) fn particle_scratch_back(all: Vec<Vertex>, lall: Vec<Vertex>, runs: Vec<PartRun>) {
+		SCRATCH.with(|s| *s.borrow_mut() = (all, lall, runs));
 	}
 
 	pub(super) fn particle_buffers(&self, all: &Vec<Vertex>, lall: &Vec<Vertex>) -> (Option<(wgpu::Buffer, wgpu::Buffer)>, Option<wgpu::Buffer>, Option<&wgpu::BindGroup>) {

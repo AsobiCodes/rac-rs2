@@ -32,6 +32,8 @@ pub(super) struct Rc2 {
     /// that sample their own target (k_serial, ~850 ms of GPU a field at a 1440p window: the cutscenes ran at ~1 fps, build 45
     /// run b46/u3 c184_hdprof). Gameplay fields skip those draws by `last` (`rc2_skip`); cutscene fields now do the same.
     seen: Option<u32>,
+    /// [b56 P2] The sharp HUD picture's content number (hd_gen.rs).
+    hd_gen: super::hd_gen::HdGen,
 }
 
 impl Gs {
@@ -159,6 +161,10 @@ impl Gs {
         if self.fields % 100 == 0 {
             self.prof_dump();
         }
-        self.done.take()?.hd
+        let mut hd = self.done.take()?.hd;
+        if let Some(h) = hd.as_mut() {
+            h.seq = self.rc2.hd_gen.stamp(h); // [b56 P2] compared here, not on the window thread (hd_gen.rs)
+        }
+        hd
     }
 }

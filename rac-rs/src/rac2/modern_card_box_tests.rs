@@ -47,3 +47,21 @@ fn enter_confirms_the_first_button_and_esc_cancels_with_triangle() {
 	let none = CardBox::default();
 	assert_eq!((confirm_bit(&none), cancel_bit(&none)), (None, None));
 }
+
+#[test]
+fn state_13_with_the_circle_label_is_answered_with_cross() {
+	// Hotfix review minor 1: retail draws "(Circle) Yes" there but its stepper takes only Cross.
+	let c = Card { s8d3c: 1, ..card(1, 0x13) };
+	assert_eq!(plan(&c), Plan::Show { msgs: vec![0xbfa, 0xbfc], labels: vec![YES_O | AS_CROSS] });
+}
+
+#[test]
+fn buttons_the_stepper_ignores_are_named() {
+	// Minor 3: state 0xd takes Circle only while [0x1bace0] is 0 and Triangle only while [0x1bacc4] is 0.
+	assert_eq!(ignored_bits(&card(1, 0xd)), 0);
+	assert_eq!(ignored_bits(&Card { e0: 1, ..card(1, 0xd) }), CIRCLE_BIT);
+	assert_eq!(ignored_bits(&Card { c4: 1, ..card(1, 0xd) }), TRIANGLE_BIT);
+	assert_eq!(ignored_bits(&Card { e0: 1, ..card(1, 0x18) }), CROSS_BIT | CIRCLE_BIT | TRIANGLE_BIT);
+	assert_eq!(ignored_bits(&Card { e0: 1, ..card(1, 0x12) }), 0);
+	assert_eq!(ignored_bits(&Card { e0: 1, ..card(4, 0xd) }), 0);
+}

@@ -43,7 +43,10 @@ pub fn weapons_cursor(ram: &[u8], page_id: u32, parent_id: u32, manager: u32) ->
 	if page_id != PAGE_WEAPONS || parent_id != 2 || manager == 0 {
 		return None;
 	}
-	let (flag, col, row) = (rd(ram, manager.wrapping_add(CURSOR)), rd(ram, manager.wrapping_add(CURSOR + 4)), rd(ram, manager.wrapping_add(CURSOR + 8)));
+	let (flag, col, row) = {
+		let c = manager.wrapping_add(crate::modern_screen::mgr_off(CURSOR)); // [b71 M] USA -0xb0
+		(rd(ram, c), rd(ram, c + 4), rd(ram, c + 8))
+	};
 	(flag == 1 && col < COLS as u32 && row < ROWS as u32).then_some((col as u8, row as u8))
 }
 
@@ -94,7 +97,7 @@ pub fn gadget_cursor(ram: &[u8], page_id: u32, parent_id: u32, manager: u32) -> 
 	if page_id != crate::modern_grid::PAGE_GADGETS || parent_id != 2 || manager == 0 {
 		return None;
 	}
-	let at = manager.wrapping_add(crate::modern_grid::GADGETS_CURSOR);
+	let at = manager.wrapping_add(crate::modern_screen::mgr_off(crate::modern_grid::GADGETS_CURSOR));
 	let id = rd(ram, at.wrapping_add(12));
 	if rd(ram, at) != 1 || id == 0 {
 		return None;
@@ -132,7 +135,7 @@ pub fn qs_cursor(ram: &[u8], page_id: u32, parent_id: u32, manager: u32) -> Opti
 	if page_id != crate::modern_qs::PAGE_QS || parent_id != 2 || manager == 0 {
 		return None;
 	}
-	let at = manager.wrapping_add(crate::modern_qs::CURSOR);
+	let at = manager.wrapping_add(crate::modern_screen::mgr_off(crate::modern_qs::CURSOR));
 	let (col, row, group) = (rd(ram, at.wrapping_add(4)), rd(ram, at.wrapping_add(8)), rd(ram, at.wrapping_add(12)));
 	(group == 0 && col < COLS as u32 && row < ROWS as u32).then_some((col as u8, row as u8))
 }

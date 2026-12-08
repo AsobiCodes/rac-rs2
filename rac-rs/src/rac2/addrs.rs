@@ -117,10 +117,29 @@ impl ShadowAddrs {
 	}
 }
 
+/// [b85 U] rac-rs2#23: can the first record of a moby table candidate be Ratchet's? Its class header word (+0x24, masked) is qword
+/// aligned (0 allowed: a zeroed record is ranked by `first` as before) and its position (+0x10) is finite and within 1e6 [C: USA
+/// build 84, the reporter's recording, fields 2060..2095 after the Galactic Map's Travel from Oozla: the real table 0x1b255c is empty
+/// (start = end 0x1fb1510) and the static triple 0x1b11e0 = {0x1a00000, 0x1a80000, 0x1b40000} (PAL's Siberius twin 0x1b11b0) won with
+/// a "hero" of header 0x3174ed9c and position y -4.0e24 over 336 junk "live" records; the scene read then walked them and
+/// `Machine::rd32` panicked at the end of RAM. All 148 class headers of the RAC2_MOBYLOG runs are 16-aligned].
+fn hero_plausible(ram: &[u8], s: u32) -> bool {
+	let hdr = u32_at(ram, s as usize + 0x24).ok().map(|h| h & 0x01ff_ffff);
+	let pos: Option<Vec<f32>> = (0..3).map(|k| f32_at(ram, s as usize + 0x10 + 4 * k).ok()).collect();
+	hdr.is_some_and(|h| h % 16 == 0) && pos.is_some_and(|p| p.iter().all(|x| x.is_finite() && x.abs() < 1.0e6))
+}
+
+/// [b70] The half screen height at basis - 0x7c: 224.0 (PAL, 512 x 448), 208.0 on the USA disc (512 x 416) [C b70 RAM dumps of
+/// New Game -> Aranos field 3000 on both discs (`b70\c\find_cam.py`): PAL basis 0x1bd580 holds 256 / 224, USA 0x1bd4c0 256 / 208,
+/// every other test passes on both; with 224 only, the USA exe found no camera and drew the emulated PS2 picture, ~3x slower].
+pub fn half_y(v: Option<f32>) -> bool {
+	v == Some(224.0) || (crate::disc_usa::usa() && v == Some(208.0))
+}
+
 impl Addrs {
 	/// Aranos' fixed addresses (the constants above).
 	pub fn aranos() -> Addrs {
-		Addrs { basis: CAM_BASIS, proj: CAM_PROJ, half: CAM_HALF, core: CORE_BASE, moby: MOBY_TABLE, shadow: Some(ShadowAddrs { records: 0x1fb6a0, gate: 0x1b1ebc }) }
+		Addrs { basis: crate::disc_usa::va(CAM_BASIS), proj: crate::disc_usa::va(CAM_PROJ), half: crate::disc_usa::va(CAM_HALF), core: crate::disc_usa::va(CORE_BASE), moby: crate::disc_usa::va(MOBY_TABLE), shadow: Some(ShadowAddrs { records: crate::disc_usa::va(0x1fb6a0), gate: crate::disc_usa::va(0x1b1ebc) }) }
 	}
 
 	/// Looks for the render state in a RAM image: a 16-aligned block in the overlay's data area whose +0x3c word is 1024.0,
@@ -133,7 +152,7 @@ impl Addrs {
 		let mut found = None;
 		let mut p = 0x1a0000u32;
 		while p < 0x200000 && (p as usize) + 0x40 <= ram.len() {
-			if w(p + 0x3c) == Some(0x4480_0000) && f(p - 0x80) == Some(256.0) && f(p - 0x7c) == Some(224.0) {
+			if w(p + 0x3c) == Some(0x4480_0000) && f(p - 0x80) == Some(256.0) && half_y(f(p - 0x7c)) {
 				let unit = (0..3).all(|r| {
 					let v: Option<Vec<f32>> = (0..3).map(|k| f(p + r * 16 + k * 4)).collect();
 					v.is_some_and(|v| (v.iter().map(|x| x * x).sum::<f32>().sqrt() - 1.0).abs() < 0.02)
@@ -160,7 +179,7 @@ impl Addrs {
 				let (s, e, e2) = (s & 0x01ff_ffff, e & 0x01ff_ffff, e2 & 0x01ff_ffff);
 				// The first record is Ratchet (class id +0xaa = 0); +8 (end of the run-time spawned records) is at or after +4 [C: level 2's table 0x1b361c holds 0x49300 bytes of
 				// level mobies, more than Aranos' 0x40000 bound; the shifted pair 0x1b3620 has +8 below its start].
-				if s % 16 == 0 && e > s && e2 >= e && (e - s) % 0x100 == 0 && (0x100..=0x100000).contains(&(e - s)) && e2 - s <= 0x200000 && (e as usize) < ram.len() && ram[s as usize + 0x20] == 0 && u16_at(ram, s as usize + 0xaa).ok() == Some(0) {
+				if s % 16 == 0 && e > s && e2 >= e && (e - s) % 0x100 == 0 && (0x100..=0x100000).contains(&(e - s)) && e2 - s <= 0x200000 && (e2 as usize) + 0x100 <= ram.len() && ram[s as usize + 0x20] == 0 && u16_at(ram, s as usize + 0xaa).ok() == Some(0) && hero_plausible(ram, s) {
 					// Live records over the level's own and the spawned ones [C: level 24's table 0x1b179c holds 5 own records and
 					// 0x18e00 bytes of spawned ones; level 25 (space combat) 0x2900 bytes of own].
 					let live = (s..e2)
@@ -228,5 +247,41 @@ mod tests {
 		ram[(t + 10 * 0x100 + 0x20) as usize] = 0xff;
 		let got = Addrs::find(&ram).expect("the render state");
 		assert_eq!((got.basis, got.moby), (basis, b));
+	}
+
+	/// [b85 U] rac-rs2#23's shape (USA, after Travel from Oozla): the real table is empty and the static triple 0x1b11e0's "hero" has
+	/// an unaligned class header and a position of -4e24: no render state (it was found, its junk walked, the game thread panicked).
+	#[test]
+	fn a_junk_hero_is_no_table() {
+		let mut ram = vec![0u8; 0x0200_0000];
+		let basis = 0x1bdc40u32;
+		put(&mut ram, basis + 0x3c, 1024.0f32.to_bits());
+		put(&mut ram, basis - 0x80, 256.0f32.to_bits());
+		put(&mut ram, basis - 0x7c, 224.0f32.to_bits());
+		put(&mut ram, basis - 0x1c0, 12.9f32.to_bits());
+		for r in 0..3 {
+			put(&mut ram, basis + r * 16 + r * 4, 1.0f32.to_bits());
+		}
+		put(&mut ram, basis + 0x1c18, 0x84c000);
+		let (a, s) = (0x1b11e0u32, 0x1a00000u32);
+		put(&mut ram, a, s);
+		put(&mut ram, a + 4, s + 0x80000);
+		put(&mut ram, a + 8, s + 0x140000);
+		for i in 1..=20 {
+			put(&mut ram, s + i * 0x100 + 0x24, 0x900000);
+		}
+		put(&mut ram, s + 0x24, 0x3174ed9c);
+		put(&mut ram, s + 0x14, (-4.0e24f32).to_bits());
+		assert!(!hero_plausible(&ram, s));
+		put(&mut ram, s + 0x14, 0);
+		assert!(!hero_plausible(&ram, s), "unaligned header alone");
+		put(&mut ram, s + 0x24, 0x3174ed90);
+		put(&mut ram, s + 0x14, (-4.0e24f32).to_bits());
+		assert!(!hero_plausible(&ram, s), "junk position alone");
+		put(&mut ram, s + 0x24, 0x3174ed9c);
+		assert!(Addrs::find(&ram).is_none());
+		put(&mut ram, s + 0x24, 0x10bc4c0);
+		put(&mut ram, s + 0x14, 411.7f32.to_bits());
+		assert!(hero_plausible(&ram, s));
 	}
 }

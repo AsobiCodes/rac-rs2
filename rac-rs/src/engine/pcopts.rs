@@ -63,6 +63,10 @@
 //! fire=high         off low medium high   (Graphics -> More effects -> Fire: realistic flames and burning buildings, with Lighting Enhanced; viewer/firefx.rs)
 //! smoke=high        off low medium high   (Graphics -> More effects -> Smoke: volumetric smoke, with Lighting Enhanced; viewer/volsmoke.rs). A file without the fire / smoke
 //!                   key reads like the fur key (retail/pcext/furopt.rs `rows`)
+//! snow=high        off low medium high   (Graphics -> Effects -> Snow & sand: footprints and kicked-up powder on snow and sand; engine
+//!                   snow_option.rs, viewer/groundfx; an extra key, no key = high)
+//! snowdepth=30 snowrefill=90 snowmelt=on meltrefill=180 craters=on cratersize=100 cratersettle=120 sandsettle=12 groundwalkers=on groundpuffs=on
+//!                   snowrange=auto cratercoll=on   (the fine knobs of Snow & sand, launcher rows; Game -> Sand craters = cratercoll; engine ground_tune.rs)
 //! fog=high         classic low medium high   (Pause -> Options -> Graphics -> Effects -> Fog: volumetric fog and light shafts, with Lighting Enhanced; viewer/volfog.rs)
 //! hudpos=corners   corners (4:3 = absent)   (Pause -> Options -> Graphics -> Display -> HUD position: Corners puts the top HUD boxes in the window's corners on
 //!                   wide screens, gameplay only; retail/pcdisp.rs, viewer/handler/hud_place.rs; only `corners` is written)
@@ -785,15 +789,41 @@ impl PcOptions {
 		if let Some(dir) = path.parent() {
 			std::fs::create_dir_all(dir)?;
 		}
+		// [b104 RV4-B2] The tmp name carries the process id (the launcher and the game, or two game windows, never share one), the
+		// text is forced to disk before the rename (a power loss leaves the old file or the new one), and a PermissionDenied (a scanner
+		// or a reader holding the file on Windows) is tried again 6 times, 25 ms apart (achievements/writer.rs `write_atomic`).
 		let mut tmp = path.as_os_str().to_owned();
-		tmp.push(tmp_suffix);
+		tmp.push(format!(".{}{tmp_suffix}", std::process::id()));
 		let tmp = PathBuf::from(tmp);
 		let text = self.to_text();
-		std::fs::write(&tmp, &text)?;
-		std::fs::rename(&tmp, path)?;
+		let mut r = write_synced(&tmp, path, &text);
+		for _ in 0..5 {
+			match &r {
+				Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+					std::thread::sleep(std::time::Duration::from_millis(25));
+					r = write_synced(&tmp, path, &text);
+				}
+				_ => break,
+			}
+		}
+		r?;
 		crate::diag::options_saved(&text); // [PC] RAC_DIAG: the change goes into the session's system.txt
 		Ok(())
 	}
+}
+
+/// One try of `store_via`: create + write + `sync_all` on `tmp`, then rename over `path`; a failed step removes `tmp` again.
+fn write_synced(tmp: &Path, path: &Path, text: &str) -> std::io::Result<()> {
+	use std::io::Write;
+	let written = std::fs::File::create(tmp).and_then(|mut f| {
+		f.write_all(text.as_bytes())?;
+		f.sync_all()
+	});
+	let done = written.and_then(|()| std::fs::rename(tmp, path));
+	if done.is_err() {
+		let _ = std::fs::remove_file(tmp);
+	}
+	done
 }
 
 /// The player dir: the player's card, options, logs, mods and pipeline cache (`RAC_PLAYER_DIR`, else `<dev>/rac-rs/` + the game's
@@ -844,6 +874,30 @@ mod tests {
 		let o2 = PcOptions { camera: Some(true), ..o.clone() };
 		o2.store(&p).unwrap();
 		assert_eq!(PcOptions::load(&p).camera, Some(true));
+		let _ = std::fs::remove_dir_all(&d);
+	}
+
+	/// [b104 RV4-B2] The tmp file of a write is per process (`pc_options.txt.<pid>.tmp`): another process's tmp file with the old
+	/// fixed name is neither used nor removed, and a write over an existing file leaves no tmp file of its own.
+	#[test]
+	fn the_tmp_file_is_per_process() {
+		let d = scratch("pidtmp");
+		std::fs::create_dir_all(&d).unwrap();
+		let p = d.join("pc_options.txt");
+		std::fs::write(d.join("pc_options.txt.tmp"), "OTHER PROCESS").unwrap();
+		let o = PcOptions { camera: Some(false), ..Default::default() };
+		o.store(&p).unwrap();
+		o.store_via(&p, ".crash.tmp").unwrap();
+		assert_eq!(PcOptions::load(&p), o);
+		assert_eq!(std::fs::read_to_string(d.join("pc_options.txt.tmp")).unwrap(), "OTHER PROCESS");
+		let mut names: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+		names.sort();
+		assert_eq!(names, ["pc_options.txt", "pc_options.txt.tmp"]);
+		// The tmp name write_synced is given carries this process's id.
+		let tmp = d.join(format!("pc_options.txt.{}.tmp", std::process::id()));
+		write_synced(&tmp, &p, "version=1\n").unwrap();
+		assert!(!tmp.exists());
+		assert_eq!(std::fs::read_to_string(&p).unwrap(), "version=1\n");
 		let _ = std::fs::remove_dir_all(&d);
 	}
 

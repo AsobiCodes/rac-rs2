@@ -54,6 +54,9 @@ pub struct Pack {
 	pub metal_subdued_classes: &'static [u32],
 	/// The smoke puffs of the effect pool the volumetric smoke (viewer/volsmoke.rs) turns into volumes (engine/smoke_rows.rs); none = no smoke volumes.
 	pub smoke: &'static [crate::smoke_rows::SmokeRow],
+	/// [PC] Snow & sand (viewer/groundfx): the terrain textures that are snow or sand, by texture identity (engine/ground_rows.rs);
+	/// none = no footprints, nothing runs.
+	pub ground: &'static [crate::ground_rows::GroundRow],
 	/// The alpha-blended world quads of loaded level `n` that are smoke (a level fire's grey columns and volume sheets): the volumetric
 	/// smoke turns them into volumes and the quad pass leaves them out (engine/smoke_rows.rs `QuadRow`). None = they stay quads.
 	pub smoke_quads: fn(usize) -> &'static [crate::smoke_rows::QuadRow],
@@ -169,6 +172,7 @@ pub static NONE: Pack = Pack {
 	metal_subdued_textures: &[],
 	metal_subdued_classes: &[],
 	smoke: &[],
+	ground: &[],
 	smoke_quads: |_| &[],
 	shot_lights: &[],
 	fire_rows: |_| &[],

@@ -49,18 +49,20 @@ impl Water {
 	pub(crate) fn field(&mut self, g: &mut Gpu, blended: Option<(u64, f32)>, scene: u64, held: bool) {
 		let fields = rac_engine::gsfull::water::fields();
 		if held {
-			let batches = held_water(&self.hist, scene).map(|b| b.as_ref().clone()).unwrap_or_default();
-			self.quads(g, &batches);
+			// [b104 FS] RV5b-F1: the Arc, not a deep copy of every batch
+			let batches = held_water(&self.hist, scene).cloned();
+			self.quads(g, batches.as_deref().map_or(&[], Vec::as_slice));
 			return;
 		}
 		remember(&mut self.hist, &fields);
 		let mixed = blended.and_then(|(f, t)| blend_at(&fields, f, t));
-		if std::env::var_os("RAC2_WATERLOG").is_some() {
+		let log = water_log();
+		if log > 0 {
 			// The place between the pair (u: 0..1 between them, > 1 extrapolated, 2 = clamped) and the newest field's grid corner (the
 			// least x, y of its biggest batch: the eye of the camera it was built around minus (71, 71) on Oozla).
 			let corner = fields.last().and_then(|l| l.1.iter().max_by_key(|b| b.verts.len())).map(|b| b.verts.iter().fold([f32::MAX; 2], |c, v| [c[0].min(v.xyz[0]), c[1].min(v.xyz[1])]));
 			eprintln!("water blend: smoothed {blended:?} fields {:?} blended {:?} corner {corner:?}", fields.iter().map(|f| (f.0, f.1.len())).collect::<Vec<_>>(), mixed.as_ref().map(|m| m.1));
-			if std::env::var_os("RAC2_WATERLOG").is_some_and(|v| v == "batches") {
+			if log == 2 {
 				for b in fields.last().map(|l| l.1.as_ref().as_slice()).unwrap_or(&[]) {
 					let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
 					for v in &b.verts {
@@ -74,13 +76,18 @@ impl Water {
 			}
 		}
 		let own = fields.iter().rev().find(|f| f.0 <= scene + CAMERA_LAG).or(fields.last());
-		let batches = mixed.map(|m| m.0).or_else(|| own.map(|l| l.1.as_ref().clone())).unwrap_or_default();
-		self.quads(g, &batches);
+		// [b104 FS] RV5b-F1: the field's own batches are borrowed (no deep copy per redraw)
+		match mixed {
+			Some(m) => self.quads(g, &m.0),
+			None => self.quads(g, own.map_or(&[], |l| l.1.as_slice())),
+		}
 	}
 
 	/// `batches` as the engine's water quads.
 	fn quads(&mut self, g: &mut Gpu, batches: &[WaterBatch]) {
-		let mut quads = Vec::new();
+		// [b104 FS] RV5b-F1: the engine's quad Vec is reused (its capacity stays)
+		let mut quads = std::mem::take(&mut g.water_quads);
+		quads.clear();
 		for b in batches {
 			let Some(key) = self.key(g, b.tex0) else { continue };
 			quads.extend(triangles(b).map(|t| quad(t, key, b)));
@@ -163,6 +170,16 @@ fn remember(hist: &mut VecDeque<(u64, Arc<Vec<WaterBatch>>)>, fields: &[(u64, Ar
 
 /// [PC] The water of held scene `scene` (frozen screen): the newest kept field not newer than `scene + CAMERA_LAG` (the camera rule of
 /// the live picture), else the oldest kept (the closest to the scene); None with nothing kept.
+/// [b104 FS] RAC2_WATERLOG read once (RV5b-F1: no env read per redraw): 0 off, 1 on, 2 = "batches".
+fn water_log() -> u8 {
+	static L: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+	*L.get_or_init(|| match std::env::var_os("RAC2_WATERLOG") {
+		None => 0,
+		Some(v) if v == "batches" => 2,
+		Some(_) => 1,
+	})
+}
+
 fn held_water(hist: &VecDeque<(u64, Arc<Vec<WaterBatch>>)>, scene: u64) -> Option<&Arc<Vec<WaterBatch>>> {
 	hist.iter().rev().find(|f| f.0 <= scene + CAMERA_LAG).or(hist.front()).map(|f| &f.1)
 }

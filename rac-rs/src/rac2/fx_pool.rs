@@ -68,12 +68,12 @@ pub fn read(ram: &[u8], level: i32) -> Vec<Slot> {
 		LEVEL.store(level, Ordering::Relaxed);
 		CODE.store(hit.map_or(0, |h| h.0), Ordering::Relaxed);
 		if let Some((c, x, bm)) = hit {
-			eprintln!("rac2: level {level} effect pool: alloc prologue {c:#x}, base word {:#x}, bitmap {bm:#x}", GP.wrapping_add(x).wrapping_sub(4));
+			eprintln!("rac2: level {level} effect pool: alloc prologue {c:#x}, base word {:#x}, bitmap {bm:#x}", crate::disc_usa::va(GP).wrapping_add(x).wrapping_sub(4));
 		}
 	}
 	let code = CODE.load(Ordering::Relaxed);
 	let Some((x, bm)) = (code != 0).then(|| at(ram, code)).flatten() else { return Vec::new() };
-	slots(ram, word(ram, GP.wrapping_add(x).wrapping_sub(4)), word(ram, GP.wrapping_add(x).wrapping_add(4)), bm)
+	slots(ram, word(ram, crate::disc_usa::va(GP).wrapping_add(x).wrapping_sub(4)), word(ram, crate::disc_usa::va(GP).wrapping_add(x).wrapping_add(4)), bm)
 }
 
 /// The mode-0 slots of the pool at `base` up to the high-water index `hw`, by the occupancy bitmap `bm`.

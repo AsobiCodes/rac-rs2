@@ -46,6 +46,18 @@ pub fn init(o: &PcOptions) {
 	let g = o.graphics_rows();
 	rac_engine::fire_option::set(g[17]);
 	rac_engine::smoke_option::set(g[18]);
+	rac_engine::fxpool::set_burst_any(burst_types(o));
+}
+
+/// [b86 F] Launcher key `fireblasts`: `weapons` = only the player's explosive shots burst (R&C1's rule); anything else / no key = every big explosion.
+pub const KEY_BLASTS: &str = "fireblasts";
+
+fn burst_types(o: &PcOptions) -> &'static [u8] {
+	if o.extra_get(KEY_BLASTS).is_some_and(|v| v.trim().eq_ignore_ascii_case("weapons")) {
+		&[]
+	} else {
+		&crate::fx_rows::BURST_ANY
+	}
 }
 
 /// `get` / `set` of the two rows (modern_menu.rs); None / false = not one of them.
@@ -79,5 +91,8 @@ mod tests {
 		assert_eq!((value(&o, "fire"), value(&o, "smoke")), (Some(0), Some(3)));
 		assert!(!apply(&mut o, "metal", 1) && value(&o, "metal").is_none());
 		assert_eq!((FIRE.id, SMOKE.id), ("fire", "smoke"));
+		assert_eq!(burst_types(&o), &[97, 8], "every big explosion bursts by default");
+		assert!(burst_types(&PcOptions::parse("fireblasts=weapons
+")).is_empty(), "the R&C1 rule on request");
 	}
 }

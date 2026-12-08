@@ -120,7 +120,7 @@ struct State {
 static STATE: Mutex<State> = Mutex::new(State { cap_since: None, refused: None });
 
 fn lang() -> usize {
-	crate::options::get().lang.map_or(0, |l| [rac_engine::pcopts::Lang::En, rac_engine::pcopts::Lang::Fr, rac_engine::pcopts::Lang::De, rac_engine::pcopts::Lang::Es, rac_engine::pcopts::Lang::It].iter().position(|&x| x == l).unwrap_or(0))
+	crate::options::ui_lang().map_or(0, |l| [rac_engine::pcopts::Lang::En, rac_engine::pcopts::Lang::Fr, rac_engine::pcopts::Lang::De, rac_engine::pcopts::Lang::Es, rac_engine::pcopts::Lang::It].iter().position(|&x| x == l).unwrap_or(0))
 }
 
 /// The action a row id names ("bind_jump" -> index of "jump").

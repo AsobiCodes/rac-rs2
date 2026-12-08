@@ -50,6 +50,8 @@ pub struct Extra {
 	/// The icon id of the mapped record (+0x3c); 0 when unreadable.
 	pub icon: u32,
 	pub mods: Vec<Mod>,
+	/// [b78 P] A mod's level badge ("V<n>"), 0 = none (`modern_grid_badge`); its progress then replaces `bar`.
+	pub badge: u8,
 }
 
 pub fn special(item: u32) -> bool {
@@ -98,7 +100,7 @@ fn bar_kind(ram: &[u8], items: u32, item: u32, rec: u32, tier: u32) -> Option<bo
 	if rd(ram, rec) == 0 || chain_depth(ram, items, item) < 1 {
 		return None;
 	}
-	if rd8(ram, NG_FLAG) != 0 {
+	if rd8(ram, crate::disc_usa::va(NG_FLAG)) != 0 {
 		let depth = chain_depth(ram, items, item);
 		let deep = depth >= 2 || (depth == 1 && special(item));
 		if deep {
@@ -111,22 +113,26 @@ fn bar_kind(ram: &[u8], items: u32, item: u32, rec: u32, tier: u32) -> Option<bo
 /// The grid extras of weapon `item` (`rec` = the mapped record's address).
 pub fn extra(ram: &[u8], items: u32, texts: &Texts, item: u32, rec: u32, owned: bool) -> Extra {
 	let tier = rd8(ram, rec + 4);
-	let slot16 = rd8(ram, crate::modern_vendor::SLOT_MAP + 0x10);
+	let slot16 = rd8(ram, crate::disc_usa::va(crate::modern_vendor::SLOT_MAP) + 0x10);
 	let tier16 = rd8(ram, items + slot16 * REC_SIZE + 4);
 	let word = tint_word(item, tier, tier16);
 	let icon = rd16(ram, rec + 0x3c);
 	let max = rd(ram, rec + 0x6c);
 	let bar = bar_kind(ram, items, item, rec, tier).filter(|_| icon != PLAIN_ICON && max > 0).map(|magenta| Bar {
-		permille: ((rd(ram, XP + 4 * item) >> 5).min(max) as u64 * 1000 / max as u64) as u32,
+		permille: ((rd(ram, crate::disc_usa::va(XP) + 4 * item) >> 5).min(max) as u64 * 1000 / max as u64) as u32,
 		magenta,
 	});
-	let empty = owned && rd16(ram, rec + 0x88) != 0 && rd(ram, crate::modern_vendor::AMMO + 4 * item) == 0;
-	Extra { tier: tier as u8, tint: (word != 0).then(|| word_rgb(word)), bar, empty, icon, mods: if owned { mods(ram, texts, item) } else { Vec::new() } }
+	let empty = owned && rd16(ram, rec + 0x88) != 0 && rd(ram, crate::disc_usa::va(crate::modern_vendor::AMMO) + 4 * item) == 0;
+	let mut e = Extra { tier: tier as u8, tint: (word != 0).then(|| word_rgb(word)), bar, empty, icon, mods: if owned { mods(ram, texts, item) } else { Vec::new() }, badge: 0 };
+	if owned {
+		crate::modern_grid_badge::apply(ram, item, &mut e);
+	}
+	e
 }
 
 /// The mod rows of weapon `item` (`FUN_00349600`).
 pub fn mods(ram: &[u8], texts: &Texts, item: u32) -> Vec<Mod> {
-	let flags = rd8(ram, MOD_FLAGS + item);
+	let flags = rd8(ram, crate::disc_usa::va(MOD_FLAGS) + item);
 	let mut out = Vec::new();
 	let mut add = |frame: usize, name: u32, desc: u32| {
 		out.push(Mod { frame, name: texts.get(ram, name).unwrap_or_default(), desc: crate::modern_items::long_text(ram, texts, desc) });

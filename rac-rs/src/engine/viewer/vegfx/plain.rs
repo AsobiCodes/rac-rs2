@@ -13,7 +13,7 @@ static PLAIN: Mutex<Option<((usize, u32), Arc<Vec<Mesh>>)>> = Mutex::new(None);
 impl TfOwned {
 	/// Plain terrain meshes as the planner's fragments: one per mesh, every vertex its own lit-colour record (`Mesh::colours`, PS2
 	/// bytes as the fragments' lit colours; an unlit mesh falls back to white, as a fragment without lit colours).
-	fn plain(meshes: &[Mesh], id: (usize, u32)) -> TfOwned {
+	pub(super) fn plain(meshes: &[Mesh], id: (usize, u32)) -> TfOwned {
 		TfOwned {
 			near: meshes.to_vec(),
 			vert_pos: meshes.iter().map(|m| (0..m.positions.len() as u32).collect()).collect(),
@@ -61,7 +61,7 @@ impl Gpu {
 		let id = (0, scene.radius.to_bits());
 		let foot: HashMap<u32, f32> = prop_meshes.iter().filter(|(_, x)| !x.faces.is_empty()).map(|(&k, x)| (k, x.positions.iter().map(|v| v[0].hypot(v[1])).fold(0.0, f32::max))).collect();
 		*PLAIN.lock().unwrap() = Some((id, terrain.clone()));
-		let src = Arc::new(VegSrc { shrub_set, textures, terrain_chains: Vec::new(), shrub_chains: Vec::new(), tie_set, tie_chains: Vec::new(), foot, n_mobies: 0, level });
+		let src = Arc::new(VegSrc { shrub_set, textures, terrain_chains: Vec::new(), shrub_chains: Vec::new(), tie_set, tie_chains: Vec::new(), foot, n_mobies: 0, level, plain: true });
 		self.veg.src = Some(src.clone());
 		let world = world.clone();
 		let (tx, rx) = std::sync::mpsc::channel();
@@ -75,6 +75,65 @@ impl Gpu {
 			self.veg.job = Some((rx, on));
 		}
 	}
+}
+
+/// One terrain texture of a level as the planner sees it (`plain_census`).
+pub struct GroundCensus {
+	/// The terrain texture index (`face key & 0xff`).
+	pub tex: u32,
+	pub size: (usize, usize),
+	/// Faces of the terrain that use it.
+	pub faces: usize,
+	/// Share of its opaque texels that are grass (`green`), and its mean opaque colour (bytes).
+	pub grass_share: f32,
+	pub mean: [f32; 3],
+	/// Whether the planner may plant on it at all (`grass` set), and the blade clumps it got at `on`.
+	pub plantable: bool,
+	pub blades: usize,
+	/// Mean ground colour as drawn (texel x baked shade) of its blade clumps.
+	pub seen: [f32; 3],
+	/// The collision surface id (`kind & 0x1f`) under its blade clumps: clumps per id.
+	pub kinds: [usize; 32],
+	/// `cover::detail`: mean neighbour step, share of flat 8 x 8 blocks.
+	pub detail: (f32, f32, f32),
+	/// `cover::grain` (b85 F).
+	pub grain: (f32, f32),
+}
+
+/// [PC] Test / tool support: which terrain textures of a plain-mesh level the planner plants on and how many blade clumps each got
+/// (the same `ground_textures` and `spots` as `plan_cpu`, no ties or shrubs: only the terrain's own rule is measured).
+pub fn plain_census(world: &World, terrain: &[Mesh], textures: &HashMap<u32, Texture>, level: usize, on: u8) -> Vec<GroundCensus> {
+	census_on(world, terrain, &[], textures, level, on, true)
+}
+
+/// `plain_census` with terrain mip chains and the ground rule of `plain` (false: R&C1's fragments, `census::terrain_census`).
+pub(super) fn census_on(world: &World, terrain: &[Mesh], chains: &[Option<Vec<Texture>>], textures: &HashMap<u32, Texture>, level: usize, on: u8, plain: bool) -> Vec<GroundCensus> {
+	let owned = TfOwned::plain(terrain, (0, 0));
+	let scene = owned.view();
+	let (terr, grass) = ground_textures(&scene, chains, textures, level, false, plain);
+	let no_tex: HashMap<u32, Texture> = HashMap::new();
+	let ttex = tie_grass(&[], textures, &[]);
+	let cover = Cover { tf: cover_grid(&scene), sh: shrub_grid(&[]), shrubs: &[], stex: &no_tex, schains: &[], tg: tie_grid(&[], &ttex), ties: &[], blocks: Default::default(), slabs: Vec::new(), swamp: cover::is_swamp(level), ttex };
+	let (bsp, _) = spots(&scene, &terr, &grass, &cover, world, dens(on).blade_m2 * cover.density(), 1);
+	let mut out: Vec<GroundCensus> = Vec::new();
+	let mut ids: Vec<u32> = terr.keys().copied().collect();
+	ids.sort_unstable();
+	for t in ids {
+		let img = terr[&t];
+		let (g, _, mean) = tex_stats(img);
+		let faces = scene.set.iter().map(|r| r.near.faces.iter().filter(|f| f.0 & 0xff == t).count()).sum();
+		let mine: Vec<&Spot> = bsp.iter().filter(|s| s.tex == t).collect();
+		let n = mine.len().max(1) as f32;
+		let seen = std::array::from_fn(|j| mine.iter().map(|s| s.col[j] * 255.0).sum::<f32>() / n);
+		let mut kinds = [0usize; 32];
+		for s in &mine {
+			if let Some(h) = world.line([s.p[0], s.p[1], s.p[2] + RAY_UP], [s.p[0], s.p[1], s.p[2] - RAY_DOWN], crate::physics::qmask::TWO_SIDED) {
+				kinds[(h.kind & 0x1f) as usize] += 1;
+			}
+		}
+		out.push(GroundCensus { kinds, detail: cover::detail(img), grain: cover::grain(img), tex: t, size: (img.w, img.h), faces, grass_share: g, mean, plantable: grass.contains_key(&t), blades: mine.len(), seen });
+	}
+	out
 }
 
 #[cfg(test)]

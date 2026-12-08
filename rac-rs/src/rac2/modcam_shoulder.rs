@@ -15,6 +15,8 @@
 //! Hero-state gate [b46 W6]: done by modcam_yield (b45 C2): grind / rail / swing / script freeze / vendor lock hand the camera back to
 //! retail (the raised strafe lift is part of the Modern pose, so it is gated with it).
 
+use crate::modcam_shoulder_side::LiftParams;
+
 /// The pivot lift at full aim (m above the chest).
 pub const AIM_LIFT: f32 = 1.5;
 /// Fields of the smooth in / out.
@@ -57,31 +59,43 @@ impl Lift {
 		*self = Lift::ZERO;
 	}
 
+	/// Fields into the blend (the Shoulder side shift eases with it: `modcam_shoulder_side`).
+	pub fn t(&self) -> u32 {
+		self.t
+	}
+
 	/// `t` after one field: up to the blend length while the aim is held, down to 0 after.
-	fn next_t(&self, aiming: bool) -> u32 {
-		if aiming { (self.t + 1).min(AIM_BLEND) } else { self.t.saturating_sub(1) }
+	fn next_t(&self, aiming: bool, blend: u32) -> u32 {
+		if aiming { (self.t + 1).min(blend) } else { self.t.saturating_sub(1) }
 	}
 
 	/// Whether this field's `step` wants the ceiling test: the aim is held or the lift is still blending out.
 	pub fn wants_ceiling(&self, aiming: bool) -> bool {
-		self.next_t(aiming) > 0
+		self.next_t(aiming, AIM_BLEND) > 0
 	}
 
-	/// One field. `ceiling` = the height (m, above the pivot) of the first thing overhead within `AIM_LIFT + AIM_CEIL` (the segment test
-	/// from the pivot straight up), `None` = free. Returns the lift for this field.
+	/// One field of Raised. `ceiling` = the height (m, above the pivot) of the first thing overhead within `AIM_LIFT + AIM_CEIL` (the
+	/// segment test from the pivot straight up), `None` = free. Returns the lift for this field.
 	pub fn step(&mut self, aiming: bool, ceiling: Option<f32>) -> f32 {
-		self.t = self.next_t(aiming);
+		self.step_with(aiming, ceiling, LiftParams::RAISED)
+	}
+
+	/// [b87 S] One field with the lift parameters of the Strafe aiming row (`modcam_shoulder_side::Sh::lift_params`): `RAISED` is
+	/// Raised's formula bit for bit (same operations in the same order), Shoulder lifts `LIFT` over `BLEND_S` seconds. The ceiling
+	/// test then reaches `p.max + AIM_CEIL`.
+	pub fn step_with(&mut self, aiming: bool, ceiling: Option<f32>, p: LiftParams) -> f32 {
+		self.t = self.next_t(aiming, p.blend);
 		if self.t == 0 {
 			self.lift = 0.0;
 			return 0.0;
 		}
 		let goal = match ceiling {
-			Some(h) => (h - AIM_CEIL).clamp(0.0, AIM_LIFT),
-			None => AIM_LIFT,
+			Some(h) => (h - AIM_CEIL).clamp(0.0, p.max),
+			None => p.max,
 		};
-		self.cap += (goal - self.cap).clamp(-AIM_CAP_STEP, AIM_CAP_STEP);
-		let t = (self.t as f32 / AIM_BLEND as f32).min(1.0);
-		self.lift = (AIM_LIFT * t * t * (3.0 - 2.0 * t)).min(self.cap);
+		self.cap += (goal - self.cap).clamp(-p.cap_step, p.cap_step);
+		let t = (self.t as f32 / p.blend as f32).min(1.0);
+		self.lift = (p.max * t * t * (3.0 - 2.0 * t)).min(self.cap);
 		self.lift
 	}
 }

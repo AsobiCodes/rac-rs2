@@ -55,26 +55,31 @@ impl TieCols {
 
 	/// Starts the game-side capture for this level (when the engine has its ties).
 	pub fn start(&self) {
-		ee_oracle::rc2::tiecap::capture(Some(ee_oracle::rc2::tiecap::TieCap { count: self.by_record.len() as u32, at: None, wait: 0, got: HashMap::new() }));
+		ee_oracle::rc2::tiecap::capture(Some(ee_oracle::rc2::tiecap::TieCap::new(self.by_record.len() as u32)));
 	}
 
 	/// Takes the colours the game sent since the last call and writes the ties that changed into the engine. RGBA8 words, 0x80 = 1.0
 	/// like the engine's tie colours.
 	pub fn apply(&mut self, gpu: &mut Gpu) {
-		for (i, w) in ee_oracle::rc2::tiecap::take() {
+		let got = ee_oracle::rc2::tiecap::take();
+		for (&i, w) in &got {
 			let Some(Some(t)) = self.by_record.get_mut(i as usize) else { continue };
 			let Some(j) = t.maps.iter().position(|x| x.1 as usize == w.len()) else { continue };
 			let rgba = |c: u32| c.to_le_bytes().map(|b| b as f32);
-			let fresh: Vec<[f32; 4]> = w.iter().map(|&c| rgba(c)).collect();
 			let at = t.base[j];
-			if t.have[j] && t.cols[at..at + fresh.len()] == fresh[..] {
+			// [PC] b106 FPS1: compared and written in place (the same values as through a `fresh` Vec, without one per instance).
+			let dst = &mut t.cols[at..at + w.len()];
+			if t.have[j] && dst.iter().zip(w).all(|(c, &x)| *c == rgba(x)) {
 				continue;
 			}
-			t.cols[at..at + fresh.len()].copy_from_slice(&fresh);
+			for (c, &x) in dst.iter_mut().zip(w) {
+				*c = rgba(x);
+			}
 			t.have[j] = true;
 			t.spread();
 			gpu.set_tie_colours(t.at, &t.cols);
 		}
+		ee_oracle::rc2::tiecap::give_back(got); // [PC] b106 FPS1 (RV7-F1): the Vecs go back to the capture
 	}
 }
 

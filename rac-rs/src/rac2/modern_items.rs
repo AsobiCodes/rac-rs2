@@ -27,6 +27,7 @@ use std::sync::Mutex;
 pub const PAGE_ITEMS: u32 = 6;
 const CURSOR: u32 = 0x3a558;
 const ITEMS_FROM_WEAPONS: u32 = 0x4170;
+const ITEMS_SPAN: u32 = 0x1_0000;
 const ARMOR_TABLE_LO: u32 = 0x1a_a000;
 const ARMOR_TABLE_HI: u32 = 0x1a_c000;
 const RARITANIUM: u32 = 0x1a7a84;
@@ -156,10 +157,24 @@ struct Tables {
 
 fn find_tables(ram: &[u8]) -> Option<Tables> {
 	let w = mg::Tables::find(ram)?.weapons;
-	let items = w + ITEMS_FROM_WEAPONS;
-	let armor = (ARMOR_TABLE_LO..ARMOR_TABLE_HI).step_by(2).find(|&a| mg::table_at(ram, a, &ARMOR))?;
+	let items = items_near(ram, w)?;
+	let armor = (crate::disc_usa::va(ARMOR_TABLE_LO)..crate::disc_usa::va(ARMOR_TABLE_HI)).step_by(2).find(|&a| mg::table_at(ram, a, &ARMOR))?;
 	let t = Tables { head: armor.checked_sub(0x20)?, armor, items };
 	t.still(ram).then_some(t)
+}
+
+/// [b72 I] The Items cell table: Weapons table + 0x4170 on PAL; USA keeps it 0x260 further (+0x43d0: weapons 0x282978, items
+/// 0x286d48 on Aranos [C RAM b71/m/d_pa_usa 3450]), so where the PAL distance holds no Items list the 64 KB after the Weapons table
+/// are searched (2-byte steps, as `Tables::find`). PAL: the PAL distance, as before.
+fn items_near(ram: &[u8], w: u32) -> Option<u32> {
+	let at = w + ITEMS_FROM_WEAPONS;
+	if mg::table_at(ram, at, &ITEMS) {
+		return Some(at);
+	}
+	if !crate::disc_usa::usa() {
+		return None; // [b73 P] PAL: the PAL distance or nothing, as build 71
+	}
+	(w..w + ITEMS_SPAN).step_by(2).find(|&a| mg::rd16(ram, a + 6) == ITEMS[0] && mg::table_at(ram, a, &ITEMS))
 }
 
 impl Tables {
@@ -168,9 +183,10 @@ impl Tables {
 	}
 }
 
-/// The text of `id` in full (descriptions are longer than `Texts::get` reads); line breaks become spaces.
+/// The text of PAL id `id` in full (descriptions are longer than `Texts::get` reads); line breaks become spaces. [b72 I] Like
+/// `Texts::get` it takes the pack's PAL id (`tid`: USA 0xfd6 -> 0x2f48); an id read from RAM goes to `text_in` as it is.
 pub(crate) fn long_text(ram: &[u8], t: &Texts, id: u32) -> String {
-	text_in(ram, t.start, t.n, id)
+	text_in(ram, t.start, t.n, crate::modern_screen::tid(id))
 }
 
 fn text_in(ram: &[u8], start: u32, n: u32, id: u32) -> String {
@@ -225,18 +241,19 @@ impl Game {
 }
 
 fn item_cell(ram: &[u8], items: u32, texts: &Texts, item: u32, icon: u32) -> ICell {
-	let slot = mg::rd8(ram, crate::modern_vendor::SLOT_MAP + item);
+	let slot = mg::rd8(ram, crate::disc_usa::va(crate::modern_vendor::SLOT_MAP) + item);
 	let rec = items + if slot == 0 { item } else { slot } * mg::REC_SIZE;
 	let desc_id = mg::rd16(ram, rec + 0x42);
-	let desc = if desc_id != 0 { long_text(ram, texts, desc_id) } else { String::new() };
-	ICell { item, owned: mg::rd8(ram, mg::OWNED + item) != 0, name: texts.get(ram, mg::rd16(ram, rec + 8)).unwrap_or_default(), desc, icon, lines: Vec::new() }
+	// [b72 I] Both ids are read from the record: ids of the running disc, looked up as they are.
+	let desc = if desc_id != 0 { text_in(ram, texts.start, texts.n, desc_id) } else { String::new() };
+	ICell { item, owned: mg::rd8(ram, crate::disc_usa::va(mg::OWNED) + item) != 0, name: mg::ram_text(ram, texts, mg::rd16(ram, rec + 8)).unwrap_or_default(), desc, icon, lines: Vec::new() }
 }
 
 fn build_groups(ram: &[u8], texts: &Texts, t: &Tables, items: u32) -> Vec<Vec<ICell>> {
 	let at = |base: u32, k: usize| mg::rd16(ram, base + 10 * k as u32);
 	let head = HEAD.iter().enumerate().map(|(k, &i)| item_cell(ram, items, texts, i, at(t.head, k))).collect();
 	// The armor cell shows the worn armor: the slot map's record, its own icon.
-	let worn = mg::rd8(ram, crate::modern_vendor::SLOT_MAP + 6);
+	let worn = mg::rd8(ram, crate::disc_usa::va(crate::modern_vendor::SLOT_MAP) + 6);
 	let k = ARMOR.iter().position(|&a| a == worn).unwrap_or(0);
 	let armor = vec![item_cell(ram, items, texts, 6, at(t.armor, k))];
 	let grid = ITEMS.iter().enumerate().map(|(k, &i)| item_cell(ram, items, texts, i, at(t.items, k))).collect();
@@ -247,8 +264,8 @@ fn build_groups(ram: &[u8], texts: &Texts, t: &Tables, items: u32) -> Vec<Vec<IC
 /// Platinum Bolts found: the non-zero bytes of the 112 flag bytes at 0x19b2f8, at most 40 (`FUN_002b1930`); used = byte 0x1396c8
 /// (`FUN_002b18d8`); remaining = found - used, clamped 0..40 (`FUN_002b18e8`).
 pub fn platinum(ram: &[u8]) -> (u32, u32, u32) {
-	let found = (0..112u32).filter(|&k| mg::rd8(ram, PLAT_FLAGS + k) != 0).count().min(40) as u32;
-	let used = mg::rd8(ram, PLAT_USED);
+	let found = (0..112u32).filter(|&k| mg::rd8(ram, crate::disc_usa::va(PLAT_FLAGS) + k) != 0).count().min(40) as u32;
+	let used = mg::rd8(ram, crate::disc_usa::va(PLAT_USED));
 	(found, used, found.saturating_sub(used).min(40))
 }
 
@@ -260,12 +277,12 @@ fn collect_cell(ram: &[u8], texts: &Texts, id: u32) -> ICell {
 			let (f, u, r) = platinum(ram);
 			vec![(label(0xbcc), n(f)), (label(0xbcd), n(u)), (label(0xbce), n(r))]
 		}
-		1 => vec![(label(0xbcc), n(mg::rd16(ram, CRYSTALS)))],
-		2 => vec![(label(0xbcc), n(mg::rd(ram, MOONSTONES)))],
-		_ => vec![(label(0xbcc), n(mg::rd(ram, RARITANIUM)))],
+		1 => vec![(label(0xbcc), n(mg::rd16(ram, crate::disc_usa::va(CRYSTALS))))],
+		2 => vec![(label(0xbcc), n(mg::rd(ram, crate::disc_usa::va(MOONSTONES))))],
+		_ => vec![(label(0xbcc), n(mg::rd(ram, crate::disc_usa::va(RARITANIUM))))],
 	};
 	// The Platinum Bolt's name is the plural text 0xad3 while byte 0x1a7c3c is 2.
-	let name_id = if id == 0 && mg::rd8(ram, PLAT_NAME_MODE) == 2 { 0xad3 } else { T_COLLECT_NAME - id };
+	let name_id = if id == 0 && mg::rd8(ram, crate::disc_usa::va(PLAT_NAME_MODE)) == 2 { 0xad3 } else { T_COLLECT_NAME - id };
 	ICell { item: id, owned: true, name: texts.get(ram, name_id).unwrap_or_default(), desc: long_text(ram, texts, T_COLLECT_DESC + id), icon: 0, lines }
 }
 
@@ -277,9 +294,10 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 		return None;
 	}
 	let (texts, tables, items) = g.locate(ram)?;
-	let level = mg::rd(ram, LEVEL);
+	let level = mg::rd(ram, crate::disc_usa::va(LEVEL));
 	crate::modern_grid_icons::want(level);
-	let m = |o: u32| mg::rd(ram, manager.wrapping_add(CURSOR + o));
+	let cursor = crate::modern_screen::mgr_off(CURSOR); // [b71 A] USA: 0x3a4a8 (manager offsets >= 0x39b90 are -0xb0)
+	let m = |o: u32| mg::rd(ram, manager.wrapping_add(cursor + o));
 	let (live, col, row, id, group) = (m(0), m(4) as usize, m(8) as usize, m(12), m(16) as usize);
 	if live != 1 || group > 3 {
 		return None;
@@ -291,7 +309,7 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	}
 	let tabs = PAUSE_IDS.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
 	let site = site_id(level).and_then(|id| texts.get(ram, id)).unwrap_or_default();
-	Some(Facts { groups, sel: (group, k), tabs, site, bolts: mg::rd(ram, BOLTS) as i32, level })
+	Some(Facts { groups, sel: (group, k), tabs, site, bolts: mg::rd(ram, crate::disc_usa::va(BOLTS)) as i32, level })
 }
 
 /// The pulses that bring the game's cursor to a cell (and select it / go back): two fields pressed, two released. The game's cursor is
@@ -410,7 +428,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if seq != g.seq {
 		g.seq = seq;
 		if let Some((to, confirm, back)) = lock(&REQ).take() {
-			g.walk = Walk { target: Some(to), confirm, back, at: crate::modern_jump::at(crate::modern_jump::manager(ram), CURSOR), ..Walk::default() };
+			g.walk = Walk { target: Some(to), confirm, back, at: crate::modern_jump::at(crate::modern_jump::manager(ram), crate::modern_screen::mgr_off(CURSOR)), ..Walk::default() };
 		}
 	}
 	// [PC] nav lane: a tab clicked on the tab bar (modern_tabs.rs): back to the root first.
@@ -419,7 +437,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	}
 	let flat = f.groups.iter().flatten().map(|c| c.item);
 	g.walk.cells.iter_mut().zip(flat).for_each(|(d, i)| *d = i);
-	let mut out = b;
+	let mut out = crate::modern_screen::circle_back(b); // [b85 N] rac-rs2#22
 	if g.walk.busy() {
 		// [PC] nav lane: a press held last field is no new edge (a new request mid-pulse): wait one field.
 		let w = if g.walk.phase == 0 && g.last & crate::modern_open::MENU_BTNS != 0 { 0 } else { g.walk.step(f.sel) };

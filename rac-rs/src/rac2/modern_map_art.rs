@@ -125,7 +125,14 @@ fn quads(win: (u32, u32)) -> [rac_engine::overlay::Quad; 2] {
 }
 
 /// Lays the painting under the page (first in the HUD); `want` false frees it. Called by `host/screens_map.rs:draw` every frame.
-pub fn place(g: &mut Gpu, want: bool) {
+/// `over`: on top of the HUD quads already there (the title: the retail picture is opaque there), else first.
+pub fn place(g: &mut Gpu, want: bool, over: bool) {
+	place_at(g, want, over.then_some(usize::MAX));
+}
+
+/// [b57 M2] `at`: None = under the whole HUD (index 0); Some(i) = spliced in at quad index `i` (clamped; usize::MAX = on top).
+/// The title passes the length recorded before the pages drew, so a page's own quads (the Load page's save picture) stay above.
+pub fn place_at(g: &mut Gpu, want: bool, at: Option<usize>) {
 	if !want {
 		g.set_menu_art_anim(None);
 		if g.has_menu_art() {
@@ -152,7 +159,8 @@ pub fn place(g: &mut Gpu, want: bool) {
 	} else {
 		g.set_menu_art_anim(None);
 	}
-	g.hud.splice(0..0, q);
+	let i = at.unwrap_or(0).min(g.hud.len());
+	g.hud.splice(i..i, q);
 	g.hud_split = None;
 }
 

@@ -39,7 +39,7 @@ use std::sync::{Mutex, OnceLock};
 
 /// The follow class update of Aranos from its prologue (0x42b8d8, 0xc0 bytes; the class table points 8 bytes earlier, at `lui v0; lw v0` which the recompiler left out of the function, so the hand binds at the recompiled entry 0x42b8d8 = what the interpreter reaches after those two words; every compiled copy's span is exactly 0xc0 [C rc2gen r2lN]) with the fields that differ between the 26 copies masked: `jal` targets
 /// (0x3ffffff) at 0x50, 0x6c, 0x7c, 0x84, 0x8c, 0x94, 0x9c, `lui`/`addiu` immediates (0xffff) at 0x10, 0x30, 0x5c.
-const SPEC: &str = "reloc follow entry 0x42b8d8 len 0xc0\nmhash 0x673ee3d8209ab859\nmask 0x8 0xffff\nmask 0x28 0xffff\nmask 0x48 0x3ffffff\nmask 0x54 0xffff\nmask 0x64 0x3ffffff\nmask 0x74 0x3ffffff\nmask 0x7c 0x3ffffff\nmask 0x84 0x3ffffff\nmask 0x8c 0x3ffffff\nmask 0x94 0x3ffffff\n";
+const SPEC: &str = "reloc follow entry 0x42b8d8 len 0xc0\nmhash 0x2c05cb81fb31cb0d\nmask 0x8 0xffff\nmask 0x28 0xffff\nmask 0x30 0xffff\nmask 0x44 0xffff\nmask 0x48 0x3ffffff\nmask 0x54 0xffff\nmask 0x64 0x3ffffff\nmask 0x74 0x3ffffff\nmask 0x7c 0x3ffffff\nmask 0x84 0x3ffffff\nmask 0x8c 0x3ffffff\nmask 0x94 0x3ffffff\n";
 
 /// Instructions the hand adds to the count (a normal hand: the wrapped retail update counts its own).
 const EST: u64 = 200;
@@ -204,6 +204,10 @@ struct State {
 	first: Option<u32>,
 	/// The hero-state gate of the last field (`modcam_yield`), for the log.
 	gate: Option<crate::modcam_yield::Gate>,
+	/// [b75 M] This field's wall planes for the late mouse look (`late_walls`), published with the drive in `after`.
+	late_walls: [[f32; 4]; 4],
+	/// [b76 M] How the late turn uses them (`late_look::WallFrame`: the tests' pivot, the mode's boom floor, tests skipped).
+	late_frame: crate::late_look::WallFrame,
 }
 
 /// The level's first seed and any seed within this many fields after it are a cold start (a load, the end of a level's intro;
@@ -213,7 +217,7 @@ const COLD: u32 = 4;
 
 impl State {
 	fn new() -> State {
-		State { cam: Cam::new(Config::new(rac_engine::field::field_dt(), DIST)), key: None, addrs: None, up_addr: None, tries: 0, last: None, hero_last: None, who_last: None, pending: None, logged: false, gaps: 0, resets: 0, steps: 0, latch: false, why: None, handbacks: 0, sw_run: 0, seg: SegCache::default(), wall: Wall::default(), probes: (0, 0), wall_lines: 0, first: None, gate: None }
+		State { cam: Cam::new(Config::new(rac_engine::field::field_dt(), DIST)), key: None, addrs: None, up_addr: None, tries: 0, last: None, hero_last: None, who_last: None, pending: None, logged: false, gaps: 0, resets: 0, steps: 0, latch: false, why: None, handbacks: 0, sw_run: 0, seg: SegCache::default(), wall: Wall::default(), probes: (0, 0), wall_lines: 0, first: None, gate: None, late_walls: [[0.0; 4]; 4], late_frame: crate::late_look::WallFrame::default() }
 	}
 
 	/// Every call, after `level` and before the camera runs: tells it whether a seed now is a cold start (`COLD`).
@@ -323,7 +327,9 @@ impl State {
 			eprintln!("rac2: modcam track field {} hero {:.2?} yaw {:.3}", f.field, f.hero, self.cam.yaw());
 		}
 		if log_on() && self.steps % 250 == 0 {
-			eprintln!("rac2: modcam step {} gaps {} resets {} handbacks {} live {} yaw {:.3} pitch {:.3} len {:.2} lift {:.2} probes {} hits {}", self.steps, self.gaps, self.resets, self.handbacks, self.cam.live(), self.cam.yaw(), self.cam.pitch(), self.cam.len(), self.cam.lift(), self.probes.0, self.probes.1);
+			eprintln!("rac2: modcam step {} gaps {} resets {} handbacks {} live {} yaw {:.3} pitch {:.3} len {:.2} lift {:.2} side {:.2} probes {} hits {}", self.steps, self.gaps, self.resets, self.handbacks, self.cam.live(), self.cam.yaw(), self.cam.pitch(), self.cam.len(), self.cam.lift(), self.cam.shoulder_side(), self.probes.0, self.probes.1);
+			let (us, n) = crate::modcam_shoulder_side::probe_cost_take();
+			eprintln!("rac2: modcam shoulder probes {us:.1} us per field over {n} fields"); // [b88 F, review b87 B M4]
 		}
 		out
 	}
@@ -332,24 +338,29 @@ impl State {
 	/// (it reads the moby list once). No match in the level, or an implausible moby table: `NoWalls`, as before the probe.
 	/// `who` = the controlled moby: the test ignores it (Clank's own body is no wall; Ratchet's is the table's first record, as before).
 	fn walled_run(&mut self, c: &mut Cpu, f: &In, who: u32) -> Option<Pose> {
-		let key = c.mem.rd32(ee_oracle::rc2::LEVEL);
+		let key = c.mem.rd32(ee_oracle::rc2::level_addr());
 		let seg = self.seg.get(&c.mem.ram, key);
 		let table = self.addrs.map_or(0, |a| a.moby);
 		let mut wall = std::mem::take(&mut self.wall);
+		self.late_walls = [[0.0; 4]; 4];
+		self.late_frame = crate::late_look::WallFrame::default();
 		let out = match seg.and_then(|s| RetailProbe::try_new(c, s, &mut wall, table)).map(|p| p.ignoring(who)) {
 			Some(mut probe) => {
 				let out = self.run(f, &mut probe);
-				let hits = probe.hits as u64;
-				let probe_markers = probe.markers();
-				self.probes = (self.probes.0 + probe.calls as u64, self.probes.1 + hits);
-				if log_on() && log_all() {
-					// RAC2_CAM_LOG=2: one line per step (the boom, what the tests hit, the hit mobys as addr:class).
+				let (calls, hits, rides) = (probe.calls, probe.hits as u64, probe.rides);
+				// RAC2_CAM_LOG=2: one line per step (the boom, what the tests hit, the hit mobys as addr:class; the late look's walls cost).
+				let boom_line = (log_on() && log_all()).then(|| {
 					let hm: Vec<String> = probe.hit_mobys.iter().map(|(m, c)| format!("{m:x}:{c:x}")).collect();
-					eprintln!("rac2: modcam boom field {} len {:.3} tr {:.2?} hits {hits}/{} rides {} markers {} [{}]", f.field, self.cam.len(), self.cam.trace(), probe.calls, probe.rides, probe_markers, hm.join(" "));
+					format!("rac2: modcam boom field {} len {:.3} tr {:.2?} hits {hits}/{calls} rides {rides} markers {} [{}]", f.field, self.cam.len(), self.cam.trace(), probe.markers(), hm.join(" "))
+				});
+				let walls_us = self.late_walls(f, out.is_some(), &mut probe);
+				self.probes = (self.probes.0 + calls as u64, self.probes.1 + hits);
+				if let Some(line) = boom_line {
+					eprintln!("{line} walls {walls_us:.1} us");
 				}
 				if log_on() && hits > 0 && self.wall_lines < 400 {
 					self.wall_lines += 1;
-					eprintln!("rac2: modcam wall field {} yaw {:.3} pitch {:.3} len {:.2} hits {hits}/{} rider skips {}", f.field, self.cam.yaw(), self.cam.pitch(), self.cam.len(), probe.calls, probe.rides);
+					eprintln!("rac2: modcam wall field {} yaw {:.3} pitch {:.3} len {:.2} hits {hits}/{calls} rider skips {rides}", f.field, self.cam.yaw(), self.cam.pitch(), self.cam.len());
 				}
 				out
 			}
@@ -359,14 +370,34 @@ impl State {
 		out
 	}
 
+	/// [b75 M] The late mouse look's wall planes for this field (`late_look::walls_of`), from the hand's own probe right after its
+	/// wall test, only when the drive is on (a Modern pose written, live, no blend back, flat orbit frame) and RAC2_LATE_LOOK is not 0
+	/// (then no extra probe runs). Returns the time the four tests took (us; 0 = none ran).
+	/// [b76 M, review b75 A M-m1] Only once a mouse count was seen this session (`modcam_ui::mouse_seen`): a pad-only player pays
+	/// nothing; until then the drive says the tests were skipped and no late turn is added (`late_of` = None: the first flick's redraws before the
+	/// next field, which already runs them: the flag is set before the counts reach a field).
+	fn late_walls(&mut self, f: &In, wrote: bool, p: &mut dyn Probe) -> f32 {
+		let on = crate::late_look::switch() && wrote && !f.retail_drives && self.cam.live() && !self.cam.blending() && f.up == [0.0, 0.0, 1.0];
+		let Some(at) = self.cam.boom_at().filter(|_| on) else { return 0.0 };
+		if !crate::modcam_ui::mouse_seen() {
+			self.late_frame.skipped = true;
+			return 0.0;
+		}
+		let t = std::time::Instant::now();
+		self.late_walls = crate::late_look::walls_of(p, at);
+		self.late_frame = crate::late_look::WallFrame { piv: Some(at.0), smooth: f.smooth, skipped: false };
+		t.elapsed().as_secs_f32() * 1e6
+	}
+
 	/// After retail's update: the Modern pose into the record. `rec_class` = the record's class (`+0x86`).
 	fn after(&mut self, c: &mut Cpu, entry: u32, rec: u32, before: Words, rec_class: u16) {
-		self.level((c.mem.rd32(ee_oracle::rc2::LEVEL), entry));
+		self.level((c.mem.rd32(ee_oracle::rc2::level_addr()), entry));
 		let (field, input) = crate::modcam_ui::current();
 		self.cold(field);
 		if rec_class != 0 {
 			self.cam.end();
 			self.last = None;
+			crate::late_look::off(field); // [b73 L2] another camera class (first person, retail's free look): no late mouse look
 			return;
 		}
 		let silent = !recent(LAST.load(Ordering::Relaxed), field);
@@ -387,6 +418,7 @@ impl State {
 		let Some(who) = who else {
 			self.cam.end();
 			self.last = None;
+			crate::late_look::off(field); // [b73 L2]
 			return;
 		};
 		let hero = who.pos;
@@ -414,6 +446,7 @@ impl State {
 		if yield_out {
 			self.cam.end();
 			self.last = Some(rd_words(c, rec));
+			crate::late_look::off(field); // [b73 L2]
 			// [b46 W6] U1: during the vendor / pad lock the follow camera is not "running" for the cursor: it stays free for the vendor's menu
 			if !matches!(gate, Some(crate::modcam_yield::Gate::Interaction(_))) {
 				LAST.store(field.wrapping_add(1), Ordering::Relaxed);
@@ -421,20 +454,28 @@ impl State {
 			return;
 		}
 		let o = crate::options::get();
+		self.cam.set_shoulder(crate::modcam_shoulder_side::from_opts(&o)); // [b87 S] Strafe aiming row Shoulder
 		let retail = pose_of(&rd_words(c, rec));
 		// The strafe aim (raised pivot, shoulder) is Ratchet's alone, as R&C1's aim mode needs body form 0.
 		let input = if who.body.aims() && o.strafe_on() /* [b46 W6] C11 */ { input } else { crate::modcam_pose::Input { aim: false, strafe: false, ..input } };
 		let f = In { field, hero, input, rstick: crate::modcam_ui::rstick(), smooth: o.camfeel_smooth(), gains: gains_of(&c.mem.ram, &o), retail, retail_drives: v.retail_drives || yield_drive || swapped, up: self.up_addr.map_or([0.0, 0.0, 1.0], |a| crate::modcam_frame::read_up(&c.mem.ram, a)) };
-		if let Some(p) = self.walled_run(c, &f, who.moby) {
-			write_pose(c, rec, &p);
+		let pose = self.walled_run(c, &f, who.moby);
+		if let Some(p) = &pose {
+			write_pose(c, rec, p);
 		}
 		blend::settle(&mut self.latch, self.cam.blending());
+		// [b73 L2] What the mouse does to this camera, for the late mouse look of the redraws until the next field (late_look.rs);
+		// [b74 M, review A M1] with the angles of the pose written (its pitch stop, rise, bias in it) and whether it seeded now.
+		let cam = &self.cam;
+		let wrote = pose.as_ref().map(|p| <[f32; 2]>::from(crate::modcam_pose::angles(&p.rows)));
+		let drive = crate::late_look::drive_of(field, pose.is_some() && !f.retail_drives, cam.live(), cam.blending(), f.up == [0.0, 0.0, 1.0], cam.len(), cam.pitch(), &f.gains);
+		crate::late_look::publish(crate::late_look::Drive { walls: self.late_walls, frame: self.late_frame, shift: Some(cam.shoulder_side()).filter(|s| s.is_finite()).unwrap_or(0.0), ..drive }, wrote, cam.seeded() == Some(field)); // [b75 M] + the walls
 		self.last = Some(rd_words(c, rec));
 		LAST.store(field.wrapping_add(1), Ordering::Relaxed);
 		if !self.logged {
 			self.logged = true;
 			let from_eye = len3(sub(retail.eye, hero));
-			eprintln!("rac2: modcam hand active: level word {} entry {entry:#x} rec {rec:#x} hero {hero:.1?} retail eye {:.1?} ({from_eye:.1} m away)", c.mem.rd32(ee_oracle::rc2::LEVEL), retail.eye);
+			eprintln!("rac2: modcam hand active: level word {} entry {entry:#x} rec {rec:#x} hero {hero:.1?} retail eye {:.1?} ({from_eye:.1} m away)", c.mem.rd32(ee_oracle::rc2::level_addr()), retail.eye);
 		}
 	}
 }
@@ -443,7 +484,7 @@ impl State {
 /// invert rows (`modcam_mouseinv`, R&C1's `mouse_lr` / `mouse_ud`). Shared with the first-person mouse look (`modcam_fp`).
 pub fn gains_of(ram: &[u8], o: &rac_engine::pcopts::PcOptions) -> Gains {
 	let zero = |a: u32| rac_formats::bytes::u32_at(ram, a as usize).is_ok_and(|w| w == 0);
-	let g = Gains::new(scale(o.mousespeed), scale(o.camspeed), zero(crate::addrs::OPT_LR), zero(crate::addrs::OPT_UD));
+	let g = Gains::new(scale(o.mousespeed), scale(o.camspeed), zero(crate::disc_usa::va(crate::addrs::OPT_LR)), zero(crate::disc_usa::va(crate::addrs::OPT_UD)));
 	g.with_mouse_signs(crate::modcam_mouseinv::signs(g.lr, g.ud))
 }
 
@@ -500,10 +541,10 @@ mod tests {
 	#[test]
 	fn the_spec_is_the_follow_update_and_matches_a_real_level() {
 		let r = reloc();
-		assert_eq!((r.entry, r.len, r.mhash), (0x42b8d8, 0xc0, 0x673ee3d8209ab859));
+		assert_eq!((r.entry, r.len, r.mhash), (0x42b8d8, 0xc0, 0x2c05cb81fb31cb0d)); // [b70 U2] masks widened for both discs (b70/u2/relocs_out.txt)
 		// The Aranos RAM dump of the research (when present): the template matches its copy of the update at 0x42b8d8.
-		let Ok(ram) = std::fs::read("E:/ratchet/rac2/runs/ram2000.bin") else {
-			eprintln!("research dump E:/ratchet/rac2/runs/ram2000.bin not present: skipped");
+		let Ok(ram) = std::fs::read("DEVTREE/rac2/runs/ram2000.bin") else {
+			eprintln!("research dump DEVTREE/rac2/runs/ram2000.bin not present: skipped");
 			return;
 		};
 		let mut m = Mem::new();

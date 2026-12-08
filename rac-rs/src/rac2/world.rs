@@ -24,6 +24,10 @@ pub struct World {
 	pub ties: Vec<LitTie>,
 	/// The game's tie colours by tie record (`tiecol`).
 	pub tie_cols: TieCols,
+	/// [b59 T] The file placements of the ties, for the ones the game moves at run time (`tie_move`).
+	pub tie_move: crate::tie_move::TieMove,
+	/// [b77 G2] The same, for the ties the game hides at run time (`tie_hide`).
+	pub tie_hide: crate::tie_hide::TieHide,
 	pub textures: HashMap<u32, Texture>,
 	pub sky: Option<Sky>,
 	/// The level's moby classes and their textures (the prop pool of this level starts from them).
@@ -33,6 +37,8 @@ pub struct World {
 	pub repl: Option<rac_engine::texpack::prepared::Prepared>,
 	/// [PC] The level's collision (veg.rs: the Vegetation row's plant placement), None when it does not decode.
 	pub coll: Option<Arc<rac_formats::physics::World>>,
+	/// [b78 A] The game font and item icons for the script mods' draw list (omni_art.rs), published when the world is installed.
+	pub omni_art: crate::omni_art::Decoded,
 }
 
 impl World {
@@ -69,7 +75,10 @@ impl World {
 				maps.insert(cid, Arc::new(x));
 			}
 		}
-		let classes_of = rac_formats::rc2::gameplay::tie_placements(&l.gameplay)?.into_iter().map(|p| p.0).collect::<Vec<u32>>();
+		let tie_recs = rac_formats::rc2::gameplay::tie_placements(&l.gameplay)?;
+		let classes_of = tie_recs.iter().map(|p| p.0).collect::<Vec<u32>>();
+		let tie_move = crate::tie_move::TieMove::new(&tie_recs, &placed.iter().map(Option::is_some).collect::<Vec<bool>>()); // [b59 T]
+		let tie_hide = crate::tie_hide::TieHide::new(&tie_recs, &placed.iter().map(Option::is_some).collect::<Vec<bool>>()); // [b77 G2]
 		let (ties, tie_cols) = TieCols::new(placed, &classes_of, &maps);
 		let shrubs = rac_formats::shrubs::lit_instances(&l, &lights).unwrap_or_else(|e| {
 			eprintln!("rac2: shrubs: {e}");
@@ -86,10 +95,11 @@ impl World {
 			eprintln!("rac2: level {id}: background {bg:?} (sky header {:?})", s.colour);
 			s.colour = [bg[0], bg[1], bg[2], 255];
 		}
+		let omni_art = crate::omni_art::decode(&l); // [b78 A]
 		let classes = level_classes(iso, &l, &mut textures)?;
 		let coll = crate::veg::collision(&l, colls.get(chunk).filter(|_| chunk > 0).map(|b| &b[..]));
 		eprintln!("rac2: level {id}: terrain chunk {chunk}: {} terrain meshes, {} ties, {} shrubs, {} moby classes", terrain.len(), ties.len(), shrubs.len(), classes.decoded.len());
-		Ok(World { level: id, terrain, chunk, shrubs, ties, tie_cols, textures, sky, classes, lighting: lighting(&l, lights), repl, coll })
+		Ok(World { level: id, terrain, chunk, shrubs, ties, tie_cols, tie_move, tie_hide, textures, sky, classes, lighting: lighting(&l, lights), repl, coll, omni_art })
 	}
 }
 

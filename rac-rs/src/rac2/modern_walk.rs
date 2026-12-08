@@ -93,6 +93,11 @@ impl Walk {
 		self.target.is_some() || self.press != 0 || self.phase != 0
 	}
 
+	/// No pulse is on (the next `step` may start a new one).
+	pub fn at_start(&self) -> bool {
+		self.phase == 0
+	}
+
 	/// The row the walk is on its way to.
 	pub fn target(&self) -> Option<usize> {
 		self.target

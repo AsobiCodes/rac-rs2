@@ -1,4 +1,4 @@
-# setup.ps1 - builds the PC port of Ratchet & Clank (PAL / Europe or USA, v1.00) from YOUR OWN disc image. Windows PowerShell 5.1.
+# setup.ps1 - builds the PC port of Ratchet & Clank (R&C1: PAL / Europe or USA v1.00; R&C2: PAL / Europe v1.00 or USA v2.00) from YOUR OWN disc image. Windows PowerShell 5.1.
 #
 #   Double-click Setup.cmd: a small window opens (pick the .iso, Install, Play); no console window is shown.
 #   For troubleshooting, the old console mode: Setup.cmd -Console, or
@@ -8,7 +8,7 @@
 # What it does, in order:
 #   (a) downloads a private, pinned copy of Rust (GNU host, linker included), Python (embeddable) and the GNU assembler into .\toolchain
 #       (once; nothing is installed on the PC, no admin rights, no PATH or registry change)
-#   (b) checks that the disc image is Ratchet & Clank PAL / Europe v1.00 (SCES-50916) or USA v1.00 (SCUS-97199) (size and SHA-1)
+#   (b) checks that the disc image is Ratchet & Clank PAL / Europe v1.00 (SCES-50916) or USA v1.00 (SCUS-97199); R&C2: PAL v1.00 (SCES-51607) or USA v2.00 (SCUS-97268) (size and SHA-1)
 #   (c) generates the game code from the disc image with tools\recgen_iso.py (boot code + 19 levels + the front end) into .\oracle\rec and .\oracle\game
 #   (c2) generates the VU microcode translations (graphics code) from the disc image with tools\vugen_iso.py into
 #        .\oracle\src\vu0_prog0.rs, vu0_prog1.rs, vu0_prog9hi.rs, skinff_ee.rs, skinff_vu.rs (the skinning fast path: tools\skinff_ee.py,
@@ -29,7 +29,7 @@
 #           -RustNoLinks (install Rust without rustup, as setup does by itself on a drive without hard links such as exFAT; test switch).
 #           -NoLauncher / -AddToSteam: the two boxes of the setup window as switches (no launcher; add the game to Steam). -AddToSteam / -RemoveFromSteam alone only do that and exit.
 param(
-    [ValidateSet('rac1', 'rac2')][string]$Game = 'rac2',   # rac2: Ratchet & Clank 2 (PAL SCES-51607); the R&C2 release tree defaults to rac2
+    [ValidateSet('rac1', 'rac2')][string]$Game = 'rac2',   # rac2: Ratchet & Clank 2 (PAL SCES-51607 or USA SCUS-97268); the R&C2 release tree defaults to rac2
     [string]$Iso = '',
     [switch]$SkipHash,
     [switch]$CheckOnly,
@@ -57,7 +57,7 @@ param(
     [string]$NewVersion = '',
     [int]$ExePid = 0,               # the game exe that started -Launch (the update waits for it to close)
     [switch]$SkipUnblock,
-    [switch]$GetLauncher,           # download the latest RAC-RS Launcher (github.com/AsobiCodes/rac-rs-launcher releases) into this folder; exit 0 = it is in place, 4 = the latest release is too old for this game (R&C2 needs 0.1.7+), 1 = error
+    [switch]$GetLauncher,           # download the latest RAC-RS Launcher (github.com/AsobiCodes/rac-rs-launcher releases) into this folder; exit 0 = it is in place, 4 = the latest release is too old for this game (R&C2 needs 0.1.9+), 1 = error
     [string]$TestLauncherReleases = '',   # test only: a folder with latest.json + the asset instead of GitHub
     [switch]$NoLauncher,            # the setup window starts with "Also install the RAC-RS Launcher" unticked; with -Console it remembers "no launcher" (generated\setup_choice.txt). -Console never fetches the launcher itself (use -GetLauncher)
     [switch]$AddToSteam,            # add "Ratchet & Clank (RAC-RS)" to Steam (the shortcuts.vdf of every Steam user; Steam must be closed). Alone: do just that and exit; with -Console -Iso: also at the end of the set-up
@@ -93,10 +93,17 @@ $ExeName = 'rac-rs.exe'
 $GameTitle = 'Ratchet & Clank (rac-rs)'
 if ($Game -eq 'rac2') {
     $GameTitle = 'Ratchet & Clank 2 (rac-rs)'      # [rel 52 H5] own shortcut / Steam entry / window title: the R&C1 ones stay
-    # R&C2 (v0.1): PAL v1.00 only. Its own game exe (rac-rs\exe_rc2, crate rac2-play); its generated code goes to oracle\rc2gen.
-    $Discs = @(@{ Size = [long]3548545024; Sha1 = '5A64211823E62FAF33C0E86F1AD4DF962A028ED0'; Name = 'PAL / Europe (SCES-51607)'; Serial = 'SCES-51607' })
+    # R&C2: PAL v1.00 (since v0.1) and USA v2.00 (since v0.2.0). Its own game exe (rac-rs\exe_rc2, crate rac2-play); its generated code goes to oracle\rc2gen.
+    # The USA row needs its own generator inputs (tools\recgen_iso.py knows the disc by size / SHA-1: function list tools\fn_bounds_rc2_usa.tsv).
+    $Discs = @(
+        @{ Size = [long]3548545024; Sha1 = '5A64211823E62FAF33C0E86F1AD4DF962A028ED0'; Name = 'PAL / Europe v1.00 (SCES-51607)'; Serial = 'SCES-51607' },
+        @{ Size = [long]3824615424; Sha1 = 'EEBA0FFF2118B14CBF838E6638EF7AF3E72C0C31'; Name = 'USA v2.00 (SCUS-97268)'; Serial = 'SCUS-97268' }
+    )
     $ExeName = 'rac2-play.exe'
 }
+# [v0.2.0] the discs in words for every player-facing text, from the table above: "PAL / Europe v1.00 or USA v2.00" (R&C2), "... or USA v1.00" (R&C1)
+$DiscWords = (@($Discs | ForEach-Object { ($_.Name -split ' \(')[0] })) -join ' or '
+$GameLong = $(if ($Game -eq 'rac2') { 'Ratchet & Clank 2' } else { 'Ratchet & Clank' })
 $ExpectedSize = $Discs[0].Size
 $ExpectedSha1 = $Discs[0].Sha1
 $DiscName = $Discs[0].Name
@@ -106,7 +113,7 @@ $Levels = 0..20
 $GenSubDir = ''                       # where the generated crates go inside oracle\ ('' = oracle\rec + oracle\game)
 $GenExtra = @()
 if ($Game -eq 'rac2') {
-    $GenFlags = @('--no-comments', '--compact', '--shared-slow', '--outline-mem', '--direct-mem', '--vu-guard')
+    $GenFlags = @('--no-comments', '--compact', '--shared-slow', '--outline-mem', '--direct-mem', '--skin-ff', '--vu-guard')   # [build 99] --skin-ff: R&C2's one-joint skinning loop head (tools\rc2_stubs.py writes its fast path)
     $Levels = 0..27                    # the 27 level WADs of R&C2 + pseudo-level 27 (the front-end code sets r2l27_00..17, from the boot ELF as loaded; tools\gen_rc2.sh in the dev tree)
     $GenSubDir = 'rc2gen'
     $GenExtra = @('--stubs', ('"' + (Join-Path $root 'oracle\src\rc2\stubs.txt') + '"'))   # quoted: Start-Process joins the list with spaces (v0.1.1)
@@ -695,7 +702,7 @@ function Test-ProtectedPath([string]$rel) {
     $r = $rel.Replace('\', '/').TrimStart('/').ToLowerInvariant()
     foreach ($p in (@('toolchain/', 'build/', 'generated/', 'player/', 'oracle/rec/', 'oracle/game/', 'test_shots/', 'mods/', 'profiles/') + $UpdateGame.Protected)) { if ($r.StartsWith($p)) { return $true } }
     if ($r -in @('launcher.cfg', 'library.json', 'portable.txt', 'rac-rs launcher.exe', 'rac-rs launcher.exe.old')) { return $true }
-    if ($r -in @('play.cmd', 'oracle/src/vu0_prog0.rs', 'oracle/src/vu0_prog1.rs', 'oracle/src/vu0_prog9hi.rs', 'oracle/src/skinff_ee.rs', 'oracle/src/skinff_vu.rs', 'rac-rs/src/engine/gsfull/vu1aot_gen.rs', 'rac-rs/src/rac1/particles/orb_tables.rs')) { return $true }
+    if ($r -in @('play.cmd', 'oracle/src/vu0_prog0.rs', 'oracle/src/vu0_prog1.rs', 'oracle/src/vu0_prog9hi.rs', 'oracle/src/skinff_ee.rs', 'oracle/src/skinff_ee_rc2.rs', 'oracle/src/skinff_vu.rs', 'rac-rs/src/engine/gsfull/vu1aot_gen.rs', 'rac-rs/src/rac1/particles/orb_tables.rs')) { return $true }
     if ($r -match '^rac-rs/src/engine/gsfull/vu1_prog\d+\.rs$') { return $true }
     return $r.EndsWith('.iso')
 }
@@ -875,7 +882,7 @@ function Start-UpdateProcess([string]$ver, [bool]$finish) {
 }
 
 # -GetLauncher (started by Setup.cmd when the launcher exe is missing): fetch the latest launcher RELEASE of AsobiCodes/rac-rs-launcher, check its
-# SHA-256 digest, place "RAC-RS Launcher.exe" in this folder. Exit code 0 = placed; 4 = the latest release is older than 0.1.7 and this is R&C2
+# SHA-256 digest, place "RAC-RS Launcher.exe" in this folder. Exit code 0 = placed; 4 = the latest release is older than 0.1.9 and this is R&C2
 # (quiet: no launcher for this game yet); 1 = anything else. Setup.cmd opens the old setup window on any non-0.
 # Under RecompLauncher: no update check, no update, no RAC-RS Launcher download (RecompLauncher installs and updates the game).
 if ($UnderRecompLauncher -and ($Launch -or $Update -or $ApplyUpdate -or $GetLauncher)) {
@@ -894,11 +901,11 @@ if ($GetLauncher) {
             try { $relText = (Invoke-WebRequest -Uri 'https://api.github.com/repos/AsobiCodes/rac-rs-launcher/releases/latest' -UseBasicParsing -TimeoutSec 15 -Headers @{ 'Accept' = 'application/vnd.github+json'; 'User-Agent' = 'rac-rs-setup' }).Content } finally { $ProgressPreference = $old }
         }
         $rel = $relText | ConvertFrom-Json
-        # [T] R&C2 needs launcher 0.1.7 or newer (the first that knows R&C2): an older latest release = exit 4, no launcher, no error
+        # [T] R&C2 needs launcher 0.1.9 or newer (the first with the R&C2 USA disc row; publish it together with v0.2.0, not before): an older latest release = exit 4, no launcher, no error
         if ($Game -eq 'rac2') {
             $lv = $null
             try { $lv = [version](([string]$rel.tag_name).Trim().TrimStart('v', 'V') -replace '[^0-9.].*$', '') } catch { $lv = $null }
-            if (-not $lv -or $lv -lt [version]'0.1.7') { $code = 4; throw 'the latest launcher release has no Ratchet & Clank 2 yet' }
+            if (-not $lv -or $lv -lt [version]'0.1.9') { $code = 4; throw 'the latest launcher release has no Ratchet & Clank 2 yet' }
         }
         $asset = @($rel.assets | Where-Object { $_.name -eq $assetName })[0]
         if (-not $asset) { throw 'the release has no launcher exe' }
@@ -1093,8 +1100,8 @@ if (-not $Console) {
 
     # --- view: pick the disc image
     $pPick = New-Panel; $UI.pPick = $pPick
-    $pPick.Controls.Add((New-Label 'Set up Ratchet & Clank' 28 22 520 36 $fTitle $cText))
-    $UI.lblPickText = New-Label 'Pick the .iso image of your own Ratchet & Clank disc (PAL / Europe or USA, v1.00)' 28 68 520 54 $fN $cText      # 3 lines (the repair text) need 54
+    $pPick.Controls.Add((New-Label "Set up $GameLong" 28 22 520 36 $fTitle $cText))
+    $UI.lblPickText = New-Label "Pick the .iso image of your own $GameLong disc ($DiscWords)" 28 68 520 54 $fN $cText      # 3 lines (the repair text) need 54
     $pPick.Controls.Add($UI.lblPickText)
     $UI.txtIso = New-Object System.Windows.Forms.TextBox
     $UI.txtIso.Location = New-Object System.Drawing.Point(28, 124); $UI.txtIso.Size = New-Object System.Drawing.Size(404, 26); $UI.txtIso.Font = $fN
@@ -1276,13 +1283,13 @@ if (-not $Console) {
         $lm = Test-LauncherMode
         $UI.txtIso.Enabled = (-not $lm); $UI.btnBrowse.Enabled = (-not $lm); $UI.lblDisc.Visible = (-not $lm)
         if ($lm) {
-            $UI.lblPickText.Text = 'Continue gets the RAC-RS Launcher (a small download). It asks for your disc image (PAL / Europe or USA, v1.00) and does the whole set-up.'
+            $UI.lblPickText.Text = "Continue gets the RAC-RS Launcher (a small download). It asks for your disc image ($DiscWords) and does the whole set-up."
             $UI.btnInstall.Text = 'Continue'; $UI.pbCheck.Visible = $false
         } elseif ($S.repair) {
-            $UI.lblPickText.Text = 'Repair / rebuild: this makes the game code again from your disc and rebuilds the game (about 15 minutes). Pick the .iso image of your Ratchet & Clank disc (PAL / Europe or USA, v1.00).'
+            $UI.lblPickText.Text = "Repair / rebuild: this makes the game code again from your disc and rebuilds the game (about 15 minutes). Pick the .iso image of your $GameLong disc ($DiscWords)."
             $UI.btnInstall.Text = 'Repair'; $UI.pbCheck.Visible = [bool]$S.check
         } else {
-            $UI.lblPickText.Text = 'Pick the .iso image of your own Ratchet & Clank disc (PAL / Europe or USA, v1.00)'
+            $UI.lblPickText.Text = "Pick the .iso image of your own $GameLong disc ($DiscWords)"
             $UI.btnInstall.Text = 'Install'; $UI.pbCheck.Visible = [bool]$S.check
         }
         Set-InstallEnabled $(if ($lm) { $true } else { $S.discOk })
@@ -1408,8 +1415,9 @@ if (-not $Console) {
             $len = (Get-Item -LiteralPath $path).Length
             $disc = $discs | Where-Object { $_.Size -eq $len } | Select-Object -First 1
             if (-not $disc) {
-                $sz = $(if ($len -ge 1GB) { ('{0:N1} GB' -f ($len / 1GB)) } elseif ($len -ge 1MB) { ('{0:N0} MB' -f ($len / 1MB)) } else { ('{0:N0} KB' -f [math]::Ceiling($len / 1KB)) })
-                $sync.msg = "This is not the right disc image. It must be Ratchet & Clank PAL / Europe v1.00 or USA v1.00, one .iso file of about 3.9 GB. This file is $sz. Other regions, other versions and Platinum / Greatest Hits re-releases do not work."
+                $ic = [Globalization.CultureInfo]::InvariantCulture
+                $sz = $(if ($len -ge 1GB) { ($len / 1GB).ToString('N1', $ic) + ' GB' } elseif ($len -ge 1MB) { ($len / 1MB).ToString('N0', $ic) + ' MB' } else { ([math]::Ceiling($len / 1KB)).ToString('N0', $ic) + ' KB' })
+                $sync.msg = $(if ($discs[0].Serial -eq 'SCES-51607') { "This is not the right disc image. It must be Ratchet & Clank 2 PAL / Europe v1.00 or Going Commando USA v2.00, one .iso file of about 3.3 GB (PAL) or 3.6 GB (USA). This file is $sz. Other regions, other versions and Platinum / Greatest Hits re-releases do not work." } else { "This is not the right disc image. It must be Ratchet & Clank PAL / Europe v1.00 or USA v1.00, one .iso file of about 3.9 GB. This file is $sz. Other regions, other versions and Platinum / Greatest Hits re-releases do not work." })
                 $sync.state = 'bad'; return
             }
             $sync.total = $len
@@ -1449,7 +1457,7 @@ if (-not $Console) {
         switch ($kind) {
             'none' { $UI.lblDisc.Text = ''; $UI.lblDisc.ForeColor = $cGrey }
             'run'  { $UI.lblDisc.Text = 'Checking the disc image ...'; $UI.lblDisc.ForeColor = $cGrey }
-            'ok'   { $UI.lblDisc.Text = "Disc OK: Ratchet & Clank, $(if ($msg) { $msg } else { 'v1.00' })."; $UI.lblDisc.ForeColor = $cGreen }
+            'ok'   { $UI.lblDisc.Text = "Disc OK: $GameLong, $(if ($msg) { $msg } else { 'v1.00' })."; $UI.lblDisc.ForeColor = $cGreen }
             'bad'  { $UI.lblDisc.Text = $msg; $UI.lblDisc.ForeColor = $cRed }
         }
         $UI.pbCheck.Visible = ($kind -eq 'run')
@@ -1689,7 +1697,7 @@ if (-not $Console) {
         $noCompile = (($all -split "`r?`n") | Where-Object { $_ -notmatch '^\s+Compiling ' }) -join "`n"
         $net = ($S.step -eq 0) -or ($noCompile -match '(?i)could not download|failed to download|download of .* failed|couldn.t resolve|could not resolve|resolve host|timed out|unable to connect|spurious network|network failure|failed to get ')
         $disk = ($all -match '(?i)no space left|not enough space|os error 112|there is not enough space')
-        if ($S.step -eq 1) { $m = "The disc image was not accepted.`r`n`r`nIt must be Ratchet & Clank PAL / Europe v1.00 or USA v1.00 as one .iso file. Click Try again and pick the right file." }
+        if ($S.step -eq 1) { $m = "The disc image was not accepted.`r`n`r`nIt must be $GameLong $DiscWords as one .iso file. Click Try again and pick the right file." }
         elseif ($disk) { $m += "`r`n`r`nThere may not be enough free disk space (about 5 GB are needed). Free some space and click Try again." }
         elseif ($net) { $m += "`r`n`r`nPlease check your internet connection, then click Try again. Setup continues where it stopped." }
         else {
@@ -1849,7 +1857,7 @@ if (-not $Console) {
     })
     $UI.btnBrowse.Add_Click({
         $dlg = New-Object System.Windows.Forms.OpenFileDialog
-        $dlg.Title = 'Pick your Ratchet & Clank (Europe or USA, v1.00) disc image'
+        $dlg.Title = "Pick your $GameLong ($DiscWords) disc image"
         $dlg.Filter = 'Disc image (*.iso)|*.iso|All files (*.*)|*.*'
         if ($UI.txtIso.Text -and (Test-Path -LiteralPath (Split-Path -Parent $UI.txtIso.Text) -ErrorAction SilentlyContinue)) { $dlg.InitialDirectory = Split-Path -Parent $UI.txtIso.Text }
         if ($dlg.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) { Set-IsoPath $dlg.FileName }
@@ -3530,12 +3538,12 @@ if (-not $Iso) {
     try {
         Add-Type -AssemblyName System.Windows.Forms
         $dlg = New-Object System.Windows.Forms.OpenFileDialog
-        $dlg.Title = 'Pick your Ratchet & Clank (Europe or USA, v1.00) disc image'
+        $dlg.Title = "Pick your $GameLong ($DiscWords) disc image"
         $dlg.Filter = 'Disc image (*.iso)|*.iso|All files (*.*)|*.*'
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $Iso = $dlg.FileName }
     } catch { }
 }
-if (-not $Iso) { $Iso = Read-Host 'Path to your Ratchet & Clank (Europe or USA, v1.00) .iso file' }
+if (-not $Iso) { $Iso = Read-Host $(if ($Game -eq 'rac2') { 'Path to your Ratchet & Clank 2 (Europe v1.00 or USA v2.00) .iso file' } else { 'Path to your Ratchet & Clank (Europe or USA, v1.00) .iso file' }) }
 $Iso = $Iso.Trim().Trim('"')
 if (-not (Test-Path -LiteralPath $Iso -PathType Leaf)) { Fail "disc image not found: $Iso" }
 $Iso = (Resolve-Path -LiteralPath $Iso).ProviderPath
@@ -3543,7 +3551,7 @@ $len = (Get-Item -LiteralPath $Iso).Length
 Write-Host "  $Iso ($len bytes)"
 $disc = $Discs | Where-Object { $_.Size -eq $len } | Select-Object -First 1
 if (-not $disc -and $Game -eq 'rac2') {
-    Fail "wrong size: expected $($Discs[0].Size) bytes (Ratchet & Clank 2 PAL/EU v1.00, serial SCES-51607, En/Fr/De/Es/It). Other regions and versions are not supported yet."
+    Fail "wrong size ($len bytes): expected $($Discs[0].Size) bytes (Ratchet & Clank 2 PAL/EU v1.00, serial SCES-51607, En/Fr/De/Es/It) or $($Discs[1].Size) bytes (Ratchet & Clank: Going Commando, USA v2.00, serial SCUS-97268). Other regions and versions are not supported yet."
 }
 if (-not $disc) {
     Fail "wrong size: expected $($Discs[0].Size) bytes (Ratchet & Clank PAL/EU v1.00, serial SCES-50916) or $($Discs[1].Size) bytes (USA v1.00, serial SCUS-97199), both En/Fr/De/Es/It. Other regions and versions are not supported."
@@ -3551,14 +3559,14 @@ if (-not $disc) {
 $ExpectedSize = $disc.Size
 $ExpectedSha1 = $disc.Sha1
 $DiscName = $disc.Name
-Write-Host "  disc: Ratchet & Clank $DiscName (by size)"
+Write-Host "  disc: $GameLong $DiscName (by size)"
 if (-not $SkipHash) {
     Write-Host '  computing SHA-1 (about half a minute) ...'
     $t = Get-Date
     $h = (Get-FileHash -LiteralPath $Iso -Algorithm SHA1).Hash.ToUpper()
     $timings['sha1'] = [math]::Round(((Get-Date) - $t).TotalSeconds, 1)
     if ($h -ne $ExpectedSha1) { Fail "SHA-1 mismatch: $h (expected $ExpectedSha1). This is not the $DiscName disc image (re-dump, or another version)." }
-    Write-Host "  SHA-1 ok: Ratchet & Clank $DiscName"
+    Write-Host "  SHA-1 ok: $GameLong $DiscName"
 } else {
     Write-Host '  SHA-1 skipped (-SkipHash); size matches'
 }
@@ -3577,16 +3585,19 @@ $genOut = $(if ($GenSubDir) { Join-Path $orc $GenSubDir } else { $orc })      # 
 $stamp = Join-Path $gen $(if ($Game -eq 'rac2') { 'done_rc2.txt' } else { 'done.txt' })
 $wantBase = "$ExpectedSha1 $ExpectedSize flags=$($GenFlags -join ' ')"
 $genFiles = @('tools/recgen_iso.py', 'tools/share_iso.py', 'tools/fn_bounds.tsv', 'oracle/stubs.txt')
-if ($Game -eq 'rac2') { $genFiles = @('tools/recgen_iso.py', 'tools/share_iso.py', 'tools/fn_bounds_rc2.tsv', 'oracle/src/rc2/stubs.txt') }
+if ($Game -eq 'rac2') { $genFiles = @('tools/recgen_iso.py', 'tools/share_iso.py', 'tools/fn_bounds_rc2.tsv', 'oracle/src/rc2/stubs.txt', 'oracle/src/rc2/cold_hooks.txt') }      # [v0.2.0] cold_hooks.txt is read by recgen too (an install of the unpublished build 68 candidate stays current through $GenCompatible)
+if ($Game -eq 'rac2' -and $disc.Serial -eq 'SCUS-97268') { $genFiles += @('tools/fn_bounds_rc2_usa.tsv', 'oracle/src/rc2/cold_hooks_usa.txt') }      # [v0.2.0] the USA inputs; the PAL list above stays as it was
 if ($ExpectedSha1 -eq 'AEE9275384F739C9B24CD5DE6F7E200292DB7B01') { $genFiles += 'tools/fn_bounds_usa.tsv' }
 $genHash = Get-FilesHash $genFiles
 # Earlier generator revisions (the first is v0.1.0, whose stamp has no gen= part) that make byte-identical output: an install made by one of them
 # is still current, so an update that only changed HOW the files are written does not regenerate. Add the old hash here when a generator
 # change does not change its output.
-$GenCompatible = @('9a84d825c333842cd58ed6d12d1ed54c7141ffab30276e6add765ef00c859c51', '1c5c1935a7b98a397719acf76287677cdf061816bbd749c6e07e42ce50afa050')
+# PER DISC: the hash covers the disc's own inputs, so a "same output" generator change must add BOTH the PAL and the USA hash of the old revision
+# (v0.2.0 final inputs: PAL b091fea42cd3acb4efd3126acb282579dd7701e9908e3506cc1643734d49bad3, USA 6ffd7d2da9e928952a28b30b7080474bbfc528178d2f20b46a53e8fcdaa08e30). Without the USA one every later update of a USA install would regenerate (about 15 minutes).
+$GenCompatible = @('9a84d825c333842cd58ed6d12d1ed54c7141ffab30276e6add765ef00c859c51', '1c5c1935a7b98a397719acf76287677cdf061816bbd749c6e07e42ce50afa050', '76cdc73846a18c672f9a1d4c4fc7f0478bb8772d76fd5a23d60ed9e00547833b')      # the last: the generator of the unpublished build 68 candidate (recgen_iso.py before the rc2usa row), so a candidate install updated to this release keeps its crates; its PAL output is unchanged
 $want = "$wantBase gen=$genHash"
 $have = ''
-if (Test-Path -LiteralPath $stamp) { $have = (Get-Content -LiteralPath $stamp -Raw).Trim() }
+if (Test-Path -LiteralPath $stamp) { $have = ([string](Get-Content -LiteralPath $stamp -Raw -ErrorAction SilentlyContinue)).Trim() }
 if (-not (Test-Path -LiteralPath (Join-Path $genOut 'game\src\lib.rs'))) { $have = '' }
 if ($have -and $have -ne $want) {
     $oldGen = ''
@@ -3597,9 +3608,48 @@ if ($have -and $have -ne $want) {
         Write-Host '  the generator changed but makes the same files: stamp updated, nothing to redo'
     }
 }
+# [v0.2.0] R&C2 has two discs whose crates share names. The disc the existing crates were made from is kept in generated\gen_disc_rc2.txt
+# (written before the first level is generated; an install of v0.2.0 has only the stamp, whose first word is the SHA-1). Crates of another
+# disc, or crates of an unknown origin when the disc is the USA one, are removed first, so PAL and USA crates are never mixed in oracle\rc2gen.
+$discMark = Join-Path $gen 'gen_disc_rc2.txt'
+if ($Game -eq 'rac2' -and ($Regenerate -or $have -ne $want)) {
+    $prevSha = ''
+    # unknown content (empty or garbled marker / stamp = a crash while it was written) counts as another disc: the wipe is safe
+    if (Test-Path -LiteralPath $discMark) {
+        $prevSha = ([string](Get-Content -LiteralPath $discMark -Raw -ErrorAction SilentlyContinue)).Trim().ToUpper()
+        if ($prevSha -notmatch '^[0-9A-F]{40}$') { $prevSha = 'UNKNOWN' }
+    }
+    elseif (Test-Path -LiteralPath $stamp) {
+        $prevSha = (([string](Get-Content -LiteralPath $stamp -Raw -ErrorAction SilentlyContinue)).Trim() -split ' ')[0].ToUpper()
+        if ($prevSha -notmatch '^[0-9A-F]{40}$') { $prevSha = 'UNKNOWN' }
+    }
+    $haveCrates = (Test-Path -LiteralPath (Join-Path $genOut 'rec')) -or (Test-Path -LiteralPath (Join-Path $genOut 'game'))
+    if ($haveCrates -and (($prevSha -and $prevSha -ne $ExpectedSha1) -or (-not $prevSha -and $disc.Serial -ne 'SCES-51607'))) {
+        # the wipe deletes recursively: it must never run through a linked oracle / oracle\rc2gen into another tree
+        # a link = junction or symbolic link (LinkType); an ordinary OneDrive folder also carries the ReparsePoint attribute but is no link
+        foreach ($lp in @($orc, $genOut)) {
+            if (Test-Path -LiteralPath $lp) {
+                $lt = [string](Get-Item -LiteralPath $lp -Force).LinkType
+                if ($lt -eq 'Junction' -or $lt -eq 'SymbolicLink') { Fail "oracle or oracle\rc2gen is a link ($lp): use a real folder, then run setup again" }
+            }
+        }
+        Write-Host '  the generated code is from another disc image: removing it first (oracle\rc2gen)'
+        Remove-Item -LiteralPath $stamp -Force -ErrorAction SilentlyContinue      # first: a wipe that stops half way must not leave a stamp that says "generated"
+        foreach ($d in @('game', 'rec')) {
+            $dp = Join-Path $genOut $d
+            if (-not (Test-Path -LiteralPath $dp)) { continue }
+            # a junction / link is removed itself, never its target (a test install may link to a batch tree): generation then goes into a fresh folder
+            $dlt = [string](Get-Item -LiteralPath $dp -Force).LinkType
+            if ($dlt -eq 'Junction' -or $dlt -eq 'SymbolicLink') { [System.IO.Directory]::Delete($dp, $false) }
+            else { Remove-Item -LiteralPath $dp -Recurse -Force }
+        }
+        $have = ''
+    }
+}
 if ($Regenerate -or $have -ne $want) {
     # The generators write in place and only touch files whose content differs (cargo rebuilds by file time): nothing is deleted first.
     Remove-Item -LiteralPath $stamp -Force -ErrorAction SilentlyContinue
+    if ($Game -eq 'rac2') { New-Item -ItemType Directory -Force -Path $gen | Out-Null; Set-Content -LiteralPath $discMark -Value $ExpectedSha1 -Encoding ASCII }
     if (Test-Path -LiteralPath (Join-Path $gen 'logs')) { Remove-Item -LiteralPath (Join-Path $gen 'logs') -Recurse -Force }
     New-Item -ItemType Directory -Force -Path (Join-Path $gen 'logs') | Out-Null
     # content and time of every generated file, so that files which come out the same keep their time (below: only changed crates rebuild)
@@ -3607,7 +3657,9 @@ if ($Regenerate -or $have -ne $want) {
     & $python (Join-Path $root 'tools\share_iso.py') --rec (Join-Path $genOut 'rec') --snapshot $genSnap
     if ($LASTEXITCODE -ne 0) { Fail 'listing the generated files failed (tools\share_iso.py --snapshot)' }
     # shared templates of the previous generation (rebuilt below from the new level crates, which recgen_iso.py writes in full)
-    Get-ChildItem -LiteralPath (Join-Path $genOut 'rec') -Directory -Filter 'sh_*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+    # R&C2's are named r2sh_NN (share_iso.py SH_DIR): without them every regeneration after the first install (an update that changes
+    # a generator file) stopped with "rec/ already has sh_ crates" (rac-rs2 PR #14)
+    Get-ChildItem -LiteralPath (Join-Path $genOut 'rec') -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(r2)?sh_\d+$' } | Remove-Item -Recurse -Force
     $t = Get-Date
     $queue = New-Object System.Collections.Queue
     foreach ($l in $Levels) { $queue.Enqueue($l) }
@@ -3638,7 +3690,20 @@ if ($Regenerate -or $have -ne $want) {
         }
         $running = $still
     }
-    if ($failed.Count -gt 0) { Fail "generation failed for level(s) $($failed -join ', '); logs are in generated\logs" }
+    if ($failed.Count -gt 0) {
+        # show the cause here, so a player's report (a screenshot or a copy of this window) holds it
+        foreach ($lv in ($failed | Select-Object -First 3)) {
+            $errLog = Join-Path $gen "logs\level_$lv.log.err"
+            if (Test-Path -LiteralPath $errLog) {
+                $tail = @(Get-Content -LiteralPath $errLog -Tail 15 -ErrorAction SilentlyContinue)
+                if ($tail.Count -gt 0) {
+                    Write-Host "  --- level ${lv}: last lines of generated\logs\level_$lv.log.err ---" -ForegroundColor Yellow
+                    foreach ($t in $tail) { Write-Host "  $t" }
+                } else { Write-Host "  --- level ${lv}: generated\logs\level_$lv.log.err is empty (the generator was stopped from outside, or ran out of memory) ---" -ForegroundColor Yellow }
+            }
+        }
+        Fail "generation failed for level(s) $($failed -join ', '); logs are in generated\logs"
+    }
     # the parallel generators race on game\src\lib.rs: rewrite it once from what is on disk
     & $python (Join-Path $root 'tools\recgen_iso.py') --facade-only --out $genOut --oracle $orc
     if ($LASTEXITCODE -ne 0) { Fail 'facade rewrite failed' }
@@ -3674,8 +3739,8 @@ Progress 0.40 'Translating the graphics code from your disc'
 if ($Game -eq 'rac2') {
     # R&C2: tools\rc2_stubs.py cuts the two VU0 programs the game runs all the time (prog0, prog9hi) out of YOUR disc image and
     # translates them to Rust with tools\vu\vu0gen.py (oracle\src\vu0_prog0.rs, vu0_prog9hi.rs; without them the game logic runs
-    # on the interpreter, about 4x slower: slow motion). The other files (VU0 prog1, the skinning fast path, VU1) get empty
-    # stand-ins: R&C2 does not use them. It runs on every setup and writes only files whose content changed.
+    # on the interpreter, about 4x slower: slow motion). The other files (VU0 prog1, R&C1's skinning loop, VU1) get empty
+    # stand-ins: R&C2 does not use them; with prog0 translated, R&C2's own skinning loop gets its fast path (skinff_ee_rc2.rs, skinff_vu.rs). It runs on every setup and writes only files whose content changed.
     [void](Complete-Tools $false)
     & $python -I (Join-Path $root 'tools\rc2_stubs.py') --tree $root --iso $Iso
     if ($LASTEXITCODE -ne 0) { Fail 'generating the VU translations failed (tools\rc2_stubs.py)' }

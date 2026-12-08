@@ -162,7 +162,7 @@ pub fn want_from(tex0: u64, prog: u8, from: u64) {
             return;
         }
         w.push(Want { t: tex0, age: 0, refresh: false, prog, pin: prog, seen: NO_PROG, from });
-        if std::env::var_os("RAC2_TEXLOG").is_some() {
+        if texlog() {
             eprintln!("texreq: want {tex0:x} prog {prog} from {from}");
         }
         publish(&w);
@@ -337,7 +337,7 @@ fn store(out: Vec<Read>, after_field: bool) {
                         o.need = 0;
                     }
                     if let Some(x) = x.filter(|x| levels || o.tex.rgba != x.rgba || o.tex.w != x.w || o.tex.h != x.h) {
-                        if std::env::var_os("RAC2_TEXLOG").is_some() {
+                        if texlog() {
                             eprintln!("texreq: {t:x} changed (version {})", o.ver + 1);
                         }
                         o.tex = x;
@@ -407,7 +407,7 @@ fn guard(g: &Gs, out: &mut [Read]) {
     let kept = keep_settled(out, in_target, |t, since| g.texreq_uploaded(t, since));
     for t in kept {
         let n = KEPT.fetch_add(1, Ordering::Relaxed);
-        if n < 4 || std::env::var_os("RAC2_TEXLOG").is_some() {
+        if n < 4 || texlog() {
             eprintln!("texreq: kept {t:x}: its alpha-plane texels in a frame buffer changed with no upload (field {}, FRAME_1 {:x} FRAME_2 {:x} path {} prog {})", FIELD.load(Ordering::Relaxed), g.r[0x4c], g.r[0x4d], g.path, g.prog);
         }
     }
@@ -641,7 +641,7 @@ fn take(g: &mut Gs, regs: [u64; 2], prog: u8) {
     if hit.is_empty() {
         return;
     }
-    if std::env::var_os("RAC2_TEXLOG").is_some() {
+    if texlog() {
         eprintln!("texreq: at draw {hit:x?} path {} prog {} hud {}", g.path, g.prog, g.hud);
     }
     // The draw's own uploads are applied; the palette's (a separate upload) and anything queued before it too.
@@ -693,7 +693,7 @@ fn age_wants(w: &mut Vec<Want>) -> (Vec<(u64, u8)>, Vec<u64>) {
     for e in w.iter_mut().filter(|e| gs_reached(e.from)) {
         e.age += 1;
         if e.age >= WANT_FIELDS && e.prog != ANY_PROG && e.seen != NO_PROG {
-            if std::env::var_os("RAC2_TEXLOG").is_some() {
+            if texlog() {
                 eprintln!("texreq: {:x} undrawn by prog {}: moves to prog {}", e.t, e.prog, e.seen);
             }
             (e.prog, e.seen, e.age) = (e.seen, NO_PROG, 0);
@@ -770,7 +770,7 @@ pub fn serve(g: &mut Gs) {
     if want.is_empty() {
         return;
     }
-    if std::env::var_os("RAC2_TEXLOG").is_some() {
+    if texlog() {
         eprintln!("texreq: undrawn, read after the field {want:x?}");
     }
     let stamps: Vec<u64> = want.iter().map(|&(t, _)| g.texreq_stamp(t)).collect();
@@ -890,21 +890,64 @@ pub(crate) fn tex_spans(tex0: u64) -> Spans {
     s
 }
 
+/// The VRAM block ranges of span [lo, hi): a span past block 0x3fff (a palette at CBP > 0x3ffc; `gs_mem::span` masks texel
+/// addresses, so a texel span never passes it) continues at block 0 as the GS addresses wrap. [RV3b-B1] (was: clipped at 0x4000,
+/// so a re-upload of only the wrapped blocks went unseen.)
+pub(crate) fn in_vram(lo: u32, hi: u32) -> [(u32, u32); 2] {
+    const N: u32 = 0x4000;
+    let lo = lo.min(N);
+    if hi <= N {
+        [(lo, hi.max(lo)), (0, 0)]
+    } else {
+        // The wrapped part stops where the span itself starts (a span of the whole VRAM, (0, u32::MAX), is not counted twice).
+        [(lo, N), (0, (hi - N).min(lo))]
+    }
+}
+
+/// Fast 64-bit hash of `b` continuing `h` [RV3b-F1: was SipHash, ~0.15 ms per 256 x 256 CT32 texture on the GS thread]: four
+/// FxHash-style lanes (rotate, xor, odd multiply: a bijection of the lane state per word, so two inputs that differ in one word
+/// always differ), then a 64-bit avalanche. Only compared within one run (`Have::raw`, texreq_probe); never stored.
+pub(crate) fn fast_hash(h: u64, b: &[u8]) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let step = |s: u64, w: u64| (s.rotate_left(5) ^ w).wrapping_mul(K);
+    let mut l = [h ^ 0x243f_6a88_85a3_08d3, h ^ 0x1319_8a2e_0370_7344, h ^ 0xa409_3822_299f_31d0, h ^ 0x082e_fa98_ec4e_6c89];
+    let mut c = b.chunks_exact(32);
+    for q in &mut c {
+        for (i, s) in l.iter_mut().enumerate() {
+            *s = step(*s, u64::from_le_bytes(q[i * 8..i * 8 + 8].try_into().unwrap()));
+        }
+    }
+    let r = c.remainder();
+    let mut w8 = r.chunks_exact(8);
+    for q in &mut w8 {
+        l[0] = step(l[0], u64::from_le_bytes(q.try_into().unwrap()));
+    }
+    let mut tail = [0u8; 8];
+    tail[..w8.remainder().len()].copy_from_slice(w8.remainder());
+    l[1] = step(l[1], u64::from_le_bytes(tail));
+    let mut x = step(step(step(step(b.len() as u64, l[0]), l[1]), l[2]), l[3]);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    x ^ (x >> 33)
+}
+
 /// Hash of the VRAM bytes a TEX0 decodes from (`tex_spans`): equal bytes give equal texels.
 /// SAFETY: `m` points at VRAM_SIZE bytes.
 unsafe fn raw_hash(m: *const u8, t: u64) -> u64 {
-    use std::hash::Hasher;
     let v = std::slice::from_raw_parts(m, super::gs_mem::VRAM_SIZE);
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = 0u64;
     // The mip levels the pack registered (texreq_mips) count too: a level the game re-uploads is a change.
     for w in std::iter::once(t).chain(super::texreq_mips::level_words(t)) {
         for &(lo, hi) in tex_spans(w).iter() {
-            let (a, b) = ((lo as usize * 256).min(v.len()), (hi as usize * 256).min(v.len()));
-            h.write(&v[a..b.max(a)]);
-            h.write_u64((lo as u64) << 32 | hi as u64);
+            for (a, b) in in_vram(lo, hi) {
+                h = fast_hash(h, &v[a as usize * 256..b as usize * 256]);
+            }
+            h = fast_hash(h, &((lo as u64) << 32 | hi as u64).to_le_bytes());
         }
     }
-    h.finish()
+    h
 }
 
 /// A read of `t` for `store` (upload stamp `stamp`): decoded only when its VRAM bytes differ from the held texture's (the game
@@ -968,3 +1011,9 @@ mod probe;
 #[cfg(test)]
 #[path = "texreq_tests.rs"]
 mod tests;
+
+/// [b104 RV3-F5] RAC2_TEXLOG (debug log of texture reads), read once: the texture paths asked the environment per texture.
+pub(crate) fn texlog() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RAC2_TEXLOG").is_some())
+}

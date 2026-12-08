@@ -42,6 +42,7 @@ static CONTROLS_SECS: [UiSection; 8] = [
 	UiSection { title: crate::pc_controls::S_RESET, rows: &crate::pc_controls::RESET },
 	UiSection { title: crate::pc_debug_rows::S_DEBUG, rows: &crate::pc_debug_rows::ROWS },
 ];
+static GAME_SECS: [UiSection; 2] = [UiSection { title: crate::modern_rows_game::S_GAMEPLAY, rows: &crate::modern_rows_game::FAST_TRAVEL }, UiSection { title: crate::modern_rows_crater::S_TERRAIN, rows: &crate::modern_rows_crater::CRATERS }]; // [b56 R]
 /// "camera" is the tab modern_open.rs opens.
 static TABS: [UiTab; 4] = [
 	UiTab { id: "display", name: ["Display", "Affichage", "Anzeige", "Pantalla", "Schermo"], sections: &DISPLAY_SECS },
@@ -50,11 +51,14 @@ static TABS: [UiTab; 4] = [
 	UiTab { id: "controls", name: crate::pc_controls::T_CONTROLS, sections: &CONTROLS_SECS },
 ];
 
-/// R&C1's preset rule on the rows R&C2 has (rac1/modern_menu/tabs.rs: the presets leave Lighting Classic; the effect rows are
-/// set for when the player picks Enhanced).
-const LOW: [(&str, i32); 17] = [("hud", 1), ("fire", 0), ("smoke", 0), ("texfilter", 1), ("lighting", 0), ("draw", 0), ("smoothing", 0), ("sunrays", 1), ("ao", 1), ("shadows", 1), ("gi", 0), ("water", 1), ("fog", 0), ("particles", 1), ("culling", 1), ("vegetation", 0), ("fur", 0)];
-const MEDIUM: [(&str, i32); 17] = [("hud", 0), ("fire", 1), ("smoke", 1), ("texfilter", 1), ("lighting", 0), ("draw", 0), ("smoothing", 1), ("sunrays", 2), ("ao", 2), ("shadows", 2), ("gi", 0), ("water", 2), ("fog", 1), ("particles", 2), ("culling", 1), ("vegetation", 1), ("fur", 1)];
-const HIGH: [(&str, i32); 17] = [("hud", 0), ("fire", 3), ("smoke", 3), ("texfilter", 1), ("lighting", 0), ("draw", 1), ("smoothing", 1), ("sunrays", 3), ("ao", 3), ("shadows", 3), ("gi", 0), ("water", 3), ("fog", 3), ("particles", 3), ("culling", 1), ("vegetation", 1), ("fur", 3)];
+/// [b55 N4] Clouds joined the presets (R&C1's 0 / 1 / 3), so a NEW file (clouds Classic) reads Custom until a preset is picked.
+// [b56 Q3] EVERY Graphics row is in every preset (user 2026-11-14: "preset high means everything on high"): High = each row at its
+// highest value, the expensive ones too (Lighting Enhanced, GI High, Metal High + 100 % reflections, Draw distance High, Lush
+// vegetation, Fluffy fur). Left out on purpose: Upscaler / Upscale quality / Frame generation (hardware and taste, not a quality
+// level; test `presets_cover_every_graphics_row`) and the Display tab's rows (R&C1 sets HUD, Smoothing and Draw only).
+const LOW: [(&str, i32); 23] = [("hud", 1), ("fire", 0), ("smoke", 0), ("texfilter", 1), ("lighting", 0), ("draw", 0), ("smoothing", 0), ("sunrays", 1), ("ao", 1), ("shadows", 1), ("gi", 0), ("water", 1), ("fog", 0), ("particles", 1), ("culling", 1), ("vegetation", 0), ("fur", 0), ("clouds", 0), ("furstyle", 0), ("metal", 0), ("metal_reflect", 75), ("snow", 1), ("surfdetail", 0)];
+const MEDIUM: [(&str, i32); 23] = [("hud", 0), ("fire", 1), ("smoke", 1), ("texfilter", 1), ("lighting", 1), ("draw", 1), ("smoothing", 1), ("sunrays", 2), ("ao", 2), ("shadows", 2), ("gi", 1), ("water", 2), ("fog", 1), ("particles", 2), ("culling", 1), ("vegetation", 1), ("fur", 1), ("clouds", 1), ("furstyle", 0), ("metal", 2), ("metal_reflect", 75), ("snow", 2), ("surfdetail", 1)];
+const HIGH: [(&str, i32); 23] = [("hud", 0), ("fire", 3), ("smoke", 3), ("texfilter", 1), ("lighting", 1), ("draw", 2), ("smoothing", 1), ("sunrays", 3), ("ao", 3), ("shadows", 3), ("gi", 3), ("water", 3), ("fog", 3), ("particles", 3), ("culling", 1), ("vegetation", 2), ("fur", 3), ("clouds", 3), ("furstyle", 1), ("metal", 3), ("metal_reflect", 100), ("snow", 3), ("surfdetail", 2)];
 pub static PRESETS: [UiPresetDef; 3] = [
 	UiPresetDef { name: LOW_T, sets: &LOW },
 	UiPresetDef { name: MEDIUM_T, sets: &MEDIUM },
@@ -75,7 +79,8 @@ static NEEDS: [NeedsRule; 4] = [NeedsRule {
 	detail: ["This only shows with Lighting set to Enhanced. Lighting is {} now.", "Visible seulement avec l'\u{e9}clairage am\u{e9}lior\u{e9}. L'\u{e9}clairage est {} pour l'instant.", "Das ist nur mit verbesserter Beleuchtung zu sehen. Die Beleuchtung steht auf {}.", "Solo se ve con la iluminaci\u{f3}n mejorada. Ahora est\u{e1} en {}.", "Si vede solo con l'illuminazione migliorata. Ora \u{e8} {}."],
 	button: ["Switch Lighting to Enhanced", "Passer \u{e0} l'\u{e9}clairage am\u{e9}lior\u{e9}", "Auf verbesserte Beleuchtung umstellen", "Cambiar a iluminaci\u{f3}n mejorada", "Passa all'illuminazione migliorata"],
 }, crate::modern_rows_upscale::NEEDS_UPSCALER, crate::modern_rows_metal::NEEDS_METAL, crate::modern_rows_display::NEEDS_RULE];
-static NOTICES: [Notice; 1] = [Notice { row: "menustyle", value: 1, text: ["Original pause, title and shop screens; these options stay on the Camera row", "\u{c9}crans de pause, titre et boutique d'origine ; ces options restent sur la ligne Cam\u{e9}ra", "Originale Pause-, Titel- und Shop-Bildschirme; diese Optionen bleiben in der Zeile Kamera", "Pantallas originales de pausa, t\u{ed}tulo y tienda; estas opciones siguen en la fila C\u{e1}mara", "Schermate originali di pausa, titolo e negozio; queste opzioni restano sulla riga Telecamera"] }];
+// [b87 N] Value 1 Original (new); value 2 Classic keeps the text it had as value 1.
+static NOTICES: [Notice; 2] = [Notice { row: "menustyle", value: 1, text: ["Original game screens; these options stay on the Camera and title screen rows", "\u{c9}crans d'origine ; ces options restent sur les lignes Cam\u{e9}ra et \u{e9}cran du titre", "Originale Bildschirme; diese Optionen bleiben in den Zeilen Kamera und Titel-Bildschirm", "Pantallas originales; estas opciones siguen en las filas C\u{e1}mara y pantalla del t\u{ed}tulo", "Schermate originali; queste opzioni restano sulle righe Telecamera e schermo del titolo"] }, Notice { row: "menustyle", value: 2, text: ["Original pause, title and shop screens; these options stay on the Camera row", "\u{c9}crans de pause, titre et boutique d'origine ; ces options restent sur la ligne Cam\u{e9}ra", "Originale Pause-, Titel- und Shop-Bildschirme; diese Optionen bleiben in der Zeile Kamera", "Pantallas originales de pausa, t\u{ed}tulo y tienda; estas opciones siguen en la fila C\u{e1}mara", "Schermate originali di pausa, titolo e negozio; queste opzioni restano sulla riga Telecamera"] }];
 
 const CHROME: UiChrome = UiChrome {
 	title: ["Paused - Options", "Pause - Options", "Pause - Optionen", "Pausa - Opciones", "Pausa - Opzioni"],
@@ -96,14 +101,22 @@ const CHROME: UiChrome = UiChrome {
 	custom: ["Custom", "Personnalis\u{e9}", "Eigene", "Personal", "Personale"],
 };
 
-static MENU: UiMenu = UiMenu { tabs: &TABS, presets: &PRESETS, preset_reset: 2, preset_also: &PRESET_ALSO, needs: &NEEDS, notices: &NOTICES, chrome: CHROME };
+/// [b56 R] The four fixed tabs, then Game (Fast travel) and Mods (the mods folder as it is when the table is first asked for).
+fn tabs() -> &'static [UiTab] {
+	let mut v: Vec<UiTab> = TABS.iter().map(|t| UiTab { id: t.id, name: t.name, sections: t.sections }).collect();
+	v.push(UiTab { id: "game", name: crate::modern_rows_game::T_GAME, sections: &GAME_SECS });
+	let mods: &'static [UiSection] = Box::leak(vec![crate::modern_rows_game::mods_section()].into_boxed_slice());
+	v.push(UiTab { id: "mods", name: crate::modern_rows_game::T_MODS, sections: mods });
+	Box::leak(v.into_boxed_slice())
+}
 
 pub fn menu() -> &'static UiMenu {
-	&MENU
+	// [b58 A] the Mods tab follows the mods folder: the table is rebuilt (once a second at most) when it changed
+	crate::mods_page::live_menu(|| Box::leak(Box::new(UiMenu { tabs: tabs(), presets: &PRESETS, preset_reset: 2, preset_also: &PRESET_ALSO, needs: &NEEDS, dead: &[], notices: &NOTICES, chrome: CHROME })))
 }
 
 fn lang() -> usize {
-	match crate::options::get().lang {
+	match crate::options::ui_lang() {
 		Some(l) => [pcopts::Lang::En, pcopts::Lang::Fr, pcopts::Lang::De, pcopts::Lang::Es, pcopts::Lang::It].iter().position(|&x| x == l).unwrap_or(0),
 		None => 0,
 	}
@@ -116,12 +129,16 @@ fn pos<T: PartialEq>(list: &[T], v: T) -> i32 {
 /// The row value `id` has in `o` (None = no such row).
 pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
 	if let Some(v) = crate::modern_rows_input::value(o, id)
+		.or_else(|| crate::modern_rows_game::value(o, id))
 		.or_else(|| crate::modern_rows_display::value(o, id))
 		.or_else(|| crate::modern_rows_upscale::value(id))
 		.or_else(|| crate::modern_rows_metal::value(o, id))
 		.or_else(|| crate::modern_rows_video::value(o, id))
 		.or_else(|| crate::modern_rows_hud::value(o, id))
 		.or_else(|| crate::modern_rows_fire::value(o, id))
+		.or_else(|| crate::modern_rows_snow::value(o, id))
+		.or_else(|| crate::modern_rows_detail::value(o, id))
+		.or_else(|| crate::modern_rows_crater::value(o, id))
 		.or_else(|| crate::pc_debug_rows::value(id))
 	{
 		return Some(v);
@@ -152,7 +169,10 @@ pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
 		"fps" => pos(&FPS_LIST, o.fps_limit()),
 		"hud" => !o.hud_sharp() as i32,
 		"debug" => o.debug_on() as i32,
-		"menustyle" => o.extra_get("menustyle").is_some_and(|v| v.trim().eq_ignore_ascii_case("classic")) as i32,
+		"menustyle" => {
+			crate::modern_open::sync_row_label(o); // [b100 R2a] value 0 reads "Modern 1.0" while the file holds `modern1`
+			crate::modern_open::file_style(o).index() // [b87 N] 0 Modern, 1 Original, 2 Classic
+		}
 		"camera" => o.camera_byte() as i32,
 		"camspeed" => o.camspeed.map_or(50, pcopts::snap_camspeed) as i32,
 		"mousespeed" => o.mousespeed.map_or(50, pcopts::snap_camspeed) as i32,
@@ -162,7 +182,7 @@ pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
 
 /// Writes row `id` = `v` into `o`; false = no such row.
 pub fn apply(o: &mut PcOptions, id: &str, v: i32) -> bool {
-	if crate::modern_rows_input::apply(o, id, v) || crate::modern_rows_display::apply(o, id, v) || crate::modern_rows_metal::apply(o, id, v) || crate::modern_rows_video::apply(o, id, v) || crate::modern_rows_fire::apply(o, id, v) || crate::modern_rows_hud::apply(o, id, v) || crate::pc_debug_rows::apply(id) {
+	if crate::modern_rows_input::apply(o, id, v) || crate::modern_rows_game::apply(o, id, v) || crate::modern_rows_display::apply(o, id, v) || crate::modern_rows_metal::apply(o, id, v) || crate::modern_rows_video::apply(o, id, v) || crate::modern_rows_fire::apply(o, id, v) || crate::modern_rows_snow::apply(o, id, v) || crate::modern_rows_detail::apply(o, id, v) || crate::modern_rows_crater::apply(o, id, v) || crate::modern_rows_hud::apply(o, id, v) || crate::pc_debug_rows::apply(id) {
 		return true;
 	}
 	let lvl = v.clamp(0, 3) as u8;
@@ -202,7 +222,7 @@ pub fn apply(o: &mut PcOptions, id: &str, v: i32) -> bool {
 		}
 		"hud" => o.hud = Some(v == 0),
 		"debug" => o.debug = Some(v != 0),
-		"menustyle" => o.extra_set("menustyle", (v != 0).then(|| "classic".to_string())),
+		"menustyle" => o.extra_set("menustyle", crate::modern_open::Style::from_index(v).key().map(str::to_string)),
 		"camera" => o.set_camera_byte(v.clamp(0, 2) as u8),
 		"camspeed" => o.camspeed = Some(pcopts::snap_camspeed(v.clamp(0, 255) as u8)),
 		"mousespeed" => o.mousespeed = Some(pcopts::snap_camspeed(v.clamp(0, 255) as u8)),
@@ -218,12 +238,12 @@ fn get(id: &str) -> Option<i32> {
 	if id.starts_with("dbgkey_") {
 		return crate::pc_debug_rows::get(id);
 	}
-	value(&crate::options::get(), id)
+	crate::modern_rows_game::mods_value(id).or_else(|| value(&crate::options::get(), id))
 }
 
 fn set(id: &str, v: i32) {
 	// The Debug section's key rows only show text (pc_debug_rows.rs): nothing is saved.
-	if crate::pc_controls::act(id, v) || crate::pc_debug_rows::apply(id) {
+	if crate::pc_controls::act(id, v) || crate::pc_debug_rows::apply(id) || crate::modern_rows_game::mods_set(id, v) {
 		return;
 	}
 	if value(&crate::options::get(), id) == Some(v) {

@@ -149,7 +149,7 @@ fn ring_slots_get_their_weapon_ammo_bar() {
 fn ring_pointer_follows_the_manager_word() {
 	assert_eq!(ring_ptr_at(crate::modern_screen::MANAGER), RING_PTR);
 	assert_eq!(ring_ptr_at(0x1a910c), 0x1a91e0);
-	let Ok(ram) = std::fs::read("E:/ratchet/scratch_rc2_b42/bisect/dump_qs/ram00190.bin") else { return };
+	let Ok(ram) = std::fs::read("DEVTREE/scratch_rc2_b42/bisect/dump_qs/ram00190.bin") else { return };
 	let s = crate::modern_open::find(&ram).and_then(|l| crate::modern_open::snap(&ram, &l)).expect("menu up");
 	assert_eq!(s.base, 0x1a910c);
 	let p = rd(&ram, ring_ptr_at(s.base));
@@ -164,4 +164,48 @@ fn two_fast_arrow_clicks_turn_the_ring_twice() {
 	assert_eq!(arrow_target(Some((first, 1000)), 3, true, 1100), 5, "from the slot the first click asked, not retail's lagging cursor");
 	assert_eq!(arrow_target(Some((first, 1000)), 4, false, 1000 + ARROW_PENDING_MS), 3, "a stale request is ignored");
 	assert_eq!(arrow_target(None, 0, false, 0), 7);
+}
+
+#[test]
+fn v2_keeps_the_hit_contract_and_the_panel_stands_under_the_header() {
+	// [b101 R2a] item 14: the 2.0 side panel starts under the header bar (build 100 ran it over the tabs and the bolts).
+	let f = facts((0, 0), 1);
+	let one = page::build(&f, 0);
+	let two = rac_engine::ui::skin::scoped(rac_engine::ui::skin::Skin::V2, || page::build(&f, 0));
+	assert_eq!(one.cells.len(), two.cells.len());
+	let side = rac_engine::ui::kit::skin2::grid::SIDE_PANEL;
+	assert!(two.slots.iter().all(|r| side.contains(r.cx(), r.cy()) && r.y >= side.y + 20.0), "the ring lies inside the panel");
+	for (i, r) in two.slots.iter().enumerate() {
+		assert_eq!(two.slot_at(r.cx(), r.cy()), Some(i as u32));
+	}
+	assert!(two.cells.iter().filter(|c| c.0 .0 == 1).all(|c| side.contains(c.1.cx(), c.1.cy())), "the hand grid lies inside the panel");
+	assert!(two.cells.iter().filter(|c| c.0 .0 == 0).all(|c| c.1.y >= 187.0 && c.1.bottom() <= 641.0 && c.1.right() <= side.x));
+	assert!(two.button.is_some_and(|b| b.bottom() <= side.bottom() && b.y > side.y));
+	assert!(side.contains(two.prev.cx(), two.prev.cy()) && side.contains(two.next.cx(), two.next.cy()));
+	assert!(two.prims.iter().any(|p| matches!(p, rac_engine::ui::prim::Prim::Text(t) if t.colour == rac_engine::ui::kit::skin2::col::GOLD)));
+}
+
+#[test]
+fn v2_weapons_are_a_honeycomb_hit_by_the_hexagon() {
+	// [b113] (user: "change the left weapons view to hexagons as well in modern menus 2.0") the weapons are hex plates in four columns
+	// left of the side panel, hit by the hexagon's shape; the hand grid and `menugrid=cards` keep their boxes.
+	use rac_engine::ui::kit::skin2::grid;
+	use rac_engine::ui::skin::{scoped, scoped_cards, Skin};
+	let f = facts((0, 9), 1);
+	let two = scoped(Skin::V2, || scoped_cards(false, || page::build(&f, 0)));
+	let weapons: Vec<_> = two.cells.iter().filter(|c| c.0 .0 == 0).collect();
+	assert_eq!(weapons.len(), 24);
+	assert!(weapons.iter().all(|c| two.hex.contains(&c.0)), "every weapon is a hex plate");
+	assert!(two.hex.iter().all(|h| h.0 == 0), "the hand grid keeps its cells");
+	for (at, r) in &weapons {
+		assert!((r.w - r.h).abs() < 1e-3 && r.w > 60.0, "a square plate box, not shrunk to nothing: {r:?}");
+		assert!(r.x >= grid::GRID_AREA.x && r.right() <= grid::SIDE_PANEL.x && r.y >= grid::SECTION_Y && r.bottom() <= grid::GRID_AREA.bottom(), "{r:?}");
+		assert_eq!(two.cell_at(r.cx(), r.cy()), Some(*at));
+		assert_ne!(two.cell_at(r.x + 1.0, r.y + 1.0), Some(*at), "a plate box's corner is outside its hexagon");
+	}
+	let row = |k: usize| weapons.iter().find(|c| c.0 == (0, k)).unwrap().1;
+	assert!((row(4).x - row(0).x).abs() > 20.0 && (row(4).y - row(0).y) < row(0).h, "odd rows shifted, rows interlocked");
+	let cards = scoped(Skin::V2, || scoped_cards(true, || page::build(&f, 0)));
+	assert!(cards.hex.is_empty() && cards.cells.len() == two.cells.len());
+	assert!(page::build(&f, 0).hex.is_empty(), "Modern 1.0 unchanged");
 }
