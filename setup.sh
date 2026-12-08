@@ -95,6 +95,15 @@ Step() {
     printf '\n== %s\n' "$1"
 }
 
+# Started by RecompLauncher (RECOMPLAUNCHER=1): it shows "progress <0..1> <text>" lines as its progress bar, and it installs and
+# updates the game itself. Without it nothing below changes.
+under_rl=0
+[ "${RECOMPLAUNCHER:-}" = 1 ] && under_rl=1
+Progress() {
+    [ "$under_rl" -eq 1 ] || return 0
+    printf 'progress %s %s\n' "$1" "$2"
+}
+
 # Trim the spaces off both ends of a string.
 trim() {
     printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
@@ -589,6 +598,7 @@ BuildEstimate() {
 # ---------------------------------------------------------------- the update (-ApplyUpdate of setup.ps1)
 if [ "$apply_update" -eq 1 ]; then
     Step "(u) updating to v$new_version"
+    [ "$under_rl" -eq 0 ] || Fail 'RecompLauncher installs and updates this game itself: update it there (--apply-update is off under RecompLauncher)'
     case $new_version in
         [0-9]*.[0-9]*.[0-9]*) ;;
         *) Fail "--apply-update needs --new-version X.Y.Z" ;;
@@ -663,7 +673,8 @@ ReuseDonorList() {
     : >"$rl_raw"
     if [ -n "$tc_from" ]; then
         printf '%s\n' "$tc_from" >>"$rl_raw"
-    else
+    elif [ "$under_rl" -eq 0 ]; then
+        # (under RecompLauncher nothing outside the game's folder is looked at: no list file, no sibling folders)
         if [ -n "$InstallsList" ] && [ -f "$InstallsList" ]; then
             while IFS= read -r rl_l || [ -n "$rl_l" ]; do
                 rl_l=$(printf '%s' "$rl_l" | tr -d '\r')
@@ -781,6 +792,8 @@ ReuseTools() {
 # another RAC-RS install can find this toolchain. Never fails the set-up.
 AddInstallBreadcrumb() {
     [ -n "$InstallsList" ] || return 0
+    # Under RecompLauncher nothing is written outside the game's folder (its sibling folders are still looked at above).
+    [ "$under_rl" -eq 0 ] || return 0
     [ -x "$tc/rust/bin/rustc" ] || return 0
     ab_dir=$(dirname -- "$InstallsList")
     mkdir -p "$ab_dir" 2>/dev/null || return 0
@@ -801,8 +814,37 @@ AddInstallBreadcrumb() {
     return 0
 }
 
+# ---------------------------------------------------------------- RecompLauncher: one run at a time, and nothing to do when built
+# RecompLauncher runs this step again after every new release and ends the whole process tree on Cancel (no trap runs then). So,
+# under RECOMPLAUNCHER=1 only: a lock on generated/setup.lock that the system lets go when the process ends, however it ends; once
+# it is held, the scratch folders of a run that was cut short are removed. Then, when this folder is already built for this version
+# from the same disc image, there is nothing to do: "progress 1 Already built" and exit 0, before the tools or the disc are read.
+if [ "$under_rl" -eq 1 ] && [ "$check_only" -eq 0 ] && [ "$apply_update" -eq 0 ]; then
+    mkdir -p "$gen" || Fail 'could not make the folder generated'
+    if Have flock; then
+        exec 9>"$gen/setup.lock" || Fail 'could not open generated/setup.lock'
+        flock -n 9 || Fail 'another set-up of this game is still running: wait for it to finish, then set it up again'
+    fi
+    rm -f "$gen/.build_rc"
+    rm -rf "$tc/pyx" "$tc/zigx" "$tc/reuse_tmp"
+    if [ "$regenerate" -eq 0 ] && [ "$no_build" -eq 0 ] && [ -n "$iso" ] && [ -f "$gen/play.cfg" ] && [ -f "$gen/built_version.txt" ] \
+       && [ -x build/release/rac2-play ] && [ "$(trim "$(cat "$gen/built_version.txt")")" = "$(trim "$(cat VERSION)")" ]; then
+        built_iso=$(sed -n 's/^iso=//p' "$gen/play.cfg" | head -n 1)
+        case $built_iso in
+            /*) ;;
+            ?*) built_iso=$root/$built_iso ;;
+        esac
+        if [ -n "$built_iso" ] && [ "$built_iso" = "$iso" ]; then
+            printf 'Already built: v%s from %s\n' "$(trim "$(cat VERSION)")" "$iso"
+            printf 'progress 1 Already built\n'
+            exit 0
+        fi
+    fi
+fi
+
 # ---------------------------------------------------------------- (a) tools
 Step '(a) tools'
+Progress 0.01 'Getting the tools (Rust, Python, the C linker)'
 if [ "$check_only" -eq 1 ]; then
     printf '  not needed for --check-only\n'
 elif [ "$tc_mode" = system ]; then
@@ -1046,6 +1088,7 @@ gen_flags='--no-comments --compact --shared-slow --outline-mem --direct-mem --sk
 
 # ---------------------------------------------------------------- (b) disc image
 Step '(b) disc image'
+Progress 0.08 'Checking your disc image'
 
 # The two supported discs, v1.00 of each. They differ in size; the SHA-1 then proves the copy.
 disc_size=0
@@ -1121,6 +1164,7 @@ ReapLevel() {
     fi
     if [ "$rl_rc" = 0 ]; then
         printf '  level %s done: %s\n' "$rl" "$(tail -n 1 "$gen/logs/level_$rl.log")"
+        Progress "0.$((10 + (rl + 1) * 25 / 28))" "Generating the game code from your disc ($((rl + 1)) of 28)"
     else
         failed="$failed, $rl"
         printf '  level %s FAILED (see generated/logs/level_%s.log.err)\n' "$rl" "$rl" >&2
@@ -1129,12 +1173,16 @@ ReapLevel() {
 
 # ---------------------------------------------------------------- (c) generate
 Step '(c) generating game code from the disc image'
+Progress 0.10 'Generating the game code from your disc'
 # A new release unzipped by hand over an older install carries the ZIP's file times, so cargo could keep the old game: set the
 # time of the release files to now, once (the launcher's update does this itself and leaves generated/synced_<version>).
 if [ -f "$gen/built_version.txt" ] && [ -f "$root/tools/update_apply.py" ] && [ ! -f "$gen/synced_$build_version" ] \
    && [ "$(trim "$(cat "$gen/built_version.txt")")" != "$build_version" ]; then
     "$(PyExe)" -I "$root/tools/update_apply.py" stamp --root "$root" || Fail 'could not set the file times of the new release (tools/update_apply.py stamp)'
 fi
+# Under RecompLauncher the build's version file goes now and is written again only when the build has finished (step d): it is
+# one of the files that tell RecompLauncher the set-up is done, so a build that is cut short never looks finished.
+[ "$under_rl" -eq 0 ] || rm -f "$gen/built_version.txt"
 orc=oracle
 genout=oracle/rc2gen
 stamp=$gen/done_rc2.txt
@@ -1261,6 +1309,7 @@ fi
 # The VU0/VU1 microprograms (graphics/maths code of the game) are cut out of YOUR disc image
 # and translated to Rust. None of that is shipped. (Same as setup.ps1 step c2.)
 Step '(c2) generating the VU microcode translations from the disc image'
+Progress 0.40 'Translating the graphics code from your disc'
 # R&C2: the two VU0 programs the game runs all the time (prog0, prog9hi) are translated from the disc image
 # (tools/vu/vu0gen.py); without them the game logic runs on the interpreter, about 4x slower. The rest
 # (VU0 prog1, R&C1's skinning loop, VU1) gets empty stand-ins: R&C2 does not use them; with prog0 translated, R&C2's own skinning loop gets its fast path.
@@ -1291,6 +1340,12 @@ if [ -n "$expect_compiles" ]; then
 else
     printf 'expect-compiles: %d\n' $((n_gen + 150))
 fi
+Progress 0.45 'Building the game'
+# Under RecompLauncher: cargo's "Compiling" lines, counted against that number, as progress lines (the build is most of the time).
+n_expect=${expect_compiles:-$((n_gen + 150))}
+BuildProgress() {
+    awk -v n="$1" '{ print; if ($1 == "Compiling") { c++; f = c / n; if (f > 1) f = 1; printf "progress %.2f Building the game (%d of about %d)\n", 0.45 + 0.5 * f, c, n } fflush() }'
+}
 # This takes a while: the 427 generated crates are 97% of the compile work. Cargo prints
 # every crate as it goes, so the output below is the progress. Set CARGO_BUILD_JOBS (or --cargo-jobs) to
 # use fewer cores than the machine has.
@@ -1377,7 +1432,11 @@ set -- cargo build --release --manifest-path rac-rs/exe_rc2/Cargo.toml --target-
 # the last command's (tee), which would hide a failed build. The build runs in the background and is waited
 # for, so that a "kill" of this script (the trap above) can stop it.
 rm -f "$gen/.build_rc"
-{ { nice -n 10 "$@" 2>&1; echo $? >"$gen/.build_rc"; } | tee "$gen/build.log"; } &
+if [ "$under_rl" -eq 1 ]; then
+    { { nice -n 10 "$@" 2>&1; echo $? >"$gen/.build_rc"; } | tee "$gen/build.log" | BuildProgress "$n_expect"; } &
+else
+    { { nice -n 10 "$@" 2>&1; echo $? >"$gen/.build_rc"; } | tee "$gen/build.log"; } &
+fi
 wait $!
 build_rc=$(cat "$gen/.build_rc" 2>/dev/null || echo 1)
 rm -f "$gen/.build_rc"
@@ -1657,6 +1716,7 @@ InstallBundled() {
 }
 
 Step '(d2) mod loader and bundled mods'
+Progress 0.96 'Mod loader and bundled mods'
 InstallBundled
 
 # ---------------------------------------------------------------- (e) play
@@ -1678,6 +1738,7 @@ printf '  wrote generated/play.cfg\n'
 rm -f "$gen"/synced_* "$gen/update_expect.txt"
 
 Step 'done'
+Progress 1 'Done'
 [ "$tc_mode" != pinned ] || AddInstallBreadcrumb
 printf 'To play:  ./play.sh\n'
 

@@ -1,5 +1,7 @@
 # RAC-RS 2
 
+<a href="https://recomplauncher.com/game/rac-rs2"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 An unofficial PC port of **Ratchet & Clank 2 / Going Commando** (PlayStation 2, 2003), written in Rust. It runs the game's own code, built from **your own disc**. It is the sister project of RAC-RS (Ratchet & Clank 1) and shares its engine.
 
 > **No game data is included.** This package contains no game code, graphics, sound, text or other game files.

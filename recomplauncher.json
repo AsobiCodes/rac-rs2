@@ -1,0 +1,93 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "RAC-RS 2",
+  "repo": "AsobiCodes/rac-rs2",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your disc image (.iso) of Ratchet & Clank 2 for PlayStation 2: the PAL / Europe release v1.00 (serial SCES-51607) or Going Commando USA v2.00 (serial SCUS-97268). Other versions are not supported yet.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SCES-51607", "SCUS-97268"] },
+      "dumps": [
+        { "name": "Europe (SCES-51607)", "size": 3548545024, "crc32": "36ec8963" },
+        { "name": "USA v2.00 (SCUS-97268)", "size": 3824615424, "crc32": "98197b41" }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["Setup.cmd", "setup.sh"],
+    "args": ["--iso", "{input:game}", "--no-pause"],
+    "label": "Building the game from your disc (15 to 30 minutes, longer on a Steam Deck)",
+    "done": ["{install}/generated/built_version.txt", "{install}/generated/play.cfg"]
+  },
+  "start": {
+    "program": ["build/release/rac2-play.exe", "build/release/rac2-play"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/player/pc_options.txt" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "display",
+      "label": "Display mode",
+      "help": "Windowed, or full screen on the window's monitor.",
+      "choices": [
+        { "label": "Windowed", "set": { "display": "windowed" } },
+        { "label": "Fullscreen", "set": { "display": "fullscreen" } }
+      ],
+      "defaults": { "display": "windowed" }
+    },
+    {
+      "id": "lighting",
+      "label": "Lighting",
+      "help": "Classic is the PS2 look. Enhanced turns on the modern lighting and effects, set in the game's Graphics options.",
+      "choices": [
+        { "label": "Classic", "set": { "lighting": "classic" } },
+        { "label": "Enhanced", "set": { "lighting": "enhanced" } }
+      ],
+      "defaults": { "lighting": "classic" }
+    },
+    {
+      "id": "smoothing",
+      "label": "Frame smoothing",
+      "help": "Smooths the motion between the game's own frames.",
+      "choices": [
+        { "label": "On", "set": { "smoothing": "on" } },
+        { "label": "Off", "set": { "smoothing": "off" } }
+      ],
+      "defaults": { "smoothing": "on" }
+    },
+    {
+      "id": "intro",
+      "label": "Boot logo movie",
+      "help": "The logos when the game starts.",
+      "choices": [
+        { "label": "Play it", "set": { "intro": "play" } },
+        { "label": "Skip it", "set": { "intro": "skip" } }
+      ],
+      "defaults": { "intro": "play" }
+    }
+  ],
+  "saves": ["{install}/player/card.mcd", "{install}/player/pc_options.txt", "{install}/player/achievements.json", "{install}/player/omni"],
+  "folders": {
+    "saves": [{ "path": "{install}/player" }],
+    "logs": [{ "path": "{install}/player" }],
+    "mods": [{ "path": "{install}/mods" }]
+  },
+  "actions": [
+    { "id": "player", "label": "Saves and logs", "help": "Your save card, your options and the game's logs.", "open": "saves" },
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
+  ],
+  "exit_codes": {
+    "2": "It couldn't find your disc image, or the game isn't set up yet. Pick your disc again on the game's page and set it up."
+  },
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.28" }
+  }
+}

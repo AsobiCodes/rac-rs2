@@ -6,6 +6,7 @@
 !/bundled/omniloader.dll
 !/bundled/omniloader.dll.json
 !/bundled/mods/
+/dist/
 /Play.cmd
 *.iso
 /oracle/rc2gen/

@@ -1426,6 +1426,7 @@ rac-rs/vendor/wgpu-hal/src/vulkan/sampler.rs
 rac-rs/vendor/wgpu-hal/src/vulkan/semaphore_list.rs
 rac-rs/vendor/wgpu-hal/src/vulkan/swapchain/mod.rs
 rac-rs/vendor/wgpu-hal/src/vulkan/swapchain/native.rs
+recomplauncher.json
 setup.ps1
 setup.sh
 third_party/licenses/AMD_FidelityFX_LICENSE.md
@@ -1434,6 +1435,7 @@ third_party/licenses/NVIDIA_Streamline_LICENSE.txt
 tools/fn_bounds_rc2.tsv
 tools/fn_bounds_rc2_usa.tsv
 tools/mingw_as.py
+tools/package_release.py
 tools/rc2_stubs.py
 tools/recgen_iso.py
 tools/rust_target_add.py
