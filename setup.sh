@@ -673,7 +673,8 @@ ReuseDonorList() {
     : >"$rl_raw"
     if [ -n "$tc_from" ]; then
         printf '%s\n' "$tc_from" >>"$rl_raw"
-    else
+    elif [ "$under_rl" -eq 0 ]; then
+        # (under RecompLauncher nothing outside the game's folder is looked at: no list file, no sibling folders)
         if [ -n "$InstallsList" ] && [ -f "$InstallsList" ]; then
             while IFS= read -r rl_l || [ -n "$rl_l" ]; do
                 rl_l=$(printf '%s' "$rl_l" | tr -d '\r')

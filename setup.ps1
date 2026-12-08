@@ -2569,7 +2569,8 @@ function Get-DonorRoots {
         if ((Split-Path -Leaf $p) -ieq 'toolchain') { $p = Split-Path -Parent $p }
         [void]$c.Add($p)
     } else {
-        $src = $(if ($env:RAC_SETUP_TEST_DONOR_SOURCES) { @($env:RAC_SETUP_TEST_DONOR_SOURCES -split ',' | ForEach-Object { $_.Trim() }) } else { @('breadcrumb', 'sibling', 'shortcut', 'library') })
+        # Under RecompLauncher nothing outside the game's folder is looked at: no automatic source (only -ToolchainFrom, which it never passes).
+        $src = $(if ($UnderRecompLauncher) { @() } elseif ($env:RAC_SETUP_TEST_DONOR_SOURCES) { @($env:RAC_SETUP_TEST_DONOR_SOURCES -split ',' | ForEach-Object { $_.Trim() }) } else { @('breadcrumb', 'sibling', 'shortcut', 'library') })
         if (($src -contains 'breadcrumb') -and $InstallsList) {
             try { if (Test-Path -LiteralPath $InstallsList -PathType Leaf) { foreach ($l in [System.IO.File]::ReadAllLines($InstallsList)) { if ($l.Trim()) { [void]$c.Add($l.Trim()) } } } } catch { }
         }
