@@ -6,6 +6,8 @@
 //! press makes), `pad` marks a pad-input pulse (hides the cursor). host.rs `poll_input` reads it; unset = nothing happens.
 //! [PC] nav lane: `ui:X,Y` moves the window cursor to window pixel (X, Y) (one CursorMoved per field in range) and `click:left|right`
 //! clicks there (Pressed + Released once, at the first field in range); host.rs feeds both through the real window-event path.
+//! [b102 S2] `ptr:FX,FY` = the cursor at window fractions, `wheel:N` = one wheel step of N lines, `click:l|r` = left / right (tours of
+//! the pages' hover and wheel, through the same window-event path).
 //! [b48 Y5] FIELD-LOCKED feeds: a kind with an `f` prefix (`fkey`, `fxl`, `fmouse`, `fui`, `fclick`, `fpad`, `fcap`) switches the run
 //! to a lock-step input: the game thread (host/game.rs) names the field it is about to run (`Gate::ask`) and waits until the window
 //! thread has answered that field with ONE `poll_input` (`Gate::answer`), so every entry is applied at exactly the field its range says,
@@ -27,6 +29,10 @@ enum What {
 	Pad,
 	Ui(f64, f64),
 	Click(MouseButton),
+	/// [b102 S2] `ptr:FX,FY`: the cursor at window FRACTIONS (0..1), so a scene does not depend on the window size.
+	Ptr(f64, f64),
+	/// [b102 S2] `wheel:N`: one mouse wheel step of N lines (N > 0 = up), sent once.
+	Wheel(f32),
 }
 
 /// (from, to, what, locked): `locked` = written with the `f` prefix [b48 Y5].
@@ -56,9 +62,11 @@ fn parse(v: &str) -> Vec<Entry> {
 				"mouse" => nums(args).map(|(x, y)| What::Mouse(x, y))?,
 				"pad" => What::Pad,
 				"ui" => nums(args).map(|(x, y)| What::Ui(x, y))?,
+				"ptr" => nums(args).map(|(x, y)| What::Ptr(x, y))?,
+				"wheel" => What::Wheel(args.trim().parse().ok()?),
 				"click" => What::Click(match args.trim() {
-					"left" => MouseButton::Left,
-					"right" => MouseButton::Right,
+					"left" | "l" => MouseButton::Left,
+					"right" | "r" => MouseButton::Right,
 					_ => return None,
 				}),
 				_ => return None,
@@ -224,7 +232,8 @@ pub fn poll(field: u64) {
 
 /// [PC] nav lane: the scripted window events of `field` (`ui` / `click` entries), each sent once: a cursor move once per (entry,
 /// field), a click once per entry.
-pub fn ui_events(field: u64) -> Vec<WindowEvent> {
+/// `win` = the window size in pixels (`ptr` entries are fractions of it).
+pub fn ui_events(field: u64, win: (u32, u32)) -> Vec<WindowEvent> {
 	static SENT: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 	let s = script();
 	if s.is_empty() {
@@ -242,6 +251,15 @@ pub fn ui_events(field: u64) -> Vec<WindowEvent> {
 			What::Ui(x, y) if sent[i] != field => {
 				sent[i] = field;
 				out.push(WindowEvent::CursorMoved { device_id, position: winit::dpi::PhysicalPosition::new(*x, *y) });
+			}
+			What::Ptr(fx, fy) if sent[i] != field => {
+				sent[i] = field;
+				let position = winit::dpi::PhysicalPosition::new(fx * f64::from(win.0), fy * f64::from(win.1));
+				out.push(WindowEvent::CursorMoved { device_id, position });
+			}
+			What::Wheel(n) if sent[i] == u64::MAX => {
+				sent[i] = field;
+				out.push(WindowEvent::MouseWheel { device_id, delta: winit::event::MouseScrollDelta::LineDelta(0.0, *n), phase: winit::event::TouchPhase::Moved });
 			}
 			What::Click(button) if sent[i] == u64::MAX => {
 				sent[i] = field;
@@ -346,6 +364,16 @@ mod tests {
 	fn a_pad_script_and_a_locked_feed_add_up() {
 		assert_eq!(merge_pad((0x0800, [0x80, 0x80, 0x80, 0x80]), false, (0x0040, [0x80, 0x80, 0xFF, 0x80])), (0x0840, [0x80, 0x80, 0xFF, 0x80]));
 		assert_eq!(merge_pad((0, [0x80, 0x80, 0x00, 0x80]), true, (0x10, [0x80, 0x80, 0xFF, 0x80])), (0x10, [0x80, 0x80, 0x00, 0x80]));
+	}
+
+	/// [b102 S2] Pointer entries: fractions of the window, `l` / `r` clicks, a wheel step.
+	#[test]
+	fn pointer_entries_become_window_events() {
+		let s = parse("5-6:ptr:0.5,0.25;7:click:l;8:click:r;9:wheel:-2;10:wheel:x;11:ptr:0.5");
+		assert_eq!(s.len(), 4);
+		assert!(matches!(s[0].2, What::Ptr(x, y) if x == 0.5 && y == 0.25) && s[0].0 == 5 && s[0].1 == 6);
+		assert!(matches!(s[1].2, What::Click(MouseButton::Left)) && matches!(s[2].2, What::Click(MouseButton::Right)));
+		assert!(matches!(s[3].2, What::Wheel(n) if n == -2.0));
 	}
 
 	#[test]

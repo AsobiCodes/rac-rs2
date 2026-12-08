@@ -39,38 +39,38 @@ pub const WING_TEXT: [u32; 3] = [0x10d6, 0xffc, 0xffd];
 /// The shop of this field (None: not the ship shop, or words that do not hold). Names come from the game's own text bank (`text`),
 /// the English ones are only the backstop.
 
-pub fn read(ram: &[u8], text: &dyn Fn(u32) -> Option<String>, desc: &dyn Fn(u32) -> Option<String>) -> Option<Shack> {
-	if rd(ram, crate::modern_screen::LEVEL) != SHACK_LEVEL || rd(ram, MODE) != VENDOR_MODE {
+pub fn read(ram: &[u8], text: &dyn Fn(u32) -> Option<String>, ram_name: &dyn Fn(u32) -> Option<String>, desc: &dyn Fn(u32) -> Option<String>) -> Option<Shack> {
+	if rd(ram, crate::disc_usa::va(crate::modern_screen::LEVEL)) != SHACK_LEVEL || rd(ram, crate::disc_usa::va(MODE)) != VENDOR_MODE {
 		return None;
 	}
 	// The table must be the Ship Shack's: Triple Boost (own bit 0x10, id 0x11) at row 0, 15 / 45 Raritanium at both ends of the parts.
-	if rd(ram, PARTS + 12) != 0x10 || rd(ram, PARTS + 16) != 0x11 || rd(ram, COSTS) != 15 || rd(ram, COSTS + 4 * 12) != 45 {
+	if rd(ram, crate::disc_usa::va(PARTS) + 12) != 0x10 || rd(ram, crate::disc_usa::va(PARTS) + 16) != 0x11 || rd(ram, crate::disc_usa::va(COSTS)) != 15 || rd(ram, crate::disc_usa::va(COSTS) + 4 * 12) != 45 {
 		return None;
 	}
-	let rows: Vec<(u32, u32)> = (0..ROWS as u32).map(|r| (rd(ram, PARTS + r * ROW_SIZE + 8), rd(ram, PARTS + r * ROW_SIZE + 12))).collect();
-	let mask = rd(ram, MASK) & 0xffff;
+	let rows: Vec<(u32, u32)> = (0..ROWS as u32).map(|r| (rd(ram, crate::disc_usa::va(PARTS) + r * ROW_SIZE + 8), rd(ram, crate::disc_usa::va(PARTS) + r * ROW_SIZE + 12))).collect();
+	let mask = rd(ram, crate::disc_usa::va(MASK)) & 0xffff;
 	let entries: Vec<Entry> = page::strip(&rows, mask)
 		.into_iter()
 		.map(|pick| match pick {
 			Pick::Part(r) => Entry {
 				pick,
-				name: text(rd(ram, PARTS + r as u32 * ROW_SIZE)).filter(|n| !n.is_empty()).unwrap_or_else(|| page::PART_NAMES[r].to_string()),
-				cost: rd(ram, COSTS + 4 * if r == 0 { 0 } else { r as u32 + 1 }),
-				desc: desc(rd(ram, PARTS + r as u32 * ROW_SIZE + 4)).unwrap_or_default(),
+				name: ram_name(rd(ram, crate::disc_usa::va(PARTS) + r as u32 * ROW_SIZE)).filter(|n| !n.is_empty()).unwrap_or_else(|| page::PART_NAMES[r].to_string()),
+				cost: rd(ram, crate::disc_usa::va(COSTS) + 4 * if r == 0 { 0 } else { r as u32 + 1 }),
+				desc: desc(rd(ram, crate::disc_usa::va(PARTS) + r as u32 * ROW_SIZE + 4)).unwrap_or_default(),
 			},
 			Pick::Wing(w) => Entry {
 				pick,
 				name: text(WING_TEXT[w]).filter(|n| !n.is_empty()).unwrap_or_else(|| page::WING_NAMES[w].to_string()),
-				cost: Some(rd(ram, COSTS + 4 * (13 + w as u32))).filter(|c| (1..1000).contains(c)).unwrap_or(page::WING_COST), // [b46 W5] U11: costs[13..15] = 5 5 5 [C 0434]
+				cost: Some(rd(ram, crate::disc_usa::va(COSTS) + 4 * (13 + w as u32))).filter(|c| (1..1000).contains(c)).unwrap_or(page::WING_COST), // [b46 W5] U11: costs[13..15] = 5 5 5 [C 0434]
 				desc: String::new(),
 			},
 		})
 		.collect();
-	let cur = rd(ram, CUR) as usize;
+	let cur = rd(ram, crate::disc_usa::va(CUR)) as usize;
 	if entries.is_empty() || cur >= entries.len() {
 		return None;
 	}
-	Some(Shack { entries, cur, stage: rd(ram, STAGE), rar: rd(ram, RARITANIUM), walk: None })
+	Some(Shack { entries, cur, stage: rd(ram, crate::disc_usa::va(STAGE)), rar: rd(ram, crate::disc_usa::va(RARITANIUM)), walk: None })
 }
 
 #[derive(Default)]
@@ -143,6 +143,13 @@ fn debug_asks() -> &'static [(u64, Ask)] {
 	})
 }
 
+/// [b73 P] The text of an id READ FROM RAM (the running disc's own id, no `tid`), up to `n` bytes.
+fn raw_n(ram: &[u8], t: &Texts, id: u32, n: usize) -> Option<String> {
+	let a = (0..t.n).map(|k| t.start + 16 * k).find(|&a| rd(ram, a + 4) == id)?;
+	let p = (rd(ram, a) & 0x1ff_ffff) as usize;
+	ram.get(p..(p + n).min(ram.len())).map(crate::modern_screen::decode)
+}
+
 fn texts(ram: &[u8], g: &mut Game) -> Option<Texts> {
 	if g.texts.is_some_and(|t| t.still(ram)) {
 		return g.texts;
@@ -187,7 +194,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let g = gg.get_or_insert_with(Game::default);
 	let on = READY.load(Ordering::Relaxed) && crate::modern_open::modern() && !rac_engine::ui::is_open();
 	let t = if on { texts(ram, g) } else { None };
-	let Some(shop) = on.then(|| read(ram, &|id| t.and_then(|t| t.get(ram, id)), &|id| t.and_then(|t| t.get_n(ram, id, 400)))).flatten() else {
+	let Some(shop) = on.then(|| read(ram, &|id| t.and_then(|t| t.get(ram, id)), &|id| t.and_then(|t| crate::modern_grid::ram_text(ram, &t, id)), &|id| t.and_then(|t| raw_n(ram, &t, id, 400)))).flatten() else {
 		*lock(&SHOP) = None;
 		*lock(&ASK) = None;
 		g.closed(b);
@@ -256,7 +263,7 @@ mod tests {
 
 	#[test]
 	fn reads_the_pal_shop() {
-		let s = read(&ram(), &|_| None, &|_| None).unwrap();
+		let s = read(&ram(), &|_| None, &|_| None, &|_| None).unwrap();
 		assert_eq!((s.entries.len(), s.cur, s.stage, s.rar), (8, 2, 0, 30));
 		let e = &s.entries[2];
 		assert_eq!((e.name.as_str(), e.cost), ("Torpedo Launcher", 10), "row 6 costs cost[7]");
@@ -274,7 +281,7 @@ mod tests {
 		};
 		let mut r = ram();
 		r[(PARTS + 6 * ROW_SIZE) as usize..][..4].copy_from_slice(&0xfecu32.to_le_bytes());
-		let s = read(&r, &t, &|_| None).unwrap();
+		let s = read(&r, &t, &t, &|_| None).unwrap();
 		assert_eq!(s.entries[2].name, "Lance-torpilles");
 		assert_eq!(s.entries[6].name, "Ailes");
 		assert_eq!(s.entries[7].name, "Heavy Ordnance Wings", "no text: the English backstop");
@@ -343,9 +350,9 @@ mod tests {
 	fn other_levels_and_modes_read_nothing() {
 		let mut r = ram();
 		r[crate::modern_screen::LEVEL as usize] = 2;
-		assert!(read(&r, &|_| None, &|_| None).is_none());
+		assert!(read(&r, &|_| None, &|_| None, &|_| None).is_none());
 		let mut r = ram();
 		r[MODE as usize] = 0;
-		assert!(read(&r, &|_| None, &|_| None).is_none());
+		assert!(read(&r, &|_| None, &|_| None, &|_| None).is_none());
 	}
 }

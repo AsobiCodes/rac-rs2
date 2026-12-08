@@ -114,7 +114,7 @@ impl Built {
 
 #[allow(clippy::too_many_arguments)]
 fn text(out: &mut Vec<Prim>, x: f32, y: f32, role: FontRole, px: f32, colour: Rgba, align: Align, max_w: f32, track: f32, s: &str) {
-	out.push(Prim::Text(TextRun { x, y, role, px, colour, align, max_w, track, text: s.to_string() }));
+	out.push(Prim::Text(TextRun { x, y, role, px, colour, align, max_w, track, text: if rac_engine::ui::skin::v2() { rac_engine::ui::inline::modern2(s) } else { s.to_string() } }));
 }
 
 fn rrect(out: &mut Vec<Prim>, rect: Rect, radius: f32, fill: Rgba, border: Option<(f32, Rgba)>) {
@@ -262,6 +262,9 @@ pub fn build(f: &Facts, m: &dyn TextMeasure) -> Option<Built> {
 		return None;
 	}
 	let sel = f.focus.unwrap_or(f.map.cur).min(n - 1);
+	if rac_engine::ui::skin::v2() {
+		return Some(v2::build(f, m, sel)); // Modern 2.0 (build 100): modern2_map.rs
+	}
 	let mut b = Built { sel, count: n, ..Built::default() };
 	if !f.art {
 		b.prims.push(Prim::Backdrop { blur_px: BLUR_PEEK, scrim: Rgba::rgba(4, 6, 12, 0.72) });
@@ -282,3 +285,9 @@ pub fn build(f: &Facts, m: &dyn TextMeasure) -> Option<Built> {
 	hints(&mut b, f, m);
 	Some(b)
 }
+
+#[path = "modern2_map.rs"]
+mod v2;
+#[cfg(test)]
+#[path = "modern2_map_tests.rs"]
+mod v2_tests;

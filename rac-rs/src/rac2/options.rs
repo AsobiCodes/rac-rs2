@@ -73,6 +73,8 @@ fn apply(o: &PcOptions, old: Option<&PcOptions>) {
 	crate::modern_rows_metal::init(o);
 	// Fire and Smoke (engine fire_option / smoke_option; rac2/modern_rows_fire.rs, host/ov_fire.rs): live from the file.
 	crate::modern_rows_fire::init(o);
+	crate::modern_rows_snow::init(o); // [PC] Snow & sand (rac2/modern_rows_snow.rs)
+	crate::modern_rows_detail::init(o); // [b104 BM-2] Surface detail (rac2/modern_rows_detail.rs)
 	// Underwater look (launcher key `underwater`, no menu row, as R&C1): rac2/under.rs feeds the camera flag.
 	rac_engine::viewer::under_choice::init(o);
 	// [b45 P2] Brightness / Contrast follow the file (engine picture_adjust); Resolution and Frame Generation are read once at the start
@@ -82,6 +84,7 @@ fn apply(o: &PcOptions, old: Option<&PcOptions>) {
 		rac_engine::viewer::picture_adjust::init(o);
 	}
 	if old.is_none() {
+		rac_engine::viewer::fgen_choice::guess_card_from_name(true); // [b57 G, rac-rs2#5] an RTX 20 / 30 offers FSR frame generation under DLSS from the first start
 		rac_engine::viewer::fgen_choice::init(o);
 		rac_engine::viewer::resolution::init(o);
 	}
@@ -162,8 +165,11 @@ pub fn set_dx12(wait: bool) -> Option<std::io::Result<()>> {
 
 /// A writer (wave 2's menu, the language watch): `f` changes a copy, which is saved and in force at once.
 pub fn change(f: impl FnOnce(&mut PcOptions)) -> std::io::Result<()> {
-	let cur = get();
 	let _g = LOAD.lock().unwrap_or_else(|e| e.into_inner());
+	// [b104 FR RV4-B1] The options in force are read under LOAD (read before it, a writer between the read and the lock was lost);
+	// not `get()`: it takes LOAD again.
+	let live = LIVE.read().unwrap_or_else(|e| e.into_inner()).as_ref().map(|l| l.opts.clone());
+	let cur = live.unwrap_or_else(|| install(pcopts::file(), None));
 	let mut o = (*cur).clone();
 	f(&mut o);
 	let path = LIVE.read().unwrap_or_else(|e| e.into_inner()).as_ref().map_or_else(pcopts::file, |l| l.path.clone());
@@ -229,7 +235,11 @@ pub(crate) fn verdict(o: &PcOptions) -> Graphics {
 		// default. R&C2's big water quads are sea draws of the water pass (waterfx/draws.rs `sea`: Oozla, Dobbo).
 		waves: o.waves.unwrap_or(true),
 		// [PC] Volumetric clouds: only from the file's `clouds=` key (taste per planet, rac2/planet_sky.rs), Classic by default.
-		clouds_q: o.clouds.map_or(0, |v| v.min(3)),
+		// [b88 C] `cloudlook=fair` = R&C1's one fair-weather look on the day planets (the pre-b88 picture); default = per planet.
+		clouds_q: {
+			crate::planet_sky::set_cloud_mode(o.extra_get(crate::planet_sky::KEY_LOOK));
+			o.clouds.map_or(0, |v| v.min(3))
+		},
 		..Graphics::CLASSIC
 	}
 }
@@ -285,6 +295,28 @@ pub fn cold_language() {
 	}
 }
 
+/// [b70 U2] After the disc is known (`crate::register`, before the game's first field): the USA disc has English only (its
+/// AUDIO.WAD / SCENE*.WAD hold one language [I from the file sizes, b70 handoff_U2.md]), so a remembered `lang=` (or COLD_LANG)
+/// is not used there and the console reports English; the file keeps the remembered language for the PAL disc. PAL: nothing.
+pub fn disc_language() {
+	if !crate::disc_usa::usa() {
+		return;
+	}
+	ee_oracle::cold::set_language(Lang::En.osd());
+	if get().lang.is_some_and(|l| l != Lang::En) {
+		eprintln!("rac2: PC options: the USA disc has English only: the remembered language is not used");
+	}
+}
+
+/// [b72 V] The language of the PC words (menus, controls page): English on the USA disc (its texts are English only), else `lang=`.
+pub fn ui_lang() -> Option<Lang> {
+	ui_lang_for(crate::disc_usa::usa(), get().lang)
+}
+
+fn ui_lang_for(usa: bool, file: Option<Lang>) -> Option<Lang> {
+	if usa { Some(Lang::En) } else { file }
+}
+
 /// The word as last seen by `watch_language` (u32::MAX: nothing seen yet).
 static SEEN_WORD: Mutex<u32> = Mutex::new(u32::MAX);
 
@@ -297,6 +329,9 @@ pub const LANG_WATCH_FROM: u64 = 4;
 /// first look (the player picked a language on the title's Options page, FUN_002d6730 case 9) is remembered in the file as
 /// `lang=`, so the next cold boot starts in it (parity row 57).
 pub fn watch_language(word: u32, field: u64) {
+	if crate::disc_usa::usa() {
+		return; // [b72 V] English only: nothing to remember
+	}
 	let prev = std::mem::replace(&mut *SEEN_WORD.lock().unwrap_or_else(|e| e.into_inner()), word);
 	if prev == u32::MAX {
 		eprintln!("rac2: language word {word} at field {field} (first look)");

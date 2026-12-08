@@ -57,7 +57,7 @@ fn rdf(ram: &[u8], a: u32) -> Option<f32> {
 /// 3..60 at -0x1c0; the last candidate wins).
 fn basis(ram: &[u8]) -> Option<u32> {
 	let unit = |p: u32| (0..3).all(|r| (0..3).map(|k| rdf(ram, p + r * 16 + k * 4)).collect::<Option<Vec<f32>>>().is_some_and(|v| (v.iter().map(|x| x * x).sum::<f32>().sqrt() - 1.0).abs() < 0.02));
-	(0x1a0000u32..0x200000).step_by(16).filter(|&p| p >= 0x1c0 && rd(ram, p + 0x3c) == Some(0x4480_0000) && rdf(ram, p - 0x80) == Some(256.0) && rdf(ram, p - 0x7c) == Some(224.0) && unit(p) && rdf(ram, p - 0x1c0).is_some_and(|s| (3.0..60.0).contains(&s))).last()
+	(0x1a0000u32..0x200000).step_by(16).filter(|&p| p >= 0x1c0 && rd(ram, p + 0x3c) == Some(0x4480_0000) && rdf(ram, p - 0x80) == Some(256.0) && crate::addrs::half_y(rdf(ram, p - 0x7c)) && unit(p) && rdf(ram, p - 0x1c0).is_some_and(|s| (3.0..60.0).contains(&s))).last()
 }
 
 /// The flight's moby table word near `basis` (the window `Addrs::find` scans): the table shape of `Addrs::find`, a parked Ratchet

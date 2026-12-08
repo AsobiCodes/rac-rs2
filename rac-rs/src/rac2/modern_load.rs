@@ -114,10 +114,13 @@ pub enum Mode {
 
 /// The page kind of a slot page's record word +0xf0.
 pub fn mode_of(kind: u32) -> Option<Mode> {
-	match kind {
-		LOAD_KIND => Some(Mode::Load),
-		SAVE_KIND => Some(Mode::Save),
-		_ => None,
+	// [b70 U2] the words are addresses of the disc that runs (a match pattern cannot go through `va`)
+	if kind == crate::disc_usa::va(LOAD_KIND) {
+		Some(Mode::Load)
+	} else if kind == crate::disc_usa::va(SAVE_KIND) {
+		Some(Mode::Save)
+	} else {
+		None
 	}
 }
 
@@ -205,7 +208,7 @@ pub fn pic_shown(switching: bool, widget: Option<(u32, u32)>) -> bool {
 
 /// The page record's level-picture widget (`PIC_TABLE`): its state and hide words; None = the page has none.
 fn pic_widget(ram: &[u8], page: u32) -> Option<(u32, u32)> {
-	let w = WIDGETS.step_by(4).map(|o| rd(ram, page + o)).find(|&x| (0x10_0000..0x200_0000).contains(&x) && rd(ram, x + 0x30) == PIC_TABLE)?;
+	let w = WIDGETS.step_by(4).map(|o| rd(ram, page + o)).find(|&x| (0x10_0000..0x200_0000).contains(&x) && rd(ram, x + 0x30) == crate::disc_usa::va(PIC_TABLE))?;
 	Some((rd(ram, w + PIC_STATE), rd(ram, w + PIC_HIDE)))
 }
 
@@ -245,7 +248,10 @@ pub fn split_lines(bytes: &[u8]) -> Vec<String> {
 }
 
 /// The raw bytes of text `id` (`Texts::get` without the decoding, which drops the 0x01 line breaks).
+/// [b71 M3] `id` is a PAL id, looked up as `tid(id)` like `Texts::get_n` (the USA card box and the Save / Load pages' "Saving Data"
+/// / "Loading Data" message found no record: the classic box, an empty message over the dimmed page). PAL: unchanged.
 pub(crate) fn text_bytes<'a>(ram: &'a [u8], t: &Texts, id: u32, n: usize) -> Option<&'a [u8]> {
+	let id = scr::tid(id);
 	let a = (0..t.n).map(|k| t.start + 16 * k).find(|&a| rd(ram, a + 4) == id)?;
 	let p = (rd(ram, a) & 0x1ff_ffff) as usize;
 	ram.get(p..(p + n).min(ram.len()))
@@ -273,7 +279,7 @@ fn rd16(ram: &[u8], a: u32) -> u16 {
 
 /// Slot `i` of retail's table; None = empty (level word -1).
 pub fn raw(ram: &[u8], i: usize) -> Option<Raw> {
-	let a = SLOTS + SLOT_SIZE * i as u32;
+	let a = crate::disc_usa::va(SLOTS) + SLOT_SIZE * i as u32;
 	let level = rd(ram, a);
 	if level == u32::MAX {
 		return None;
@@ -523,7 +529,7 @@ fn slot(ram: &[u8], t: &Texts, r: Raw) -> Slot {
 		_ => name,
 	};
 	let site = (r.level <= 24).then(|| t.get(ram, ID_SITE0 + r.level)).flatten().unwrap_or_default();
-	Slot { planet, site, bolts: bolts_text_for(r.bolts, ram.get(scr::LANG_WORD as usize).copied().unwrap_or(0)), time: clock(r.time), date: date(r.date) }
+	Slot { planet, site, bolts: bolts_text_for(r.bolts, ram.get(crate::disc_usa::va(scr::LANG_WORD) as usize).copied().unwrap_or(0)), time: clock(r.time), date: date(r.date) }
 }
 
 /// The facts of this field: Some(Some) = a modern slot page up, Some(None) = keep the last facts (`See::Hold`, or the switch field
@@ -537,7 +543,7 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Option<Facts>> {
 		Some(s) => *g.last_g.insert(s.g),
 		None => g.last_g.take()?,
 	};
-	let title = gw == scr::TITLE_STATE;
+	let title = gw == scr::title_state_addr(ram); // [b71 M3] the USA copy after Quit Game keeps the title G 0x4000 lower
 	let cur_page = rd(ram, gw + 0x14);
 	let at = match see(rd(ram, gw), cur_page, rd(ram, gw + NEXT_PAGE)) {
 		See::Page(p) => p,
@@ -568,7 +574,7 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Option<Facts>> {
 		return None;
 	}
 	let t = texts(ram, g)?;
-	let msg = (rd(ram, gw + MSG_ON) != 0).then(|| rd(ram, gw + MSG_TEXT));
+	let msg = (rd(ram, gw + MSG_ON) != 0).then(|| scr::untid(rd(ram, gw + MSG_TEXT))).flatten(); // [b71 M] USA 0x2c92 / 0x2c93 = PAL 0xc0d / 0xc0e
 	let ask = ask_of(box_kind, msg).map(|(id, yes_no)| {
 		let lines = id.and_then(|id| text_bytes(ram, &t, id, 400)).map(split_lines).unwrap_or_default();
 		Question { lines, yes_no }
@@ -579,9 +585,9 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Option<Facts>> {
 	let no_save = (title && mode == Mode::Save).then(|| t.get(ram, ID_NO_SAVE).map(plain)).flatten();
 	let ids: &[u32] = if title { &scr::TITLE_IDS } else { &scr::PAUSE_IDS };
 	let rows = ids.iter().map(|&id| t.get(ram, id).unwrap_or_default()).collect();
-	let site = if title { String::new() } else { scr::site_id(rd(ram, scr::LEVEL)).and_then(|id| t.get(ram, id)).unwrap_or_default() };
+	let site = if title { String::new() } else { scr::site_id(rd(ram, crate::disc_usa::va(scr::LEVEL))).and_then(|id| t.get(ram, id)).unwrap_or_default() };
 	let pic = pic_shown(rd(ram, gw) == SWITCHING, pic_widget(ram, page));
-	Some(Some(Facts { mode, title, cur, caption, slots, empty, no_save, rows, site, bolts: rd(ram, scr::BOLTS) as i32, ask, pic, fade: 0.0 }))
+	Some(Some(Facts { mode, title, cur, caption, slots, empty, no_save, rows, site, bolts: rd(ram, crate::disc_usa::va(scr::BOLTS)) as i32, ask, pic, fade: 0.0 }))
 }
 
 /// A field without a slot page to read (`read` gave Some(None)): whether the last facts stay drawn. The title's close after a load
@@ -591,11 +597,11 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Option<Facts>> {
 fn keep(ram: &[u8], g: &mut Game) -> bool {
 	let mut facts = lock(&FACTS);
 	let Some(f) = facts.as_mut() else { return false };
-	if g.closed && f.mode == Mode::Load && g.change_at.is_none() && rd(ram, LEVEL_CHANGE) != 0 {
+	if g.closed && f.mode == Mode::Load && g.change_at.is_none() && rd(ram, crate::disc_usa::va(LEVEL_CHANGE)) != 0 {
 		g.change_at = Some(g.held);
 	}
 	let fade = match (g.closed, f.title, f.mode) {
-		(true, true, Mode::Load) => load_exit(g.held, g.change_at, rd16(ram, LOAD_SCREEN)),
+		(true, true, Mode::Load) => load_exit(g.held, g.change_at, rd16(ram, crate::disc_usa::va(LOAD_SCREEN))),
 		// The pause's close: only after a load (`pause_exit`); otherwise nothing kept, as before.
 		(true, false, Mode::Load) => pause_exit(f.ask.as_ref().is_some_and(|q| !q.yes_no), g.held, g.change_at).then_some(0.0),
 		(true, false, Mode::Save) => None,

@@ -507,3 +507,86 @@ fn load_bank_iop_registers_its_own_kind_and_the_kind_survives_a_snapshot() {
     let back = t.inner.as_ref().unwrap();
     assert_eq!(back.banks.kind(h), Some(BankKind::Iop));
 }
+
+/// A state / quick save that carries the all-zero R250 table gets the disc module's table on the first command (both R&C2
+/// discs, each skipped without its file); a real table is never replaced; the disc is asked once.
+#[test]
+fn zero_table_is_reseeded_from_the_disc_on_the_first_command() {
+    for p in [
+        "E:/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso",
+        "DEVTREE/rac2/usa/disc/Ratchet & Clank - Going Commando (USA) (v2.00).iso",
+    ] {
+        let Ok(f) = std::fs::File::open(p) else {
+            eprintln!("skip: no disc {p}");
+            continue;
+        };
+        let mut iso = Some(f);
+        // a loaded quick save: zero table, index 5 (draws were made with it)
+        let mut i = Inner::blank(Rng250::from_state([0; LEN], 5).unwrap());
+        i.command(0, 9999, &[0; 7], &mut iso);
+        let (t, ix) = i.drv.core.rng.state();
+        assert!(t.iter().any(|&v| v != 0) && ix == 0, "{p}: reseeded");
+        assert_eq!([(); 6].map(|_| i.drv.core.rng.next()), [1173, 53403, 52352, 35341, 27497, 54011]);
+        // a table that is not zero stays
+        let mut j = Inner::blank(Rng250::from_state([9; LEN], 2).unwrap());
+        j.command(0, 9999, &[0; 7], &mut iso);
+        assert_eq!(j.drv.core.rng.state(), (&[9; LEN], 2));
+        // asked once: a second zero table is not reseeded by the same driver
+        i.drv.core.rng = Rng250::from_state([0; LEN], 0).unwrap();
+        i.command(1, 9999, &[0; 7], &mut iso);
+        assert!(i.drv.core.rng.state().0.iter().all(|&v| v == 0));
+    }
+}
+
+/// An R&C2 PCSX2 state's IOP image holds the live module: `rng_from_iop` takes its table (R&C1 offsets do not fit it).
+#[test]
+fn rc2_state_adopts_the_live_table() {
+    let cos: Vec<u8> = (0..64).flat_map(|i| (((0x7fff as f64) * (2.0 * std::f64::consts::PI * i as f64 / 2048.0).cos()) as i16).to_le_bytes()).collect();
+    let mut iop = vec![0u8; 0x3000];
+    iop[0x100..0x100 + cos.len()].copy_from_slice(&cos);
+    let t = 0x100 + 0x11f4;
+    iop[t - 4..t].copy_from_slice(&42u32.to_le_bytes());
+    for k in 0..LEN {
+        iop[t + 2 * k..t + 2 * k + 2].copy_from_slice(&(k as u16 * 3 + 1).to_le_bytes());
+    }
+    let r = rng_from_iop(&iop).expect("live R&C2 table");
+    assert_eq!(r.state().1, 42);
+    assert_eq!(r.state().0[10], 31);
+}
+
+/// RV7b-F2: the helper-thread payload read returns the synchronous read's bytes while the game thread keeps using its own
+/// handle, and declines (None) a payload that runs past the image end, where the synchronous read fails too.
+#[test]
+fn spawn_vag_payload_matches_read_vag_payload() {
+    let mk = |name: &str, declared: usize, real: usize| {
+        let p = std::env::temp_dir().join(format!("fsnd_{}_{name}.iso", std::process::id()));
+        let mut img = vec![0xaau8; SECTOR];
+        let mut h = vec![0u8; 0x30];
+        h[..4].copy_from_slice(b"VAGp");
+        h[0xc..0x10].copy_from_slice(&(declared as u32).to_be_bytes());
+        h[0x10..0x14].copy_from_slice(&48000u32.to_be_bytes());
+        img.extend(h);
+        img.extend((0..real).map(|k| (k * 7 + k / 251) as u8));
+        std::fs::write(&p, img).unwrap();
+        p
+    };
+    let n = 3 * SECTOR + 100;
+    let good = mk("good", n, n);
+    let mut iso = Some(std::fs::File::open(&good).unwrap());
+    let (i1, d1) = read_vag_payload(&mut iso, 1, 0).expect("sync read");
+    let (i2, job) = spawn_vag_payload(&mut iso, 1, 0).expect("helper read");
+    for _ in 0..200 {
+        let f = iso.as_mut().unwrap();
+        let mut b = [0u8; 4];
+        f.seek(SeekFrom::Start(16)).unwrap();
+        f.read_exact(&mut b).unwrap();
+        assert_eq!(b, [0xaa; 4], "the game thread's position is its own");
+    }
+    assert_eq!((i1.rate, i1.data_bytes), (i2.rate, i2.data_bytes));
+    assert!(job.join().unwrap().expect("bytes") == d1);
+    let short = mk("short", n, n - 1);
+    let mut iso2 = Some(std::fs::File::open(&short).unwrap());
+    assert!(read_vag_payload(&mut iso2, 1, 0).is_none() && spawn_vag_payload(&mut iso2, 1, 0).is_none());
+    drop((iso, iso2));
+    let _ = (std::fs::remove_file(good), std::fs::remove_file(short));
+}

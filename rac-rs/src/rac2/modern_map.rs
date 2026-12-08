@@ -89,8 +89,8 @@ pub fn english(level: u32) -> Option<(&'static str, &'static str)> {
 
 /// The map of this field (None: no map page is current, or words that do not hold). `name` = the text of an id.
 pub fn read(ram: &[u8], name: &dyn Fn(u32) -> Option<String>) -> Option<Map> {
-	let here = rd(ram, LEVEL);
-	if rd(ram, if here == 1 { MODE_L1 } else { MODE }) != MAP_MODE {
+	let here = rd(ram, crate::disc_usa::va(LEVEL));
+	if rd(ram, if here == 1 { crate::disc_usa::va(MODE_L1) } else { crate::disc_usa::va(MODE) }) != MAP_MODE {
 		return None;
 	}
 	let s = crate::modern_open::snap_now(ram)?;
@@ -104,7 +104,7 @@ pub fn read(ram: &[u8], name: &dyn Fn(u32) -> Option<String>) -> Option<Map> {
 pub fn read_with(ram: &[u8], page: u32, here: u32, name: &dyn Fn(u32) -> Option<String>) -> Option<Map> {
 	let mut levels = Vec::new();
 	for k in 0..MAX_ENTRIES as u32 {
-		let l = rd(ram, ORDER + 4 * k);
+		let l = rd(ram, crate::disc_usa::va(ORDER) + 4 * k);
 		if l == 0 || l >= 64 {
 			break;
 		}

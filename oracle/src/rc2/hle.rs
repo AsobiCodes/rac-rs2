@@ -68,8 +68,8 @@ impl Cpu {
     #[inline]
     pub fn snd_cd_finish(&mut self) {
         if std::mem::take(&mut self.snd_cd_pending) {
-            self.mem.wr32(super::SND_CD_BUSY, 0);
-            self.mem.wr32(super::SND_CD_BUSY + 0x10, 0);
+            self.mem.wr32(super::cd().snd_cd_busy, 0);
+            self.mem.wr32(super::cd().snd_cd_busy + 0x10, 0);
         }
     }
 
@@ -103,22 +103,22 @@ impl Cpu {
         } // [PC] ld lane: real clock for R&C2 saves
         // libcdvd N-command client, fno 1 = sceCdRead {lba, sectors, buf, mode..}: the read completes at once and the
         // end callback's effects are applied (result = command, busy flag and command cleared), as R&C1's hle.rs did.
-        if client == CD_NCMD_CLIENT && fno == 1 {
+        if client == cd().ncmd_client && fno == 1 {
             let (lba, n, buf) = (self.mem.rd32(send), self.mem.rd32(send + 4), self.mem.rd32(send + 8));
-            if std::env::var("ORACLE_RPC").is_ok() || std::env::var("RAC2_CDLOG").is_ok() {
+            if env_on!("ORACLE_RPC") || env_on!("RAC2_CDLOG") {
                 eprintln!("sceCdRead lba {lba:#x} sectors {n} buf {buf:#x} ra {:08x} icount {}", self.g(31) as u32, self.icount);
             }
             if !self.iso_read(lba, n, buf & 0x01ff_ffff) {
                 self.stop = Some(format!("sceCdRead lba {lba:#x} sectors {n}: outside the disc image (ORACLE_ISO)"));
                 return;
             }
-            let cmd = self.mem.rd32(CD_CMD);
-            self.mem.wr32(CD_RESULT, cmd);
-            self.mem.wr32(CD_BUSY, 0);
-            self.mem.wr32(CD_CMD, 0);
+            let cmd = self.mem.rd32(cd().cmd);
+            self.mem.wr32(cd().result, cmd);
+            self.mem.wr32(cd().busy, 0);
+            self.mem.wr32(cd().cmd, 0);
             return;
         }
-        if client == CD_NCMD_CLIENT && fno == 14 {
+        if client == cd().ncmd_client && fno == 14 {
             self.mem.wr32(recv, 0x14);
             return;
         }
@@ -136,11 +136,17 @@ impl Cpu {
         }
         if sid == IOP_CACHE_SID && fno == 1 {
             let (src, n) = (self.mem.rd32(send) as usize & 0x1f_ffff, rsize as usize);
-            if src + n > self.iop.len() {
-                self.iop.resize((src + n).max(2 << 20), 0);
+            // RV7-B4: `rsize` is a guest value; a corrupt one (bad state, mod write) grew this to gigabytes. IOP RAM is
+            // 2 MB: bytes past it read 0 (as the zero-filled growth gave), and a read longer than all of it is cut there.
+            if self.iop.len() < 2 << 20 {
+                self.iop.resize(2 << 20, 0);
             }
-            for k in 0..n {
-                self.mem.wr8(recv.wrapping_add(k as u32), self.iop[src + k]);
+            if src + n > 2 << 20 {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| eprintln!("[rc2] IOP cache read {src:#x} + {n:#x} runs past the 2 MB IOP RAM"));
+            }
+            for k in 0..n.min(2 << 20) {
+                self.mem.wr8(recv.wrapping_add(k as u32), self.iop.get(src + k).copied().unwrap_or(0));
             }
             return;
         }
@@ -154,7 +160,7 @@ impl Cpu {
             let inner = self.snd.ensure(&self.iop, &self.mem.ram, true, 0);
             inner.advance_to(inner.vb);
             let h = inner.load_bank(fno, arg, &self.mem.ram, &mut self.iso);
-            if std::env::var("ORACLE_SNDTRACE").is_ok() {
+            if env_on!("ORACLE_SNDTRACE") {
                 eprintln!("sndtrace vb {} bank load fno {fno:#x} arg {arg:#x} -> {h:#x}{}", inner.vb, inner.notes.last().map_or(String::new(), |n| format!(" ({n})")));
             }
             for k in 0..rsize / 4 {
@@ -172,7 +178,7 @@ impl Cpu {
             let inner = self.snd.ensure(&self.iop, &self.mem.ram, true, 0);
             inner.advance_to(inner.vb);
             let h = inner.load_bank_iop(arg, &self.iop);
-            if std::env::var("ORACLE_SNDTRACE").is_ok() {
+            if env_on!("ORACLE_SNDTRACE") {
                 let sig = inner.banks.get(h).map_or(String::new(), |b| {
                     let s = b.signature;
                     format!(" [SBlk id {:#x} sounds {} grains {} vags {} data {:#x} head {:02x?}]", s.id, s.sounds, s.grains, s.vags, b.data.len(), &b.data[..b.data.len().min(8)])
@@ -224,7 +230,7 @@ impl Cpu {
                     _ => inner.command(now, fno as i16, &d, &mut self.iso).unwrap_or(u32::MAX),
                 }
             };
-            if std::env::var("ORACLE_SNDTRACE").is_ok() {
+            if env_on!("ORACLE_SNDTRACE") {
                 eprintln!("sndtrace vb {} direct cid {fno} {:08x} {:08x} {:08x} -> {res:08x}", self.snd.clock().unwrap_or(0), d[0], d[1], d[2]);
             }
             if recv != 0 && n >= 2 {
@@ -252,9 +258,9 @@ impl Cpu {
                 let d = words(self, p + 4, 7);
                 let res = if cid == 56 {
                     let (lba, sectors, buf) = (d[0], d[1], d[2]);
-                    if std::env::var("RAC2_CDLOG").is_ok() {
+                    if env_on!("RAC2_CDLOG") {
                         eprintln!("stream read lba {lba:#x} sectors {sectors} buf {buf:#x} icount {}", self.icount);
-                        if std::env::var("RAC2_CDSTACK").is_ok() {
+                        if env_on!("RAC2_CDSTACK") {
                             let sp = self.g(29) as u32;
                             let words: Vec<String> = (0..96u32)
                                 .map(|i| self.mem.rd32(sp + i * 4))
@@ -278,7 +284,7 @@ impl Cpu {
                     let now = inner.vb;
                     inner.command(now, cid, &d, &mut self.iso).unwrap_or(u32::MAX)
                 };
-                if std::env::var("ORACLE_SNDTRACE").is_ok() {
+                if env_on!("ORACLE_SNDTRACE") {
                     eprintln!("sndtrace vb {} cid {cid} {:08x} {:08x} {:08x} {:08x} {:08x} -> {res:08x}", self.snd.clock().unwrap_or(0), d[0], d[1], d[2], d[3], d[4]);
                 }
                 self.mem.wr32(recv + 4 + 4 * k, res);

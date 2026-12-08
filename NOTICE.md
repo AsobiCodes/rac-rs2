@@ -59,11 +59,11 @@ psx-spx (Martin Korth / nocash) documents the SPU ADPCM and Gaussian interpolati
 
 rac-rs uses crates from crates.io, including wgpu, winit, cpal, rayon, bytemuck, pollster and xxhash-rust, under the MIT, Apache-2.0, Zlib, BSD, ISC and BSL-1.0 licences. Cargo downloads them at build time. Their licence texts ship with each crate.
 
-## OmniLoader mod loader (bundled/omniloader.dll) and Arsenal Mastery
+## OmniLoader mod loader (bundled/omniloader.dll) and the bundled mods
 
-bundled/omniloader.dll is OmniLoader, this project's own mod loader (MIT OR Apache-2.0), written from the MIT-licensed OpenRAC SDK documentation. Built into it: the Luau script engine (MIT; Roblox Corporation and Lua.org, PUC-Rio) through the mlua crate (MIT), and serde / serde_json (MIT OR Apache-2.0). bundled/mods/arsenal-mastery is a mod of this project with its own LICENSE file.
+bundled/omniloader.dll (Windows; no Linux loader ships with this game) is OmniLoader, this project's own mod loader (MIT OR Apache-2.0), written from the MIT-licensed OpenRAC SDK documentation. Built into it: the Luau script engine (MIT; Roblox Corporation and Lua.org, PUC-Rio) through the mlua crate (MIT), and serde / serde_json (MIT OR Apache-2.0). bundled/mods/arsenal-mastery (Arsenal Mastery) and bundled/mods/arsenal-mastery-2016 (Arsenal Mastery 2016) are mods of this project (MIT licence, the LICENSE file is in each folder). The pictures of Arsenal Mastery 2016 are original art made for this project; it uses no art of the 2016 film or game.
 
-OmniLoader's mod format (the `omni-mod.json` manifest, which also accepts OpenRAC's `openrac-mod.json`), its Luau API and its sandbox rules follow the OpenRAC SDK 1.3 (https://github.com/OpenRAC/OpenRAC), written from its public documentation and data. No code of OpenRAC's GPL-3.0 game port was read or copied. The OpenRAC SDK licence, copied unchanged:
+OmniLoader's mod format (the `omni-mod.json` manifest, which also accepts OpenRAC's `openrac-mod.json`), its Luau API and its sandbox rules follow the OpenRAC SDK 1.42 (https://github.com/OpenRAC/OpenRAC), written from its public documentation and data. No code of OpenRAC's GPL-3.0 game port was read or copied. The OpenRAC SDK licence, copied unchanged:
 
 ```
 MIT License

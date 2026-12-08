@@ -51,7 +51,7 @@ pub fn decode(ram: &[u8], a: usize, level: u32) -> Option<Words> {
 	if q >> 26 != 0x2b || (q >> 21) & 31 != 28 {
 		return None;
 	}
-	let qty = GP.wrapping_add(q as u16 as i16 as i32 as u32);
+	let qty = crate::disc_usa::va(GP).wrapping_add(q as u16 as i16 as i32 as u32);
 	let w = Words { level, cur: base + 0x80, stage: base + 0x84, qty, rows: base + 0x140, table };
 	let inside = |x: u32| (x as usize) < ram.len() && x >= 0x10_0000;
 	(inside(w.cur) && inside(w.rows) && inside(w.qty) && inside(w.table)).then_some(w)

@@ -157,7 +157,8 @@ fn log_screen_reads(key: u32, words: &[u64], scr: &[bool]) {
 /// RAC2_CRTCLOG: a RAM class still waiting for a texture from texreq (once per class and TEX0; the level file's class draws meanwhile).
 fn log_waiting(key: u32, t: u64) {
 	static SEEN: std::sync::Mutex<Option<std::collections::HashSet<(u32, u64)>>> = std::sync::Mutex::new(None);
-	if std::env::var_os("RAC2_CRTCLOG").is_some() && SEEN.lock().is_ok_and(|mut s| s.get_or_insert_with(Default::default).insert((key, t))) {
+	static ENV_CRTCLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+	if *ENV_CRTCLOG.get_or_init(|| std::env::var_os("RAC2_CRTCLOG").is_some()) && SEEN.lock().is_ok_and(|mut s| s.get_or_insert_with(Default::default).insert((key, t))) {
 		eprintln!("ram class {key:#x} waits for TEX0 {t:016x} (screen spot {}, uploaded lately {:?})", screen_spot(t), crate::gsfull::texreq::uploaded_lately(t));
 	}
 }
@@ -252,7 +253,8 @@ fn ram_chain(tk: u32, t0: u64, l0: &Texture) {
 		let level = |n: usize, m: &Texture| Texture { w: m.w, h: m.h, rgba: if screen(n as u32 + 1) { vec![[0; 4]; m.rgba.len()] } else { m.rgba.clone() } };
 		std::iter::once(Texture { w: l0.w, h: l0.h, rgba: l0.rgba.clone() }).chain(c.iter().take(3).enumerate().map(|(n, m)| level(n, m))).collect()
 	});
-	if std::env::var_os("RAC2_TEXLOG").is_some() {
+	static ENV_TEXLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+	if *ENV_TEXLOG.get_or_init(|| std::env::var_os("RAC2_TEXLOG").is_some()) {
 		eprintln!("rac2: mip chain key {tk:#x} TEX0 {t0:016x}: {:?} levels, K code {}", chain.as_ref().map(|c: &Vec<Texture>| c.len()), k_code(t0));
 	}
 	rac_engine::viewer::gpu::register_runtime_chain(tk, chain);
@@ -387,7 +389,8 @@ impl Classes {
 			self.meshes.insert(id, c.mesh.clone());
 			self.decoded.insert(id, Arc::new(c));
 			self.ram_built.insert(*key, ptr);
-			if std::env::var_os("RAC2_CRTCLOG").is_some() {
+			static ENV_CRTCLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+			if *ENV_CRTCLOG.get_or_init(|| std::env::var_os("RAC2_CRTCLOG").is_some()) {
 				eprintln!("ram class {key:#x} built: {} faces ({} screen-spot TEX0s dropped)", self.meshes[key].faces.len(), scr.iter().filter(|&&s| s).count());
 				for &t in &rc.1 {
 					eprintln!("  TEX0 {t:016x} screen spot {} uploaded lately {:?}", screen_spot(t), crate::gsfull::texreq::uploaded_lately(t));
@@ -423,7 +426,8 @@ impl Classes {
 		if SCREEN_FROM_PICTURE {
 			changed.extend(self.refresh_screen_textures());
 		}
-		if std::env::var_os("RAC2_TEXLOG").is_some() {
+		static ENV_TEXLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); // [b104 FR RV5-F1] read once
+		if *ENV_TEXLOG.get_or_init(|| std::env::var_os("RAC2_TEXLOG").is_some()) {
 			static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 			if CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 1000 == 0 {
 				eprintln!("rac2: texture store: {} GS keys, {} textures, {} prop slots, {} changed now", self.ram_tex.len(), self.tex.len(), self.slots.len(), changed.len());
@@ -688,7 +692,21 @@ fn placed(m: &Moby, c: &MobyClass, id: u32) -> Prop {
 	}
 	let rot = rac_engine::viewer::euler_from_rows(r0, r1, r2);
 	let scale = if c.scale != 0.0 { m.scale / c.scale } else { 1.0 };
-	Prop { class_id: id, pos: m.pos, rot, mirror, order: 0, shown: true, retail_drawn: false, cast: false, anim: rac_formats::anim::PropAnim::new(0), scale, tint: None, light: Some(m.light), index: None, sched: Sched::default(), kind: Kind::Scenery }
+	Prop { class_id: id, pos: m.pos, rot, mirror, order: 0, shown: true, retail_drawn: false, cast: false, anim: rac_formats::anim::PropAnim::new(0), scale, tint: None, light: Some(m.light), index: None, sched: Sched::default(), kind: look(m) }
+}
+
+/// [b70 X] The moby's draw alpha (+0x23) and additive flag (+0x34 & 0x200) as the engine's retail prop kind (R&C1's props_sync.rs
+/// `set_retail_draw` / `set_retail_additive`): a see-through moby (the explosion domes) goes through the blended moby passes, an
+/// additive one through moby_add.rs. The colour override stays R&C2's own (`class_tint`), so `ovr` is None.
+/// [b71 K] A solid moby (+0x23 == 0x80, not additive) stays `Kind::Scenery` as before build 70: every engine reader of the kind for
+/// R&C2 (`moby_alpha`, `is_additive`, `retail_drawn` in tail_order) gives the same answer for it, and `is_retail` / `retail_tint`
+/// are read by R&C1's host only, so Retail buys an opaque moby nothing. See-through, over-bright (> 0x80) and additive ones keep
+/// the b70 path.
+fn look(m: &Moby) -> Kind {
+	if m.alpha == 0x80 && !m.additive {
+		return Kind::Scenery;
+	}
+	Kind::Retail { alpha: m.alpha, ovr: None, add: m.additive }
 }
 
 #[cfg(test)]
@@ -858,7 +876,21 @@ mod tests {
 	}
 
 	fn moby(key: u32, mask: u16, addr: u32) -> Moby {
-		Moby { key, addr, pos: [0.0; 3], rows: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], scale: 1.0, mask, pose: None, light: ([0; 3], 0), tint: None, late: false, cut: None }
+		Moby { key, addr, pos: [0.0; 3], rows: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], scale: 1.0, mask, pose: None, light: ([0; 3], 0), tint: None, alpha: 0x80, additive: false, late: false, cut: None }
+	}
+
+	/// [b70 X] A moby's draw alpha and additive flag reach the engine prop (the Todano explosion dome 0x70: +0x23 0x30, flags 0x40), a
+	/// solid moby stays 0x80 and not additive.
+	#[test]
+	fn placed_keeps_the_draw_alpha_and_the_additive_flag() {
+		let c = class(1);
+		let p = placed(&moby(1, 0, 1), &c, 7);
+		assert_eq!((p.moby_alpha(), p.is_additive()), (0x80, false));
+		assert!(matches!(p.kind, Kind::Scenery), "[b71 K] a solid moby stays Scenery");
+		let p = placed(&Moby { alpha: 0x30, ..moby(1, 0, 1) }, &c, 7);
+		assert_eq!((p.moby_alpha(), p.is_additive()), (0x30, false));
+		let p = placed(&Moby { additive: true, ..moby(1, 0, 1) }, &c, 7);
+		assert_eq!((p.moby_alpha(), p.is_additive()), (0x80, true));
 	}
 
 	/// The slots of a scene: a moby takes one slot per class it draws, in the pool of that class; frame() shows each of them with its

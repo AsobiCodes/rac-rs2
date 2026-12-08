@@ -95,7 +95,9 @@ fn blend(a: &Scene, b: &Scene, t: f32, dec: (&mut Cache, &mut Cache)) -> Scene {
 	mobies.extend(older.into_iter().cloned());
 	// [b45 P7] The shadow records blend by caster moby (smooth_shadows.rs; R&C1 interp.rs): they no longer step at the game's rate.
 	let shadows = crate::smooth_shadows::blend(&a.shadows, &a.shadow_owners, &b.shadows, &b.shadow_owners, t);
-	Scene { view, mobies, shadows, ..b.clone() }
+	// [b60 T R1] The ties the game moves (tie_move.rs) follow the blend too, instead of stepping once per field.
+	let tie_mats = crate::tie_move::blend(&a.tie_mats, &b.tie_mats, t);
+	Scene { view, mobies, shadows, tie_mats, ..b.clone() }
 }
 
 fn view(a: &View, b: &View, t: f32) -> View {
@@ -327,7 +329,7 @@ mod tests {
 	use super::*;
 
 	fn moby_at(addr: u32, x: f32) -> Moby {
-		Moby { key: 7, addr, pos: [x, 0.0, 0.0], rows: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], scale: 1.0, mask: 0, pose: None, light: ([0; 3], 0), tint: None, late: false, cut: None }
+		Moby { key: 7, addr, pos: [x, 0.0, 0.0], rows: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], scale: 1.0, mask: 0, pose: None, light: ([0; 3], 0), tint: None, alpha: 0x80, additive: false, late: false, cut: None }
 	}
 
 	#[test]

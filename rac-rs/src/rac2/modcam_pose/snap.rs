@@ -8,6 +8,8 @@ use super::{Cam, Dy};
 
 /// Words of a full snapshot (the first 3 are the old yaw / pitch / boom goal triple).
 pub const WORDS: usize = 64;
+/// [b88 F, review b87 B M1] With the Shoulder state (`Sh::pack`) after the 64: the quick save of a build with Shoulder.
+pub const WORDS_SH: usize = WORDS + crate::modcam_shoulder_side::Sh::WORDS;
 
 struct Wr(Vec<u32>);
 impl Wr {
@@ -83,6 +85,7 @@ impl Cam {
 		w.0.extend(self.lift.pack());
 		pack_dy(&mut w, &self.dy);
 		w.v(&self.tr);
+		w.0.extend(self.sh.pack());
 		Some(w.0)
 	}
 
@@ -92,7 +95,7 @@ impl Cam {
 			return;
 		}
 		self.preset([f32::from_bits(words[0]), f32::from_bits(words[1]), f32::from_bits(words[2])]);
-		self.full = (words.len() == WORDS).then(|| words.to_vec());
+		self.full = (words.len() == WORDS || words.len() == WORDS_SH).then(|| words.to_vec());
 	}
 
 	/// The seed's last step: lays the snapshot over the freshly seeded state. `field` = this field's counter.
@@ -111,6 +114,10 @@ impl Cam {
 		self.lift = crate::modcam_shoulder::Lift::unpack([r.u(), r.u(), r.u()]);
 		unpack_dy(&mut r, &mut self.dy);
 		self.tr = r.v();
+		// An older quick save (64 words) has no Shoulder state: the seed's fresh one stays.
+		if words.len() >= WORDS_SH {
+			self.sh.unpack([r.u(), r.u(), r.u(), r.u(), r.u()]);
+		}
 		// The counter restarts at a load: the next `track` must see an ordinary next field, not a gap.
 		self.dy.field = self.field.wrapping_sub(1);
 	}
@@ -138,7 +145,7 @@ mod tests {
 		let mut a = Cam::new(cfg);
 		run(&mut a, 1, 30);
 		let words = a.snapshot().unwrap();
-		assert_eq!(words.len(), WORDS);
+		assert_eq!(words.len(), WORDS_SH);
 		let next_a = run(&mut a, 31, 30);
 		// A new camera (a new process) with the field counter restarted at 1.
 		let mut b = Cam::new(cfg);

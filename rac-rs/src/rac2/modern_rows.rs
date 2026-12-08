@@ -73,7 +73,8 @@ const ASPECT_VALUES: &[T5] = &[t("Auto"), t("4:3"), t("16:9"), t("16:10"), t("21
 const CAMERAS: &[T5] = &[["Classic", "Classique", "Klassisch", "Cl\u{e1}sica", "Classica"], ["Static", "Fixe", "Statisch", "Est\u{e1}tica", "Statica"], ["Smooth", "Fluide", "Sanft", "Suave", "Fluida"]];
 const FUR_STYLES: &[T5] = &[["Soft", "Doux", "Weich", "Suave", "Morbido"], ["Fluffy", "Duveteux", "Flauschig", "Esponjoso", "Soffice"]];
 const VEG_VALUES: &[T5] = &[OFF, ["Moderate", "Mod\u{e9}r\u{e9}e", "M\u{e4}\u{df}ig", "Moderada", "Moderata"], ["Lush", "Luxuriante", "\u{dc}ppig", "Frondosa", "Rigogliosa"]];
-const STYLES: &[T5] = &[["Modern", "Moderne", "Modern", "Moderno", "Moderno"], CLASSIC];
+/// [b87 N] Menu style: Modern, Original (the HUD row's word), Classic (`modern_open::Style` order).
+const STYLES: &[T5] = &[["Modern 2.0", "Moderne 2.0", "Modern 2.0", "Moderno 2.0", "Moderno 2.0"], ["Original", "Original", "Original", "Original", "Originale"], CLASSIC];
 
 pub static QUALITY: [UiRow; 3] = [
 	row(
@@ -420,7 +421,7 @@ pub static SCREEN: [UiRow; 6] = [
 	),
 ];
 
-pub static HUD: [UiRow; 3] = [
+pub static HUD: [UiRow; 4] = [
 	row(
 		"hud",
 		CH,
@@ -437,6 +438,7 @@ pub static HUD: [UiRow; 3] = [
 		Cost::None,
 		None,
 	),
+	crate::modern_rows_hud::HUDSHAPE, // [b62] square HUD (hud_layout.rs)
 	crate::modern_rows_hud::HUDPOS, // [PC] v0.1 lane hud (modern_rows_hud.rs)
 	crate::modern_rows_hud::HUDSCALE,
 ];
@@ -448,11 +450,11 @@ pub static SYSTEM: [UiRow; 3] = [
 		CH,
 		["Menu style", "Style des menus", "Men\u{fc}stil", "Estilo de men\u{fa}s", "Stile dei menu"],
 		[
-			"Modern is this menu. Classic brings back the original-style option pages.",
-			"Moderne est ce menu. Classique ram\u{e8}ne les pages d'options dans le style d'origine.",
-			"Modern ist dieses Men\u{fc}. Klassisch bringt die Optionsseiten im Originalstil zur\u{fc}ck.",
-			"Moderno es este men\u{fa}. Cl\u{e1}sico recupera las p\u{e1}ginas de opciones al estilo original.",
-			"Moderno \u{e8} questo menu. Classico riporta le pagine delle opzioni in stile originale.",
+			"Modern redraws the game's menus. Original brings back the game's own screens and keeps this page for the PC options. Classic also keeps the title's PS2 screen page.",
+			"Moderne redessine les menus du jeu. Original ram\u{e8}ne les \u{e9}crans du jeu et garde cette page pour les options PC. Classique garde aussi la page d'\u{e9}cran PS2 du titre.",
+			"Modern zeichnet die Men\u{fc}s des Spiels neu. Original bringt die Bildschirme des Spiels zur\u{fc}ck und beh\u{e4}lt diese Seite f\u{fc}r die PC-Optionen. Klassisch beh\u{e4}lt auch die PS2-Bildschirmseite des Titels.",
+			"Moderno redibuja los men\u{fa}s del juego. Original recupera las pantallas del juego y mantiene esta p\u{e1}gina para las opciones de PC. Cl\u{e1}sico tambi\u{e9}n mantiene la p\u{e1}gina de pantalla PS2 del t\u{ed}tulo.",
+			"Moderno ridisegna i menu del gioco. Originale riporta le schermate del gioco e tiene questa pagina per le opzioni PC. Classico tiene anche la pagina schermo PS2 del titolo.",
 		],
 		STYLES,
 		0,

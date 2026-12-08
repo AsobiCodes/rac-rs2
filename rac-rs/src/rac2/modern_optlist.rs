@@ -9,6 +9,8 @@
 //! title's question and quits on Yes (`rac_engine::quit::request`, as R&C1's quit row's Circle). The keys reach a PC row like any
 //! other: Up / Down step over them (the press that lands on one is kept from the game until released). Classic menu style, refused
 //! UI pipes or no world behind the pause: nothing is read and the pad is returned bit for bit.
+//! [b74 O2] Retail rows whose sub page only sets a game byte (title Vibration / 16:9 / Language, pause Controls / Help Desk, USA
+//! Subtitles) or a PS2-only setting (Adjust screen, Progressive Scan -> the PC Display tab) act in place instead (`set`).
 //!
 //! Facts [C] (rac2/notes_menus.md item 5 + RAM of fg1 0001, pause Options up on level 0, 2026-11-12):
 //! - page record +0xe4 id 8 = Options (pause and title), its parent the root (id 2, parent 0); pause = menu manager != 0
@@ -20,13 +22,16 @@
 //!   at the title, so the list stayed classic in the build 45 tour): its own list widget, `TITLE_LIST_CURSOR` / `TITLE_LIST_TABLE`
 //!   (`list_of`). A table that does not read as rows leaves the title's classic picture.
 use crate::modern_open::{self, MENU_BTNS};
-use crate::modern_screen::{self as scr, site_id, Kind, Texts, BOLTS, DOWN, LEVEL, PAUSE_IDS, START, TITLE_STATE, UP};
+use crate::modern_screen::{self as scr, site_id, Kind, Texts, BOLTS, DOWN, LEVEL, PAUSE_IDS, START, UP};
 use crate::modern_optlist_sound as sound; // [b46 W4]
 use crate::modern_optlist_quit as quit; // [b47 X3]
 use crate::modern_walk::Walk;
 use rac_engine::input::binds::{BIT, CIRCLE, CROSS, TRIANGLE};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+
+#[path = "modern_optlist_set.rs"]
+pub mod set; // [b74 O2] the rows that change their setting in place (was b73 S `subs`, the USA Subtitles row alone)
 
 pub const OPTIONS_PAGE: u32 = 8;
 pub const LIST_OFF: u32 = 0x3c210;
@@ -43,6 +48,16 @@ pub const CAPTION_TITLE: u32 = 0xba3;
 /// 10fc 16:9, 1b73 Adjust screen, bab Vibration; each row's page record has the Options page as its parent).
 pub const TITLE_LIST_CURSOR: u32 = scr::TITLE_CURSOR - 0xf0;
 pub const TITLE_LIST_TABLE: u32 = TITLE_LIST_CURSOR + 8;
+
+/// [b71 M] `TITLE_LIST_CURSOR` / `TITLE_LIST_TABLE` on the disc that runs: the Options widget sits 0xf0 below the root cursor on both
+/// discs [C: the same widget shape at USA 0x1ff6a38 - 0xf0, b71/m tdump 600] (the delta runs do not cover this stack local).
+pub fn title_list_cursor() -> u32 {
+	crate::disc_usa::va(scr::TITLE_CURSOR) - 0xf0
+}
+
+pub fn title_list_table() -> u32 {
+	title_list_cursor() + 8
+}
 /// The pause root's Options tab (modern_tabs.rs).
 pub const TAB: usize = 5;
 /// What a PC row keeps from the game while it is focused: the D-pad and the face buttons but Triangle (Back still backs out).
@@ -55,16 +70,18 @@ pub enum Pc {
 	Graphics,
 	Camera,
 	Quit,
+	/// [b74 O2] The further setting of a retail page with two (`set`): its game byte (PAL address) and label (game text id).
+	Toggle(u32, u32),
 }
 
 impl Pc {
-	/// The engine page tab the row opens (None: Quit to Desktop).
+	/// The engine page tab the row opens (None: Quit to Desktop, a toggle).
 	pub fn tab(self) -> Option<&'static str> {
 		match self {
 			Pc::Display => Some("display"),
 			Pc::Graphics => Some("graphics"),
 			Pc::Camera => Some("camera"),
-			Pc::Quit => None,
+			Pc::Quit | Pc::Toggle(..) => None,
 		}
 	}
 }
@@ -78,13 +95,18 @@ pub enum Row {
 
 /// The modern list over retail's rows `ids` (text ids). Pause: Display and Graphics before retail's Camera row (R&C1's order: Sound,
 /// Display, Graphics, Camera, Quit Game), Quit to Desktop last; without a Camera row a PC Camera row goes there too. Title: Display,
-/// Graphics, Camera after retail's rows (R&C1's title list ends with its PC rows; the title root has its own Quit to Desktop). Pure.
+/// Graphics, Camera after retail's rows (R&C1's title list ends with its PC rows; the title root has its own Quit to Desktop).
+/// [b74 O2] A retail page with two settings (`set::extra`) gives a toggle row right after its retail row. Pure.
 pub fn layout(ids: &[u32], kind: Kind) -> Vec<Row> {
-	let mut v: Vec<Row> = (0..ids.len()).map(Row::Retail).collect();
+	let mut v: Vec<Row> = Vec::new();
+	for (k, &id) in ids.iter().enumerate() {
+		v.push(Row::Retail(k));
+		v.extend(set::extra(id, kind).map(Row::Pc));
+	}
 	match kind {
 		Kind::Pause => {
 			let cam = ids.iter().position(|&t| t == CAMERA_TEXT);
-			let at = cam.or_else(|| ids.iter().position(|&t| t == QUIT_TEXT)).unwrap_or(ids.len());
+			let at = cam.or_else(|| ids.iter().position(|&t| t == QUIT_TEXT)).and_then(|k| v.iter().position(|r| *r == Row::Retail(k))).unwrap_or(v.len());
 			let mut pc = vec![Row::Pc(Pc::Display), Row::Pc(Pc::Graphics)];
 			if cam.is_none() {
 				pc.push(Row::Pc(Pc::Camera));
@@ -177,6 +199,25 @@ impl Nav {
 		o.pad = b & !self.swallow;
 		o
 	}
+
+	/// [b74 O2] Cross with retail's cursor on an in-place row (`inplace`; `set`), no PC row focused, no question: kept from the game
+	/// until released (retail's sub page never opens); true = act. A Cross held INTO the row that the game did not get last field
+	/// (`last` = the pad it got: the end of a walk, a key step that landed; REVIEW_A m2) is kept too, without acting. Call before
+	/// `keys`. Pure.
+	pub fn set_cross(&mut self, inplace: bool, b: u16, new: u16, last: u16) -> bool {
+		let x = BIT[CROSS];
+		if !inplace || self.focus.is_some() || self.ask {
+			return false;
+		}
+		if new & x != 0 {
+			self.swallow |= b & x;
+			return true;
+		}
+		if b & x != 0 && last & x == 0 {
+			self.swallow |= x;
+		}
+		false
+	}
 }
 
 /// A window request.
@@ -243,6 +284,8 @@ pub struct Facts {
 	pub sound: Option<crate::modern_optlist_sound::Sound>,
 	/// [b47 X3] Retail's Quit Game box is up: its body text (the box is drawn modern, `modern_optlist_quit.rs`).
 	pub boxed: Option<String>,
+	/// [b74 O2] The rows that change their setting in place (`set`; was b73 S `subs`, the USA Subtitles row): label, value, action.
+	pub sets: Vec<set::Shown>,
 }
 
 fn rd(ram: &[u8], a: u32) -> u32 {
@@ -257,10 +300,11 @@ pub fn row_ids(ram: &[u8], table: u32) -> Option<Vec<u32>> {
 	}
 	let mut ids = Vec::new();
 	for k in 0..MAX_ROWS as u32 {
-		let (scale, id) = (rd(ram, table + k * ROW_SIZE), rd(ram, table + k * ROW_SIZE + 4));
-		if scale == 0 || id == 0 {
+		let (scale, raw) = (rd(ram, table + k * ROW_SIZE), rd(ram, table + k * ROW_SIZE + 4));
+		if scale == 0 || raw == 0 {
 			break;
 		}
+		let Some(id) = scr::untid(raw) else { return None }; // [b71 M] PAL ids; [b72 F m1] unknown USA id: not a row table
 		// A float 0.25..=2.0 and a text id of the game's table (0xa46..0x1bca [C notes_menus item 4]).
 		if !(0x3e80_0000..=0x4000_0000).contains(&scale) || !(0xa46..0x1c00).contains(&id) {
 			return None;
@@ -342,13 +386,13 @@ fn list_of(ram: &[u8], s: &modern_open::Snap, kind: Kind) -> Option<(u32, u32)> 
 			if s.depth != 1 || s.manager == 0 {
 				return None;
 			}
-			let list = s.manager.wrapping_add(LIST_OFF);
+			let list = s.manager.wrapping_add(scr::mgr_off(LIST_OFF)); // [b71 M] USA 0x3c160
 			Some((rd(ram, list + 0x314), rd(ram, list + 0x1bc)))
 		}
 		Kind::Title => {
-			let table = rd(ram, TITLE_LIST_TABLE);
+			let table = rd(ram, title_list_table());
 			let first = rd(ram, table.wrapping_add(0xc));
-			(first != 0 && rd(ram, first + 0xe0) == s.page).then(|| (table, rd(ram, TITLE_LIST_CURSOR)))
+			(first != 0 && rd(ram, first + 0xe0) == s.page).then(|| (table, rd(ram, title_list_cursor())))
 		}
 	}
 }
@@ -366,7 +410,7 @@ fn read(ram: &[u8], g: &mut Game) -> Option<(Facts, usize)> {
 	if parent == 0 {
 		return None;
 	}
-	let kind = scr::gate(rd(ram, parent + 0xe4), rd(ram, parent + 0xe0), scr::manager(ram, &s), rd(ram, TITLE_STATE))?;
+	let kind = scr::gate(rd(ram, parent + 0xe4), rd(ram, parent + 0xe0), scr::manager(ram, &s), scr::title_state(ram))?;
 	let ready = match kind {
 		Kind::Pause => READY_PAUSE.load(Ordering::Relaxed),
 		Kind::Title => READY_TITLE.load(Ordering::Relaxed),
@@ -384,11 +428,12 @@ fn read(ram: &[u8], g: &mut Game) -> Option<(Facts, usize)> {
 	let retail = ids.iter().map(|&id| t.get(ram, id).filter(|x| !x.is_empty())).collect::<Option<Vec<_>>>()?;
 	let caption = t.get(ram, if kind == Kind::Pause { CAPTION_PAUSE } else { CAPTION_TITLE }).unwrap_or_default();
 	let tabs = if kind == Kind::Pause { PAUSE_IDS.iter().map(|&id| t.get(ram, id).filter(|x| !x.is_empty())).collect::<Option<Vec<_>>>()? } else { Vec::new() };
-	let site = site_id(rd(ram, LEVEL)).and_then(|id| t.get(ram, id)).unwrap_or_default();
+	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| t.get(ram, id)).unwrap_or_default();
 	let rows = layout(&ids, kind);
+	let sets = set::shown(ram, &t, &ids, &retail, kind, crate::disc_usa::usa()); // [b74 O2]
 	// [b47 X3] retail's Quit Game box (Pause: the list's Quit Game row, Cross)
 	let boxed = (kind == Kind::Pause && crate::pc_input::find_mode(ram).is_some_and(|m| quit::up(ram, m))).then(|| t.get(ram, quit::BODY_ID).unwrap_or_default());
-	Some((Facts { kind, rows, retail, sel: 0, ask: false, caption, tabs, site, bolts: rd(ram, BOLTS) as i32, sound: None, boxed }, cur))
+	Some((Facts { kind, rows, retail, sel: 0, ask: false, caption, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, sound: None, boxed, sets }, cur))
 }
 
 /// [b46 W4] The Sound page of the pause Options list (record id 0x20 under the Options record under the pause root), read from the
@@ -399,7 +444,7 @@ fn read_sound(ram: &[u8], g: &mut Game, s: &modern_open::Snap) -> Option<(Facts,
 	if root == 0 || rd(ram, opt + 0xe4) != OPTIONS_PAGE {
 		return None;
 	}
-	let kind = scr::gate(rd(ram, root + 0xe4), rd(ram, root + 0xe0), scr::manager(ram, s), rd(ram, TITLE_STATE))?;
+	let kind = scr::gate(rd(ram, root + 0xe4), rd(ram, root + 0xe0), scr::manager(ram, s), scr::title_state(ram))?;
 	if kind != Kind::Pause || !READY_PAUSE.load(Ordering::Relaxed) || !modern_open::modern() {
 		return None;
 	}
@@ -407,9 +452,9 @@ fn read_sound(ram: &[u8], g: &mut Game, s: &modern_open::Snap) -> Option<(Facts,
 	let t = texts(ram, g)?;
 	let text = sound::TEXT_IDS.iter().map(|&id| t.get(ram, id).filter(|x| !x.is_empty())).collect::<Option<Vec<_>>>()?;
 	let tabs = PAUSE_IDS.iter().map(|&id| t.get(ram, id).filter(|x| !x.is_empty())).collect::<Option<Vec<_>>>()?;
-	let site = site_id(rd(ram, LEVEL)).and_then(|id| t.get(ram, id)).unwrap_or_default();
+	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| t.get(ram, id)).unwrap_or_default();
 	let caption = t.get(ram, sound::CAPTION).unwrap_or_default();
-	let f = Facts { kind, caption, tabs, site, bolts: rd(ram, BOLTS) as i32, sel: cursor, sound: Some(sound::Sound { sfx, music, stereo, cursor, text }), ..Default::default() };
+	let f = Facts { kind, caption, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, sel: cursor, sound: Some(sound::Sound { sfx, music, stereo, cursor, text }), ..Default::default() };
 	Some((f, cursor))
 }
 
@@ -455,6 +500,22 @@ fn box_field(g: &mut Game, b: u16) -> u16 {
 	out
 }
 
+/// [b75 O] One field's PC rows chosen (`acts`: window requests, then keys) and in-place rows crossed / clicked (`hits`): every setting
+/// changes once, the writes folded per word (`set::Writes`, REVIEW_A O-m1: two acts on one word in one field); the tab to open = the
+/// first chosen row that has one, else a door's (O-n4: `act.or(..)` kept only the first row, so a toggle chosen after a Display /
+/// Graphics click in the same field was lost). Pure apart from `set::act`'s log line.
+pub fn field_acts(ram: &[u8], sets: &mut [set::Shown], acts: &[Pc], hits: &[Row]) -> (set::Writes, Option<&'static str>) {
+	let mut rows = hits.to_vec();
+	rows.extend(acts.iter().filter(|p| matches!(p, Pc::Toggle(..))).map(|&p| Row::Pc(p)));
+	let (mut w, mut door) = (set::Writes::default(), None);
+	for (i, row) in rows.iter().enumerate() {
+		if !rows[..i].contains(row) {
+			door = door.or(set::act(ram, sets, *row, &mut w));
+		}
+	}
+	(w, acts.iter().find_map(|p| p.tab()).or_else(|| door.and_then(Pc::tab)))
+}
+
 /// Game thread, once per field (called first in `modern_open::filter`, so a Cross the list lets through on the Camera row still
 /// opens the Camera tab): the buttons and sticks the game gets. Without a modern list the pad is returned bit for bit.
 pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
@@ -485,10 +546,14 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 		*lock(&FACTS) = Some(f);
 		return (out, s);
 	}
-	let (mut act, mut yes) = (None, false);
+	let (mut acts, mut yes) = (Vec::new(), false); // [b75 O] O-n4: every PC row chosen this field, in order
+	let ins = set::retail_rows(&f.sets); // [b74 O2] the retail rows whose Cross is the host's
+	let mut hits: Vec<Row> = Vec::new();
 	for r in std::mem::take(&mut *lock(&REQ)) {
+		let (r, hit) = set::click(r, &f.rows, &ins, g.nav.ask);
+		hits.extend(hit);
 		let (a, y) = apply(&mut g.nav, &mut g.walk, &f.rows, r);
-		act = act.or(a);
+		acts.extend(a);
 		yes |= y;
 	}
 	// A tab clicked on the tab bar (modern_tabs.rs): back to the root first.
@@ -499,12 +564,15 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let was_busy = g.walk.busy();
 	let mut out = b;
 	if !was_busy {
+		if g.nav.set_cross(ins.contains(&Row::Retail(cur)), b, new, g.last) {
+			hits.push(Row::Retail(cur));
+		}
 		let o = g.nav.keys(&f.rows, cur, b, new);
 		out = o.pad;
 		if let Some(j) = o.walk {
 			g.walk.to(j, 0);
 		}
-		act = act.or(o.act);
+		acts.extend(o.act);
 		yes |= o.yes;
 	}
 	if g.walk.busy() {
@@ -512,7 +580,10 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 		let w = if !was_busy && g.last & MENU_BTNS != 0 { 0 } else { g.walk.step(cur, f.retail.len(), true) };
 		out = (out & !MENU_BTNS) | w;
 	}
-	if let Some(tab) = act.and_then(Pc::tab) {
+	// [b74 O2] The toggle rows chosen (keys or a click) and the in-place retail rows crossed / clicked: their setting changes now.
+	let (w, tab) = field_acts(ram, &mut f.sets, &acts, &hits);
+	w.queue();
+	if let Some(tab) = tab {
 		modern_open::request_tab(tab, f.kind == Kind::Title);
 	}
 	if yes {

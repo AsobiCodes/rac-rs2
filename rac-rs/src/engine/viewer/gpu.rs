@@ -34,6 +34,7 @@ use rayon::prelude::*;
 mod part_pipes;
 mod setup; pub(crate) use setup::configure_surface; // [PC] fgen/present.rs: wgpu's surface configured as always
 pub mod renderer;
+mod device_plan; // [PC] v0.5.2 (#98): the device ladder (features / limits that degrade)
 mod dlss_vk; // [PC] DLSS: the window's Vulkan instance / device with NGX's extensions (upscale/dlss.rs)
 mod adapter_report;
 mod scene_ctx;
@@ -65,6 +66,7 @@ mod culling;
 mod tfrag_memo;
 pub(in crate::viewer) mod mirror_cull; // [PC] lane pwat: tfrags only a planar mirror shows (Culling On)
 mod particle_fx;
+mod ground_probe; // [b88 D3b] Gpu::ground_under
 pub mod layer_fx;
 mod sky_water;
 mod hud_art;

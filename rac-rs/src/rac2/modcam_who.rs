@@ -80,7 +80,7 @@ pub fn at(ram: &[u8], moby: u32) -> Option<Who> {
 /// The controlled character: the moby at `HERO_MOBY` when it is a plausible record, else the first record of the moby table whose
 /// start word is at `table` (the rule before this lane; that record is Ratchet's).
 pub fn find(ram: &[u8], table: u32) -> Option<Who> {
-	rd32(ram, HERO_MOBY).and_then(|p| at(ram, p)).or_else(|| rd32(ram, table).and_then(|first| at(ram, first)).map(|w| Who { body: Body::Ratchet, ..w }))
+	rd32(ram, crate::disc_usa::va(HERO_MOBY)).and_then(|p| at(ram, p)).or_else(|| rd32(ram, table).and_then(|first| at(ram, first)).map(|w| Who { body: Body::Ratchet, ..w }))
 }
 
 /// The controlled moby changed since the last field (both known): the camera's target jumps from one character to the other.

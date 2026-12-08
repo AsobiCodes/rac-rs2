@@ -19,6 +19,8 @@ pub(crate) struct FurProp {
 	pub(super) shown: bool,
 	/// `mesh_sig` of the class mesh the batch was built from (`follow` rebuilds when the drawn class mesh changes).
 	sig: u64,
+	/// RV2c-F5: the posed vertices of the last `pose`, kept so every props update reuses the allocation.
+	posed: Vec<Vertex>,
 }
 
 /// Identity of a class mesh, cheap enough for every field: vertex and face counts plus a sample of the positions.
@@ -136,7 +138,7 @@ pub(in crate::viewer) fn pending(g: &crate::viewer::gpu::SceneCtx, prop_meshes: 
 	let batch = Batch { vbuf, ..b };
 	let mut fs = pick::pending(&batch, &[], 0, slots, textures)?;
 	fs.cut = Vec::new(); // a prop has no afterimage tail: every index gets shells
-	fs.prop = Some(FurProp { class, batch, model, shown: false, sig: mesh_sig(m) });
+	fs.prop = Some(FurProp { class, batch, model, shown: false, sig: mesh_sig(m), posed: Vec::new() });
 	Some(fs)
 }
 
@@ -149,6 +151,11 @@ pub(in crate::viewer) fn pose(queue: &GatedQueue, scene: &mut Scene, mirror: &[P
 	if !(g.enhanced() && level(g).0 > 0) {
 		return; // Fur off: nothing is drawn, nothing to write
 	}
+	// RV2c-F5: `fur_draw` also needs the pack's fur spec and the fur pipeline (not switched off by its build guard): without them
+	// it draws nothing, so the CPU skinning and the upload are skipped too.
+	if (crate::pack::get().fur)().is_none() || pipe_guard::off(pipe_guard::Effect::Fur) {
+		return;
+	}
 	let n = fp.model.len();
 	let found = scene.props_class.iter().enumerate().position(|(si, &c)| c == fp.class && scene.props_vis.get(si) == Some(&true) && scene.props_ranges.get(si).is_some_and(|r| r.len() == n) && si < inst.len());
 	if found.is_none() && std::env::var_os("RAC_FUR_LOG").is_some() {
@@ -159,8 +166,11 @@ pub(in crate::viewer) fn pose(queue: &GatedQueue, scene: &mut Scene, mirror: &[P
 	let Some(si) = found else { return };
 	let r = scene.props_ranges[si].clone();
 	let (rec, entries) = slot_pose(mirror, jobs, &inst[si]);
-	let vs: Vec<Vertex> = scene.props_model[r].iter().enumerate().map(|(j, m0)| emulate(&rec, &entries, m0, j)).collect();
+	let mut vs = std::mem::take(&mut fp.posed);
+	vs.clear();
+	vs.extend(scene.props_model[r].iter().enumerate().map(|(j, m0)| emulate(&rec, &entries, m0, j)));
 	queue.write_buffer(&fp.batch.vbuf, 0, bytemuck::cast_slice(&vs));
+	fp.posed = vs;
 	fp.shown = true;
 }
 

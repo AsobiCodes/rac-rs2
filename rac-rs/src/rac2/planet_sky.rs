@@ -6,13 +6,12 @@
 //! the game log prints `starfield: texture 0x40000 slot N: 352 stars` on Siberius]. Only the twinkle is R&C2's: as R&C1's space
 //! levels, the space skies (`planet_fog::SPACE_SKY`) dip softly (no air up there), the planets fully.
 //!
-//! Clouds: no default. The volumetric cloud sky (engine/viewer/volclouds) is taste per planet (R&C1's table took several rounds with
-//! the user), so R&C2 starts it only with the file's `clouds=` key (rac2/options.rs `verdict`; no menu row): the fair-weather draft
-//! below on the daylight planets whose painted sky is clouds over blue [C: par runs/w3/sky_sheet.png], every retail sky shell kept
-//! (`sky_mask` 0: the clouds go over the painted sky, no landmark drops), no own sun disc. The dark, dusk, night and storm skies
-//! (Oozla, Notak, Dobbo, Joba, Boldan, Gorn, Snivelak, Grelbin, Yeedil) and space keep the retail sky.
+//! Clouds: no default. The volumetric cloud sky (engine/viewer/volclouds) starts only with the file's `clouds=` key or a preset
+//! (rac2/options.rs `verdict`). The look of each planet is in planet_clouds.rs (b88: one per planet after its painted sky; space and
+//! the Gorn ship none); every retail sky shell is kept (`sky_mask` 0: the clouds go over the painted sky), no own sun disc.
 
 use rac_engine::looks::CloudLook;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The twinkle dip depth: the space skies softly (R&C1's 0.2 for its space levels), the planets fully (0.35, the engine default).
 pub fn twinkle(level: usize) -> f32 {
@@ -23,48 +22,27 @@ pub fn twinkle(level: usize) -> f32 {
 	}
 }
 
-/// The daylight planets with painted clouds over blue: Aranos, Endako, Barlow, Siberius, Tabora, Todano, Aranos 2, Smolg,
-/// Damosel, the museum, Dobbo orbit.
-const DAY_CLOUDS: [usize; 11] = [0, 3, 4, 7, 8, 12, 14, 17, 18, 21, 22];
+#[path = "planet_clouds.rs"]
+mod planet_clouds;
 
-/// The cloud look of a level (only drawn when the file asks for clouds): R&C1's fair-weather default on `DAY_CLOUDS`.
+/// The cloud look of a level (only drawn when the file asks for clouds): per planet, `planet_clouds::look`.
 pub fn clouds(level: usize) -> Option<CloudLook> {
-	DAY_CLOUDS.contains(&level).then_some(FAIR)
+	if FAIR_ONLY.load(Ordering::Relaxed) {
+		return DAY_CLOUDS.contains(&level).then_some(planet_clouds::FAIR);
+	}
+	planet_clouds::look(level)
 }
 
-/// R&C1's fair-weather look (rac1/planet_looks/clouds.rs `fair`).
-const FAIR: CloudLook = CloudLook {
-	cu: 0.6,
-	sc: 0.08,
-	ac: 0.1,
-	ci: 0.15,
-	cc: 0.0,
-	tower: 0.45,
-	base: 1400.0,
-	top: 5200.0,
-	mid: 6400.0,
-	high: 9500.0,
-	density: 1.0,
-	haze: 26000.0,
-	wind: 40.0,
-	heading: 0.6,
-	sun: 2.0,
-	hue: 0.35,
-	dusk: 0.0,
-	dusk_amb: 4.0,
-	amb: 0.9,
-	size: 1.5,
-	farcov: 0.18,
-	pale: 0.0,
-	expo: 1.0,
-	soft: 0.0,
-	tint: None,
-	form: 0.0,
-	rim: 1.0,
-	lining: 1.0,
-	under: 1.0,
-	feather: 0.0,
-};
+/// pc_options key: `cloudlook=fair` keeps the old single fair-weather look on the 11 day planets; anything else = per planet.
+pub const KEY_LOOK: &str = "cloudlook";
+static FAIR_ONLY: AtomicBool = AtomicBool::new(false);
+/// The daylight planets of the pre-b88 look (Aranos, Endako, Barlow, Siberius, Tabora, Todano, Aranos 2, Smolg, Damosel, the museum, Dobbo orbit).
+const DAY_CLOUDS: [usize; 11] = [0, 3, 4, 7, 8, 12, 14, 17, 18, 21, 22];
+
+/// Called by `options::verdict` with the file's `cloudlook=` value.
+pub fn set_cloud_mode(v: Option<&str>) {
+	FAIR_ONLY.store(v.is_some_and(|v| v.trim().eq_ignore_ascii_case("fair")), Ordering::Relaxed);
+}
 
 #[cfg(test)]
 mod tests {
@@ -79,8 +57,11 @@ mod tests {
 		for lv in [0, 1, 7, 15, 19] {
 			assert_eq!(twinkle(lv), 0.35, "level {lv}");
 		}
-		for lv in [1, 6, 9, 11, 13, 15, 16, 19, 20] {
-			assert!(clouds(lv).is_none(), "dark / dusk / storm level {lv} keeps its sky");
+		assert!(clouds(15).is_none(), "the Gorn ship keeps its sky");
+		assert!(clouds(21).is_none(), "the museum hall has no open sky");
+		for lv in [0, 1, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 20, 22] {
+			let k = clouds(lv).unwrap_or_else(|| panic!("level {lv}"));
+			assert!(k.top > k.base && k.mid > k.top && k.high > k.mid && [k.cu, k.sc, k.ac, k.ci, k.cc, k.tower].iter().all(|c| (0.0..=1.0).contains(c)), "level {lv}");
 		}
 		let k = clouds(7).expect("Siberius");
 		assert!(k.top > k.base && k.mid > k.top && k.high > k.mid);

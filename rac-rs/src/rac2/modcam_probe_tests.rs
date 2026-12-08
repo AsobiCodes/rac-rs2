@@ -240,7 +240,7 @@ fn real_dump(path: &str) -> Option<Vec<u8>> {
 
 #[test]
 fn real_aranos_dump_has_the_function() {
-	let Some(ram) = real_dump(r"E:\ratchet\rac2\runs\ram2000.bin") else {
+	let Some(ram) = real_dump(r"DEVTREE\rac2\runs\ram2000.bin") else {
 		eprintln!("research dump not present: skipped");
 		return;
 	};
@@ -256,7 +256,7 @@ fn real_aranos_dump_has_the_function() {
 fn real_level_dumps_have_exactly_one_function() {
 	let mut seen = 0;
 	for lv in 1..=26 {
-		let Some(ram) = real_dump(&format!(r"E:\ratchet\rac2\runs\survey\lv{lv}\ram02400.bin")) else {
+		let Some(ram) = real_dump(&format!(r"DEVTREE\rac2\runs\survey\lv{lv}\ram02400.bin")) else {
 			eprintln!("level {lv}: research dump not present: skipped");
 			continue;
 		};
@@ -346,6 +346,30 @@ fn wall_restores_exactly_the_set() {
 	assert_eq!(diff(&w.ram, &want, 4), Diff::default(), "RAM");
 	assert_eq!(w.hw, orig.hw, "the whole hardware register page comes back (D_STAT, INTC, every channel)");
 	assert!(wall.saved_bytes() > 0x5280 + 0x4000);
+}
+
+/// [b106 FPS2] The probe's second and later tests save only the RAM part (`save_ram`): the restore of the test before left the
+/// scratchpad and the hardware page equal to the copies, so they still put back exactly the state before the first test.
+#[test]
+fn wall_spr_hw_copies_serve_the_next_test() {
+	let orig = world();
+	let mut w = World { ram: orig.ram.clone(), spr: orig.spr.clone(), hw: orig.hw.clone() };
+	let mut wall = Wall::default();
+	wall.collect_mobys(&w.ram, 0x100).unwrap();
+	let p = plan(&w);
+	assert!(wall.save(&w.ram, &w.spr, &w.hw, &p));
+	flip(&mut w.spr, 0x100, 0x200);
+	flip(&mut w.hw, 0xd000, 0x500);
+	wall.restore(&mut w.ram, &mut w.spr, &mut w.hw);
+	for _ in 0..3 {
+		assert!(wall.save_ram(&w.ram, &p));
+		flip(&mut w.spr, 0, 0x4000);
+		flip(&mut w.hw, 0xe010, 4);
+		wall.restore(&mut w.ram, &mut w.spr, &mut w.hw);
+		assert_eq!(w.spr, orig.spr, "scratchpad");
+		assert_eq!(w.hw, orig.hw, "hardware page");
+		assert_eq!(w.ram, orig.ram, "RAM");
+	}
 }
 
 #[test]

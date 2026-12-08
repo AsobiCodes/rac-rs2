@@ -704,7 +704,11 @@ impl Gs {
         let fbw = ((frame >> 16) & 0x3f) as u32;
         let zpsm = ((zbuf >> 24) & 0xf) as u32;
         let zbp = (zbuf & 0x1ff) as u32;
-        let zplane = self.zplane((zbp, fbw));
+        // [b104 RV3-B1] A 4 MiB plane per (ZBP, FBW) only for prims that test or write depth (ZTE on or ZMSK off); the others never
+        // touch theirs (gs_raster `zpass` returns before the read without ZTE, `wr_z` starts from ZMSK) and take any existing plane,
+        // so HUD / menu prims with whatever ZBUF the game left no longer make planes that live (and are cleared) for the session.
+        let uses_z = test & 0x10000 != 0 || (zbuf >> 32) & 1 == 0;
+        let zplane = if uses_z || self.zkeys.is_empty() { self.zplane((zbp, fbw)) } else { 0 };
         let tpsm = ((tex0 >> 20) & 0x3f) as u32;
         let (tw, th) = (1u32 << ((tex0 >> 26) & 0xf).min(10), 1u32 << ((tex0 >> 30) & 0xf).min(10));
         let mut cx = Ctx {

@@ -10,7 +10,7 @@ use crate::gsfull::overlay::{OvlField, raster};
 use crate::gsfull::pipe::{Pipe, threads};
 use ee_oracle::gs::Job;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
 
 /// One EE field: its number (the host's count, for `GsPipe::done`), its graphics jobs, the CRTC registers at its end, and
@@ -37,6 +37,9 @@ pub struct Frame {
 	pub rgba: Vec<u8>,
 	pub overlay: bool,
 	pub depth: Vec<f32>,
+	/// [b86 X] Per pixel the share of the picture below that the overlay brightens by (`Gs::overlay_boost`; [b87 R1] (T - 1) / 2 in 1/255,
+	/// up to 3 x; empty = none).
+	pub boost: Vec<u8>,
 	/// The HUD again at the window's resolution (the GPU capture, gscap/rc2.rs; RGBA8, alpha = how much of the picture below shows
 	/// through): `rgba` then holds the effects only. None: `rgba` has the HUD too.
 	pub hd: Option<Hd>,
@@ -122,7 +125,9 @@ pub fn start_from(sharp: bool, state: &str) -> Option<(SyncSender<FieldIn>, Arc<
 			let _flag = Flag(sh.clone());
 			let mut g = Gs::new(vram.clone(), threads());
 			// The GPU capture's twin of local memory (gscap/rc2.rs): fed every field once it is attached, dropped when there is no GPU for it.
-			let mut cap = sharp.then(|| gscap::Gs::new(vram));
+			let cap = Arc::new(Mutex::new(sharp.then(|| gscap::Gs::new(vram))));
+			// [b104 RV3-F4] Its own thread for the pipe's whole life (was: a new 16 MiB-stack thread every field).
+			let worker = if sharp { cap_worker(cap.clone()) } else { None };
 			// Rows of the HUD buffer (its scissor) in the last overlay field: the sharp scale of the next one.
 			let mut rows = 448;
 			// The sharp scale follows these rows from the first overlay field on (before it, `set_hd_target` assumes the PAL frame's 512).
@@ -137,8 +142,11 @@ pub fn start_from(sharp: bool, state: &str) -> Option<(SyncSender<FieldIn>, Arc<
 					sh.done.store(field, Ordering::SeqCst);
 					continue;
 				};
-				if cap.as_ref().is_some_and(|c| !c.rc2_live()) {
-					cap = None;
+				{
+					let mut c = cap_lock(&cap);
+					if c.as_ref().is_some_and(|c| !c.rc2_live()) {
+						*c = None;
+					}
 				}
 				// A frozen-screen field (grab.rs): its uploads into the area are dropped, its HUD starts after the first one.
 				g.set_grab(grab);
@@ -153,24 +161,19 @@ pub fn start_from(sharp: bool, state: &str) -> Option<(SyncSender<FieldIn>, Arc<
 				let fxw = std::mem::take(&mut f.fxw);
 				// texreq's clock: wants of a class that switched words at a later field wait for that field's draws.
 				crate::gsfull::texreq::gs_field(field);
-				let sharp = overlay && cap.as_ref().is_some_and(|c| c.rc2_hd_ready(rows));
+				let sharp = overlay && cap_lock(&cap).as_ref().is_some_and(|c| c.rc2_hd_ready(rows));
 				g.set_hud_skip(sharp);
 				// The capture takes the field on its own thread beside the software GS (same qwords; neither changes what the
 				// other draws), so its CPU work and the GPU round trip hide behind the software raster. No thread: in turn.
-				let r = std::thread::scope(|s| {
-					let c = cap.as_mut().map(|c| std::thread::Builder::new().name("gsfull-cap".into()).stack_size(16 << 20).spawn_scoped(s, || c.rc2_field(&f, overlay, rows, sharp)));
-					raster(&mut g, &f, overlay, fxw);
-					crate::gsfull::texreq::serve(&mut g);
-					c.map(|j| j.map(|j| j.join()))
-				});
-				let hd = match r {
-					Some(Ok(Ok(hd))) => hd,
-					// The capture panicked: the software GS draws the HUD again from the next field on.
-					Some(Ok(Err(_))) => {
-						cap = None;
-						None
-					}
-					_ => cap.as_mut().and_then(|c| c.rc2_field(&f, overlay, rows, sharp)),
+				let f = Arc::new(f);
+				let sent = cap_lock(&cap).is_some() && worker.as_ref().is_some_and(|w| w.tx.send((f.clone(), overlay, rows, sharp)).is_ok());
+				raster(&mut g, &f, overlay, fxw);
+				crate::gsfull::texreq::serve(&mut g);
+				let hd = if sent {
+					// (a panic in the capture dropped it: the software GS draws the HUD again from the next field on, `cap_worker`)
+					worker.as_ref().and_then(|w| w.rx.recv().ok()).flatten()
+				} else {
+					cap_lock(&cap).as_mut().and_then(|c| c.rc2_field(&f, overlay, rows, sharp))
 				};
 				let frozen = f.hud_from.is_some();
 				let no_world = overlay && !frozen && !crate::viewer::no_world::field_draws_world(&f.f.segs);
@@ -185,10 +188,11 @@ pub fn start_from(sharp: bool, state: &str) -> Option<(SyncSender<FieldIn>, Arc<
 							gscap::hd_expect_rows(rows);
 						}
 					}
-					Frame { field, w: p.w, h: p.h, rgba: p.rgba, overlay, depth, hd, frozen, no_world, layers: g.take_layers() }
+					let boost = if depth.is_empty() { Vec::new() } else { g.overlay_boost(p.w, p.h) };
+					Frame { field, w: p.w, h: p.h, rgba: p.rgba, overlay, depth, boost, hd, frozen, no_world, layers: g.take_layers() }
 				} else {
 					let p = present(&mut g, &crtc);
-					Frame { field, w: p.w, h: p.h, rgba: p.rgba, overlay, depth: Vec::new(), hd: None, frozen: false, no_world: false, layers: Vec::new() }
+					Frame { field, w: p.w, h: p.h, rgba: p.rgba, overlay, depth: Vec::new(), boost: Vec::new(), hd: None, frozen: false, no_world: false, layers: Vec::new() }
 				};
 				if let Ok(mut s) = sh.slot.lock() {
 					*s = Some(frame);
@@ -198,7 +202,56 @@ pub fn start_from(sharp: bool, state: &str) -> Option<(SyncSender<FieldIn>, Arc<
 				}
 				sh.done.store(field, Ordering::SeqCst);
 			}
+			// [b104 review B-m1] The capture is dropped (its GPU recycled) on this thread before `_flag` marks the pipe dead, as before
+			// the capture thread: a pipe started right after finds it in the free list instead of opening a second GPU device.
+			drop(worker);
+			cap_lock(&cap).take();
 		})
 		.ok()?;
 	Some((tx, shared))
+}
+
+/// A field for the capture's thread: the field, overlay, the sharp scale's rows, sharp.
+type CapJob = (Arc<OvlField>, bool, u32, bool);
+
+/// [b104 RV3-F4] The GPU capture's thread beside the software GS (same qwords; neither changes what the other draws, so its CPU
+/// work and the GPU round trip hide behind the software raster): one field in, its sharp picture out.
+struct CapWorker {
+	tx: SyncSender<CapJob>,
+	rx: Receiver<Option<Hd>>,
+}
+
+fn cap_lock(c: &Mutex<Option<gscap::Gs>>) -> std::sync::MutexGuard<'_, Option<gscap::Gs>> {
+	c.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Starts the capture's thread (None: no thread, the capture runs in turn). A panic in `rc2_field` drops the capture, as the
+/// per-field thread's did.
+fn cap_worker(cap: Arc<Mutex<Option<gscap::Gs>>>) -> Option<CapWorker> {
+	let (tx, jrx) = sync_channel::<CapJob>(1);
+	let (rtx, rx) = sync_channel::<Option<Hd>>(1);
+	std::thread::Builder::new()
+		.name("gsfull-cap".into())
+		.stack_size(16 << 20)
+		.spawn(move || {
+			while let Ok((f, overlay, rows, sharp)) = jrx.recv() {
+				let mut c = cap_lock(&cap);
+				let r = c.as_mut().map(|g| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| g.rc2_field(&f, overlay, rows, sharp))));
+				let hd = match r {
+					Some(Ok(hd)) => hd,
+					Some(Err(_)) => {
+						*c = None;
+						None
+					}
+					None => None,
+				};
+				drop(c);
+				drop(f);
+				if rtx.send(hd).is_err() {
+					break;
+				}
+			}
+		})
+		.ok()?;
+	Some(CapWorker { tx, rx })
 }

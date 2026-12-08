@@ -111,7 +111,7 @@ pub fn clean_up(u: V3) -> V3 {
 pub fn find_up(ram: &[u8]) -> Option<u32> {
 	let w = |a: u32| -> Option<u32> { ram.get(a as usize..a as usize + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
 	let f = |a: u32| w(a).map(f32::from_bits);
-	let g = [f(GRAVITY)?, f(GRAVITY + 4)?, f(GRAVITY + 8)?];
+	let g = [f(crate::disc_usa::va(GRAVITY))?, f(crate::disc_usa::va(GRAVITY) + 4)?, f(crate::disc_usa::va(GRAVITY) + 8)?];
 	if (len3(g) - 1.0).abs() > 0.1 {
 		return None;
 	}

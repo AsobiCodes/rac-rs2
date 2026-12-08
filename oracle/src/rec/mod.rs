@@ -155,7 +155,8 @@ pub struct Table {
     /// The front-end sets in use, by registration index (`check_diff`).
     front_sets: Vec<usize>,
     hand: std::collections::HashMap<u32, (fn(&mut Cpu) -> bool, u64)>,
-    /// The same hands as a short list for `run_hand` (a linear scan of a few entries beats a SipHash lookup: ~14 ns per hand call).
+    /// The same hands as a short list for `run_hand`, sorted by entry (`hlin_put`): a binary search, not a SipHash lookup
+    /// (~14 ns per hand call) nor the old linear scan of 40-80 entries (RV7-F6).
     hlin: Vec<(u32, fn(&mut Cpu) -> bool, u64)>,
     /// (entry, end) of every function in the sets used, by entry (`gap_frame`).
     spans: Vec<(u32, u32)>,
@@ -258,8 +259,7 @@ impl Table {
                     t.hand_bits[i >> 6] |= 1 << (i & 63);
                     let est = if scale == 100 || h.est == crate::hs::EXACT { h.est } else { h.est * scale / 100 };
                     t.hand.insert(h.entry, (h.f, est));
-                    t.hlin.retain(|x| x.0 != h.entry);
-                    t.hlin.push((h.entry, h.f, est));
+                    t.hlin_put(h.entry, h.f, est);
                     // A hand in use also probes its entry words: changed code under a hand rebuilds the table.
                     for a in [h.entry, h.entry + 4] {
                         if a < h.end {
@@ -295,8 +295,7 @@ impl Table {
                         let i = ((e - lo) / 4) as usize;
                         t.hand_bits[i >> 6] |= 1 << (i & 63);
                         t.hand.insert(e, (rh.f, rh.est));
-                        t.hlin.retain(|x| x.0 != e);
-                        t.hlin.push((e, rh.f, rh.est));
+                        t.hlin_put(e, rh.f, rh.est);
                         for a in [e, e + 4] {
                             t.probe.push((a, rd(mem, a)));
                         }
@@ -314,6 +313,15 @@ impl Table {
         t.probe.sort_unstable();
         t.probe.dedup();
         t
+    }
+
+    /// Puts the hand at `entry` into `hlin`, kept sorted by entry; a later hand for the same entry replaces the earlier
+    /// one (as the old `retain` + `push`).
+    fn hlin_put(&mut self, entry: u32, f: fn(&mut Cpu) -> bool, est: u64) {
+        match self.hlin.binary_search_by_key(&entry, |h| h.0) {
+            Ok(k) => self.hlin[k] = (entry, f, est),
+            Err(k) => self.hlin.insert(k, (entry, f, est)),
+        }
     }
 
     /// A hand-written function replaces the one at `entry`.
@@ -533,7 +541,9 @@ impl Cpu {
     #[inline(never)]
     #[doc(hidden)]
     pub fn run_hand(&mut self, entry: u32) -> bool {
-        let Some(&(_, f, est)) = self.rec.as_ref().and_then(|t| t.hlin.iter().find(|h| h.0 == entry)) else { return false };
+        let Some(&(_, f, est)) = self.rec.as_ref().and_then(|t| t.hlin.binary_search_by_key(&entry, |h| h.0).ok().map(|k| &t.hlin[k])) else {
+            return false;
+        };
         // A speed hand (lane hs, hs.rs) counts its own instructions and sets the PC itself.
         if est == crate::hs::EXACT {
             return f(self);
@@ -634,6 +644,28 @@ impl Cpu {
         self.pc == self.vblank_pc && self.vblank_cb.is_none()
     }
 
+    /// Whether the host gave up on this run (`Cpu::quit`, RV7-B1): then the run stops here (`stop` set, so every nested
+    /// run returns and the game thread reports it). Reads no guest state while the flag is clear.
+    #[inline(always)]
+    pub(crate) fn quit_asked(&mut self) -> bool {
+        if self.quit.load(std::sync::atomic::Ordering::Relaxed) {
+            self.quit_stop();
+            return true;
+        }
+        false
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn quit_stop(&mut self) {
+        if self.stop.is_none() {
+            // The last interpreted pcs, oldest first.
+            let ring: Vec<String> = (0..64).map(|k| format!("{:08x}", self.ring[(self.ri + k) & 63])).collect();
+            eprintln!("[oracle] spin: no vblank wait; stopped at pc {:08x} npc {:08x} icount {}; last pcs {}", self.pc, self.npc, self.icount, ring.join(" "));
+            self.stop = Some(format!("spin: no vblank wait (pc {:08x})", self.pc));
+        }
+    }
+
     /// Block entry: whether the next `n` instructions can run without the interpreter's per-instruction checks
     /// (no DMA stop matures and no interrupt is taken among them). A due interrupt is serviced first.
     #[inline(always)]
@@ -708,7 +740,7 @@ impl Cpu {
     #[doc(hidden)]
     pub fn slow(&mut self, last: u32, brl: u32) -> bool {
         loop {
-            if self.stop.is_some() {
+            if self.stop.is_some() || self.quit_asked() {
                 return false;
             }
             let p = self.pc;
@@ -733,7 +765,7 @@ impl Cpu {
     fn service(&mut self) -> bool {
         let epc = self.cp0[14];
         while !(self.pc == epc && self.cp0[12] & 2 == 0) {
-            if self.stop.is_some() || self.unwind_wait() {
+            if self.stop.is_some() || self.unwind_wait() || self.quit_asked() {
                 return false;
             }
             self.step_rec_impl::<true>();
@@ -770,7 +802,7 @@ impl Cpu {
         // the `ret` / sp test missed, and the EE ran on through the zeroed low memory for ever (the 100 % CPU freeze).
         let rc2 = crate::ver::rc2();
         while !(self.pc == ret && (self.r[29] as u32 == sp || self.r[29] as u32 == up) || rc2 && self.pc == CALL_RET) {
-            if self.stop.is_some() || self.unwind_wait() {
+            if self.stop.is_some() || self.unwind_wait() || self.quit_asked() {
                 return;
             }
             self.step_rec_impl::<true>();

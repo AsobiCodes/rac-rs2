@@ -382,3 +382,37 @@ fn an_after_word_is_released_after_n_dropped_refresh_wants() {
     assert!(release_after(&mut x, 3) && !x.after && x.after_miss == 0);
     assert!(!release_after(&mut x, 0), "a shown word is not 'released' again");
 }
+
+#[test]
+fn in_vram_wraps_a_span_past_the_top_block() {
+    assert_eq!(in_vram(0x100, 0x140), [(0x100, 0x140), (0, 0)]);
+    assert_eq!(in_vram(0x3ffe, 0x4002), [(0x3ffe, 0x4000), (0, 2)], "a palette at CBP 0x3ffe goes on at block 0");
+    assert_eq!(in_vram(0, u32::MAX), [(0, 0x4000), (0, 0)], "an unknown format's whole-VRAM span is counted once");
+}
+
+#[test]
+fn fast_hash_sees_every_word_and_the_tail() {
+    let base = vec![7u8; 1000];
+    let h = fast_hash(0, &base);
+    assert_eq!(h, fast_hash(0, &base), "deterministic");
+    for i in [0, 7, 8, 31, 32, 500, 991, 992, 999] {
+        let mut b = base.clone();
+        b[i] ^= 1;
+        assert_ne!(fast_hash(0, &b), h, "byte {i}");
+    }
+    assert_ne!(fast_hash(0, &base[..999]), h, "length counts");
+    assert_ne!(fast_hash(1, &base), h, "the seed counts");
+}
+
+#[test]
+fn raw_hash_counts_the_wrapped_palette_blocks() {
+    let mut v = vec![0u8; super::super::gs_mem::VRAM_SIZE];
+    // PSMT8 8x8 at TBP 0x100, CBP 0x3ffe (the palette span 0x3ffe..0x4002 wraps to blocks 0 and 1).
+    let t = 0x100u64 | 2 << 14 | 0x13 << 20 | 3 << 26 | 3 << 30 | 0x3ffe << 37;
+    let h0 = unsafe { raw_hash(v.as_ptr(), t) };
+    v[256 + 5] = 9; // block 1
+    assert_ne!(unsafe { raw_hash(v.as_ptr(), t) }, h0, "a write into the wrapped palette block is a change");
+    v[256 + 5] = 0;
+    v[3 * 256] = 9; // block 3: neither texels nor palette
+    assert_eq!(unsafe { raw_hash(v.as_ptr(), t) }, h0);
+}

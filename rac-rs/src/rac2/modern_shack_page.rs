@@ -318,8 +318,15 @@ fn hints(b: &mut Built, f: &Facts, m: &dyn TextMeasure) {
 fn prompt(b: &mut Built, f: &Facts) {
 	let Some(e) = f.shop.entries.get(b.sel) else { return };
 	let out = &mut b.prims;
-	out.push(Prim::Backdrop { blur_px: BLUR_PEEK, scrim: Rgba::rgba(4, 6, 12, 0.62) });
-	let d = Rect::new(400.0, 210.0, 480.0, 206.0);
+	// [b56 Q3] The ship preview keeps showing under the prompt: the old full-screen blur + scrim turned the middle window into a dark
+	// box and the dialog sat on it. Now four scrim bars dim everything but the window, and the dialog stands below it.
+	let h = hole();
+	let scrim = Rgba::rgba(4, 6, 12, 0.62);
+	const B: f32 = 5000.0; // [b57 M] review m10: the bars run past the design rect so the letterbox margins dim too
+	for r in [Rect::new(-B, -B, 1280.0 + 2.0 * B, h.y + B), Rect::new(-B, h.bottom(), 1280.0 + 2.0 * B, 720.0 - h.bottom() + B), Rect::new(-B, h.y, h.x + B, h.h), Rect::new(h.right(), h.y, 1280.0 - h.right() + B, h.h)] {
+		rrect(out, r, 0.0, scrim, None);
+	}
+	let d = Rect::new(400.0, h.bottom() + 14.0, 480.0, 206.0);
 	rrect(out, d, 16.0, Rgba::rgba(14, 20, 34, 0.97), Some((1.0, Rgba::rgba(255, 255, 255, 0.10))));
 	let (x, w) = (d.x + 26.0, d.w - 52.0);
 	text(out, x, d.y + 44.0, FontRole::Condensed, 30.0, TEXT, Align::Left, w, 0.0, &word(&ASK, f.lang).replace("{}", &e.name));
@@ -344,6 +351,9 @@ pub fn build(f: &Facts, m: &dyn TextMeasure) -> Option<Built> {
 		return None;
 	}
 	let sel = if s.prompt() { s.cur } else { f.focus.unwrap_or(s.cur) }.min(s.entries.len() - 1);
+	if rac_engine::ui::skin::v2() {
+		return Some(v2::build(f, m, sel)); // Modern 2.0 (build 100): modern2_shack.rs
+	}
 	let mut b = Built { prompt: s.prompt(), sel, count: s.entries.len(), ..Built::default() };
 	header(&mut b.prims, f, m);
 	let h = hole();
@@ -356,6 +366,12 @@ pub fn build(f: &Facts, m: &dyn TextMeasure) -> Option<Built> {
 	}
 	Some(b)
 }
+
+#[path = "modern2_shack.rs"]
+mod v2;
+#[cfg(test)]
+#[path = "modern2_shack_tests.rs"]
+mod v2_tests;
 
 #[cfg(test)]
 mod tests {

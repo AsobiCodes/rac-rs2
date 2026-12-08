@@ -81,6 +81,7 @@ pub fn run(iso: &str, dir: &str, o: &Opts) -> Result<(), String> {
 			boot::apply_wide(&mut m);
 		}
 		crate::ramdump::set_field(field);
+		crate::movie_overlay::gate_front(&mut m.cpu); // [b58 Q] as host/game.rs
 		if let Err(e) = m.frame() {
 			eprintln!("field {field}: {e} (pc {:08x})", m.cpu.pc);
 			break;

@@ -51,14 +51,14 @@ pub fn title_of(page_id: u32, parent_id: Option<u32>, parent: u32, manager: u32,
 
 /// The Classic title list of this field, None anywhere else (the game, the pause menu, the title's other pages).
 pub fn title(ram: &[u8]) -> Option<Title> {
-	if rd(ram, scr::TITLE_STATE) != 4 {
+	if scr::title_state(ram) != 4 {
 		return None;
 	}
 	let s = crate::modern_open::snap_now(ram)?;
 	let parent = rd(ram, s.page + 0xe0);
 	let parent_id = (parent != 0).then(|| rd(ram, parent + 0xe4));
-	let rows = if s.page_id == 8 { crate::modern_optlist::row_ids(ram, rd(ram, crate::modern_optlist::TITLE_LIST_TABLE)).map_or(0, |v| v.len()) } else { 0 };
-	title_of(s.page_id, parent_id, parent, scr::manager(ram, &s), rd(ram, scr::TITLE_STATE), rd(ram, scr::TITLE_CURSOR), rd(ram, crate::modern_optlist::TITLE_LIST_CURSOR), rows)
+	let rows = if s.page_id == 8 { crate::modern_optlist::row_ids(ram, rd(ram, crate::modern_optlist::title_list_table())).map_or(0, |v| v.len()) } else { 0 };
+	title_of(s.page_id, parent_id, parent, scr::manager(ram, &s), scr::title_state(ram), rd(ram, crate::disc_usa::va(scr::TITLE_CURSOR)), rd(ram, crate::modern_optlist::title_list_cursor()), rows) // [b71 M] USA: root cursor 0x1ff6a38 - 0xf0
 }
 
 /// The row of list `t` under (fx, fy) (fractions of the picture), if any. Pure.
@@ -74,6 +74,15 @@ pub fn row(t: &Title, fx: f32, fy: f32) -> Option<u8> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn no_title_list_while_the_main_loop_is_not_in_the_title() { // [b57 M] the intro flight after "Continue anyway?" keeps state 4
+		let mut ram = vec![0u8; 0x200_0000];
+		let put = |ram: &mut Vec<u8>, a: u32, v: u32| ram[a as usize..a as usize + 4].copy_from_slice(&v.to_le_bytes());
+		put(&mut ram, scr::TITLE_STATE, 4);
+		put(&mut ram, scr::TITLE_MODE, 6);
+		assert!(title(&ram).is_none());
+	}
 
 	#[test]
 	fn which_list_is_up() {

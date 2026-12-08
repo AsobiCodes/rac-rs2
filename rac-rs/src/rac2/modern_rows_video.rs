@@ -48,7 +48,7 @@ pub static VIDEO: [UiRow; 1] = [
 		TOG,
 		["Subtitles", "Sous-titres", "Untertitel", "Subt\u{ed}tulos", "Sottotitoli"],
 		[
-			"Shows the dialogue of the story movies as text: the game's own subtitles, hidden in the PAL menus.",
+			"Shows the dialogue of the story movies as text: the game's own subtitles (the PAL menus hide them; on USA the Options list's Subtitles row).",
 			"Affiche les dialogues des cin\u{e9}matiques en texte : les sous-titres du jeu, cach\u{e9}s dans les menus PAL.",
 			"Zeigt die Dialoge der Story-Filme als Text: die eigenen Untertitel des Spiels, in den PAL-Men\u{fc}s versteckt.",
 			"Muestra los di\u{e1}logos de las cinem\u{e1}ticas como texto: los subt\u{ed}tulos del propio juego, ocultos en los men\u{fa}s PAL.",

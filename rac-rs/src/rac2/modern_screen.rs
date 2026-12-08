@@ -17,8 +17,9 @@
 //!   records 0xb62 "Weapons" / 0xb63 next to each other (`Texts`). Planet names 0xb45 + level for levels 0..=23 [C names, order I],
 //!   0x1b23 Wupash Nebula (25), 0x1b22 Jamming Array (26).
 use crate::modern_open;
-use rac_engine::input::binds::{BIT, CIRCLE, CROSS, DPAD, TRIANGLE};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+pub use text_ids::{tid, untid};
+use rac_engine::input::binds::{BIT, CIRCLE, CROSS, DPAD, L1, R1, TRIANGLE};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 pub const UP: u16 = BIT[DPAD];
@@ -29,6 +30,40 @@ pub const START: u16 = 0x800;
 /// Menu manager word and the pause cursor's offset in its object [C].
 pub const MANAGER: u32 = 0x1a90cc;
 pub const PAUSE_CURSOR_OFF: u32 = 0x39160 + 0x4ac;
+/// [b71 M] The lowest PAL offset in the menu manager's object proven to sit 0xb0 lower on USA (the weapons cursor).
+pub const MGR_MOVED_FROM: u32 = 0x39b90;
+
+/// [b71 M] An offset in the menu manager's object (PAL) on the disc that runs. On USA the object is 0xb0 shorter from the weapons
+/// cursor up: every `lui rX,3; ori/addiu` offset the code forms from 0x39ba0 to 0x3fbd0 (52 offsets) is 0xb0 lower, 0x38000 /
+/// 0x39160 / 0x39620 are the same [C b71/m/offs.py on both pause dumps], and the pause pages' cursors read as on PAL at -0xb0
+/// (weapons 0x39b90, gadgets 0x3a098, items 0x3a558, Quick Select 0x3ad3c / 0x3ad80, list 0x3c210, help 0x3c3c8, sound 0x3db28) while
+/// the root cursor 0x3960c is unmoved [C RAM b71/m/mgrcmp.py, fields 3100..3600]. PAL: `pal` unchanged.
+#[inline]
+pub fn mgr_off(pal: u32) -> u32 {
+	if crate::disc_usa::usa() && pal >= MGR_MOVED_FROM { pal - 0xb0 } else { pal }
+}
+
+/// [b71 M] A word that should hold a menu manager pointer: on USA a value that is no RAM pointer counts as 0 (at the title USA's
+/// [0x1a9054] holds the boot string "...IOPRP255.IMG" where PAL's [0x1a90cc] is 0 [C RAM tdump 520 / 600 / 760]). PAL: `m` unchanged.
+/// [b71 M3] (corrected 2026-11-28: was a test of `m & 0x1ff_ffff` only) The word there is "PR55" = 0x35353250 at fields 520..960
+/// of the boot title [C RAM b70\c\tdump_usa, b71\m\d_ng_usa, `b71\m\m3_words.py`]: masked to 25 bits it is 0x1353250, a "pointer",
+/// so `gate` called the USA title a Pause and the card box's title test failed (the classic root and boxes of build 71's find-out
+/// f71). A pointer is now word aligned, below 32 MB after its segment bits, with a segment the EE uses (kuseg 0, uncached 2 / 3,
+/// kseg0 8, kseg1 0xa).
+#[inline]
+pub fn mgr_word(m: u32) -> u32 {
+	if crate::disc_usa::usa() && !is_ram_ptr(m) { 0 } else { m }
+}
+
+/// [b71 M3] Pure: `m` is a pointer into the EE's 32 MB of RAM above the kernel (see `mgr_word`).
+pub fn is_ram_ptr(m: u32) -> bool {
+	m & 3 == 0 && matches!(m >> 28, 0 | 2 | 3 | 8 | 0xa) && (0x10_0000..0x200_0000).contains(&(m & 0x0fff_ffff))
+}
+
+/// [b71 M] The menu manager word [`MANAGER`] on the disc that runs (`mgr_word`).
+pub fn manager_word(ram: &[u8]) -> u32 {
+	mgr_word(rd(ram, crate::disc_usa::va(MANAGER)))
+}
 pub const TITLE_CURSOR: u32 = 0x1ff6ae8;
 /// The title's state word (= G at the title): 4 once the panels show.
 pub const TITLE_STATE: u32 = 0x1f2840;
@@ -71,8 +106,8 @@ pub struct Facts {
 /// word is not (the title's own manager, 0x1fb8000 at 0x1a8dac [C fg1 0000]), also during the logos: the title's G (= 0x1f2840, no
 /// level's G is there [C fg1 levels 1-12, 22, 24-26]) and the title state word keep it out, so `gate` still sees the title.
 pub fn manager(ram: &[u8], s: &modern_open::Snap) -> u32 {
-	let m = rd(ram, MANAGER);
-	if m != 0 || s.g == TITLE_STATE || rd(ram, TITLE_STATE) == 4 {
+	let m = manager_word(ram);
+	if m != 0 || s.g == title_state_addr(ram) || rd(ram, title_state_addr(ram)) == 4 {
 		m
 	} else {
 		s.manager
@@ -84,7 +119,7 @@ pub fn manager(ram: &[u8], s: &modern_open::Snap) -> u32 {
 /// still the current page (mode word 6; the Save page's two exits set the state word to 1) [C RAM dumps hf1/fo2/dumps_no 830..1300,
 /// dumps_yes 1000..1450]: the modern root stayed drawn over the first ~8 s of the intro.
 pub fn title_state(ram: &[u8]) -> u32 {
-	title_state_of(rd(ram, TITLE_STATE), rd(ram, TITLE_MODE))
+	title_state_of(rd(ram, title_state_addr(ram)), rd(ram, crate::front_copy::addr(crate::disc_usa::va(TITLE_MODE), ram))) // [b58 Q] the copy after Quit Game keeps it 0x10 higher
 }
 
 /// Pure half of `title_state`.
@@ -111,7 +146,13 @@ pub fn gate(page_id: u32, parent: u32, manager: u32, title_state: u32) -> Option
 /// re-points its camera at [C: fg1 0357 RAM dumps, Esc at 300: page 2 / parent 0 from field 302 to 330, the camera's re-point at
 /// 302, the GS's frozen run from 304]: host/freeze.rs holds the world from that field on.
 pub fn pause_up(ram: &[u8]) -> bool {
-	modern_open::snap_now(ram).is_some_and(|s| matches!(gate(s.page_id, rd(ram, s.page + 0xe0), manager(ram, &s), rd(ram, TITLE_STATE)), Some(Kind::Pause)))
+	modern_open::snap_now(ram).is_some_and(|s| matches!(gate(s.page_id, rd(ram, s.page + 0xe0), manager(ram, &s), rd(ram, title_state_addr(ram))), Some(Kind::Pause)))
+}
+
+/// [b71 C] Where the title state word / the title's G is in `ram`: the USA copy of the front end after Quit Game moves it by -0x4000
+/// (0x1f27c0 -> 0x1ee7c0 [C b71\h dumps, front_copy RUNS_USA]); the PAL copy leaves it in place.
+pub fn title_state_addr(ram: &[u8]) -> u32 {
+	crate::front_copy::addr(crate::disc_usa::va(TITLE_STATE), ram)
 }
 
 fn rd(ram: &[u8], a: u32) -> u32 {
@@ -133,6 +174,9 @@ pub struct Texts {
 	anchor: u32,
 	/// The language byte the table was chosen for.
 	lang: u8,
+	/// [b103 M2] The level key when found and the hash of sampled records + strings (`modern_text_check`): `still` needs both.
+	key: u32,
+	print: u64,
 }
 
 fn rec_ok(ram: &[u8], a: u32) -> bool {
@@ -142,7 +186,7 @@ fn rec_ok(ram: &[u8], a: u32) -> bool {
 
 impl Texts {
 	fn anchor_ok(ram: &[u8], a: u32) -> bool {
-		rd(ram, a + 4) == 0xb62 && rd(ram, a + 20) == 0xb63 && rec_ok(ram, a)
+		rd(ram, a + 4) == tid(0xb62) && rd(ram, a + 20) == tid(0xb63) && rec_ok(ram, a) // [b71 M] USA 0x2be7 / 0x2be8
 	}
 
 	/// The text table column of the language word: 0 English, 1 French, 2 German, 3 Spanish, 4 Italian (0 or > 5 = English) [C: boot
@@ -160,10 +204,21 @@ impl Texts {
 		FINDER.with(|f| f.borrow_mut().find(ram))
 	}
 
-	/// The anchors in address order, up to `want` of them: the scan stops at the want-th.
+	/// The anchors of intact tables in address order, up to `want` of them: the scan stops at the want-th. [b103 M2] A table whose
+	/// strings are not intact (a dead table left over a level change) is skipped. [b103 K2] (review M1) There is no fallback to such a
+	/// table any more: no intact table = no table (the pause root shows retail's classic page, as before build 103 when none was found).
 	fn scan(ram: &[u8], want: usize) -> Vec<u32> {
 		let top = (ram.len() as u32).min(0x200_0000).saturating_sub(32);
-		(0x10_0000..top).step_by(4).filter(|&a| Texts::anchor_ok(ram, a)).take(want).collect()
+		let mut live = Vec::new();
+		for a in (0x10_0000..top).step_by(4).filter(|&a| Texts::anchor_ok(ram, a)) {
+			if Texts::around(ram, a, 0).intact(ram) {
+				live.push(a);
+				if live.len() >= want {
+					break;
+				}
+			}
+		}
+		live
 	}
 
 	/// The table around `anchor`, for the language `lang`.
@@ -175,12 +230,24 @@ impl Texts {
 		while rec_ok(ram, e + 16) {
 			e += 16;
 		}
-		Texts { start: s, n: (e - s) / 16 + 1, anchor, lang }
+		let n = (e - s) / 16 + 1;
+		let (key, print) = (text_check::level_key_now(ram), text_check::print(ram, s, n, anchor));
+		Texts { start: s, n, anchor, lang, key, print }
 	}
 
-	/// [b50 V4] Still the table of the current language word (a language change at the title moves the column).
+	/// [b103 M2] Whether this table's sampled strings have the packed shape of a live table (`modern_text_check::intact`).
+	fn intact(&self, ram: &[u8]) -> bool {
+		text_check::intact(ram, self.start, self.n, self.anchor)
+	}
+
+	/// [b50 V4] Still the table of the current language word (a language change at the title moves the column). [b103 M2] And of
+	/// the same level key, with the sampled records and strings unchanged since the find (R42 / R48: a dead table whose anchor
+	/// records survived a level change while its strings were overwritten).
 	pub fn still(&self, ram: &[u8]) -> bool {
-		Texts::anchor_ok(ram, self.anchor) && lang_of(ram) == self.lang
+		Texts::anchor_ok(ram, self.anchor)
+			&& lang_of(ram) == self.lang
+			&& text_check::level_key_now(ram) == self.key
+			&& text_check::print(ram, self.start, self.n, self.anchor) == self.print
 	}
 
 	/// The text of `id` (None: no record).
@@ -190,6 +257,7 @@ impl Texts {
 
 	/// `get` for long texts (descriptions): reads up to `n` bytes of the record's string.
 	pub fn get_n(&self, ram: &[u8], id: u32, n: usize) -> Option<String> {
+		let id = tid(id); // [b71 M] the pack names PAL ids
 		let a = (0..self.n).map(|k| self.start + 16 * k).find(|&a| rd(ram, a + 4) == id)?;
 		let p = (rd(ram, a) & 0x1ff_ffff) as usize;
 		ram.get(p..(p + n).min(ram.len())).map(decode)
@@ -197,7 +265,7 @@ impl Texts {
 }
 
 fn lang_of(ram: &[u8]) -> u8 {
-	ram.get(LANG_WORD as usize).copied().unwrap_or(0)
+	ram.get(crate::disc_usa::va(LANG_WORD) as usize).copied().unwrap_or(0)
 }
 
 /// [b50 V4] What `Texts::find` remembers between calls (it is called by every page reader on every cache miss).
@@ -206,45 +274,59 @@ pub struct Finder {
 	/// Anchors of the last scan, in address order; `complete` = the scan ran to the end of RAM (no more exist).
 	anchors: Vec<u32>,
 	complete: bool,
-	/// (language, level, title state, manager) of the last scan that found nothing, and the calls answered from it since.
+	/// (language, level key, title state, manager) of the last scan that found no intact table, the field of that scan and the
+	/// fields it is trusted for (`wait`: [b103 K2] doubles per repeated miss of the same key, `MISS_FIELDS`..`MISS_FIELDS_MAX`).
 	miss: Option<[u32; 4]>,
-	skipped: u32,
+	miss_at: u64,
+	wait: u64,
 	/// Full-RAM scans made (tests).
 	pub scans: u32,
 }
 
-/// Calls answered from a remembered miss before the RAM is scanned again anyway (a table can appear without any key changing).
-const MISS_RECHECK: u32 = 300;
+/// [b103 M2] (R42) Fields after which a remembered miss is scanned again under the same key. A debug warp clears the old table and
+/// the new level's table arrives later under the SAME key [C b103/M/dumps_w1, warp 19 -> 20: no table at fields 140..600, level
+/// 20's at 800; the pause stayed classic at 1300 / 1600 on rc2_b102_1.exe while its texts were all in RAM].
+pub const MISS_FIELDS: u64 = 30;
+/// [b103 K2] (review M1) The longest wait between two scans of one unchanged key: each further miss doubles the wait up to this, so
+/// a key with no intact table for good (a layout the rule does not judge) costs one full-RAM scan per ~4 s with a page up, not per
+/// 0.5 s. A level-key / language / menu change scans at once.
+pub const MISS_FIELDS_MAX: u64 = 240;
 
 impl Finder {
 	fn key(ram: &[u8]) -> [u32; 4] {
-		[lang_of(ram) as u32, rd(ram, LEVEL), rd(ram, TITLE_STATE), rd(ram, MANAGER)]
+		[lang_of(ram) as u32, text_check::level_key_now(ram), rd(ram, title_state_addr(ram)), manager_word(ram)]
 	}
 
 	pub fn find(&mut self, ram: &[u8]) -> Option<Texts> {
+		self.find_at(ram, ee_oracle::cold::FIELD.load(Ordering::Relaxed))
+	}
+
+	/// `find` at game field `field`.
+	pub fn find_at(&mut self, ram: &[u8], field: u64) -> Option<Texts> {
 		let lang = lang_of(ram);
 		let col = Texts::column(lang);
-		// The known place first: every anchor of the last scan must still be one.
+		// The known place first: every anchor of the last scan must still be one, and [b103 M2] the chosen table intact.
 		if !self.anchors.is_empty() && self.anchors.iter().all(|&a| Texts::anchor_ok(ram, a)) && (self.complete || self.anchors.len() > col) {
-			let a = *self.anchors.get(col).unwrap_or(&self.anchors[0]);
-			return Some(Texts::around(ram, a, lang));
+			let t = Texts::around(ram, *self.anchors.get(col).unwrap_or(&self.anchors[0]), lang);
+			if t.intact(ram) {
+				return Some(t);
+			}
 		}
 		let key = Finder::key(ram);
-		if self.miss == Some(key) && self.skipped < MISS_RECHECK {
-			self.skipped += 1;
+		if self.miss == Some(key) && field.wrapping_sub(self.miss_at) < self.wait {
 			return None;
 		}
 		self.scans += 1;
 		self.anchors = Texts::scan(ram, col + 1);
 		self.complete = self.anchors.len() < col + 1;
-		self.skipped = 0;
 		if self.anchors.is_empty() {
+			self.wait = if self.miss == Some(key) { (self.wait * 2).clamp(MISS_FIELDS, MISS_FIELDS_MAX) } else { MISS_FIELDS };
 			self.miss = Some(key);
+			self.miss_at = field;
 			return None;
 		}
 		self.miss = None;
-		let a = *self.anchors.get(col).unwrap_or(&self.anchors[0]);
-		Some(Texts::around(ram, a, lang))
+		Some(Texts::around(ram, *self.anchors.get(col).unwrap_or(&self.anchors[0]), lang))
 	}
 }
 
@@ -345,6 +427,70 @@ impl Drive {
 
 	pub fn busy(&self) -> bool {
 		self.target.is_some() || self.back || self.phase != 0
+	}
+}
+
+/// [b58 M4] The extra Achievements tab (modern_ach.rs `page`, the entry after the game's seven rows) holds the selection.
+static EXTRA_SEL: AtomicBool = AtomicBool::new(false);
+
+/// [b59 M1] Buttons the extra tab's moves ate: kept from the game until they are released (a held arrow is no new press).
+static EATEN: AtomicU16 = AtomicU16::new(0);
+
+/// Pure: (eaten buttons still held, the pad the game gets) from the old eaten set, this field's new mask and the pad.
+pub fn eat_held(eaten: u16, mask: u16, b: u16) -> (u16, u16) {
+	let e = (eaten | mask) & b;
+	(e, b & !e)
+}
+
+/// True while the extra Achievements tab is the selected entry of the pause root (host/screens.rs draws it so).
+pub fn extra_selected() -> bool {
+	EXTRA_SEL.load(Ordering::Relaxed)
+}
+
+/// Pure: the extra tab's selection from the pad's new presses. Returns (selected, open the list, buttons the game must not see).
+/// Down / Right from the last row (cursor `cur` of `rows`) selects it, Up / Left goes back to that row, Cross opens the list,
+/// any other press leaves it. Nothing without the achievements (`avail` false).
+pub fn extra_step(sel: bool, cur: usize, rows: usize, avail: bool, new: u16) -> (bool, bool, u16) {
+	let (up, down, cross) = (UP | LEFT, DOWN | RIGHT, BIT[CROSS]);
+	if !avail {
+		return (false, false, 0);
+	}
+	if !sel {
+		return if rows > 0 && cur + 1 == rows && new & down != 0 { (true, false, down) } else { (false, false, 0) };
+	}
+	if new & up != 0 {
+		(false, false, up)
+	} else if new & cross != 0 {
+		(true, true, cross)
+	} else if new & down != 0 {
+		(true, false, down)
+	} else if new & (BIT[CIRCLE] | BIT[TRIANGLE] | START) != 0 {
+		(false, false, 0)
+	} else {
+		(true, false, 0)
+	}
+}
+
+/// [b85 N] L1 / R1 as Left / Right (the pause root's tab walk).
+pub fn shoulders_as_dpad(b: u16) -> u16 {
+	let mut o = b & !(BIT[L1] | BIT[R1]);
+	if b & BIT[L1] != 0 {
+		o |= LEFT;
+	}
+	if b & BIT[R1] != 0 {
+		o |= RIGHT;
+	}
+	o
+}
+
+/// [b85 N] rac-rs2#22 ("B and Y act inconsistently"): retail's lists back out with Triangle only, the PC pages with Circle. With the
+/// controller in use (a mouse click is the game's Circle in the keyboard table, so never with the keyboard) Circle on a modern
+/// sub page is Triangle: one Back button everywhere.
+pub fn circle_back(b: u16) -> u16 {
+	if b & BIT[CIRCLE] != 0 && !crate::pc_prompts::keyboard_in_use() {
+		(b & !BIT[CIRCLE]) | BIT[TRIANGLE]
+	} else {
+		b
 	}
 }
 
@@ -462,7 +608,7 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	// [PC] The page the menu is on, for the window's hold over retail's short gaps (host/screens_hold.rs); no RAM write.
 	let parent = |p: u32| if p == 0 { 0 } else { rd(ram, p + 0xe4) };
 	// [b45 P3] B13: with the game mode word, so the vendor / Ship Shack / Galactic Map pages are held over short gaps too.
-	let mode = rd(ram, if rd(ram, LEVEL) == 1 { crate::modern_vendor::MODE_L1 } else { crate::modern_vendor::MODE });
+	let mode = rd(ram, if rd(ram, crate::disc_usa::va(LEVEL)) == 1 { crate::disc_usa::va(crate::modern_vendor::MODE_L1) } else { crate::disc_usa::va(crate::modern_vendor::MODE) });
 	crate::host::screens_hold::note(s.as_ref().map_or(0, |s| s.page_id), s.as_ref().map_or(0, |s| parent(rd(ram, s.page + 0xe0))), mgr != 0, mode);
 	if crate::modern_card_box::active() {
 		return None; // [b57 NG] a title dialog is up: its own modern box (modern_card_box.rs) or retail's picture, never a frozen root
@@ -480,15 +626,15 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	let texts = texts(ram, g)?;
 	let (ids, cur): (&[u32], u32) = match kind {
 		Kind::Pause => (&PAUSE_IDS, rd(ram, mgr.wrapping_add(PAUSE_CURSOR_OFF))),
-		Kind::Title => (&TITLE_IDS, rd(ram, TITLE_CURSOR)),
+		Kind::Title => (&TITLE_IDS, rd(ram, crate::disc_usa::va(TITLE_CURSOR))),
 	};
 	let rows = ids.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
 	if cur as usize >= rows.len() {
 		return None;
 	}
-	let level = rd(ram, LEVEL);
+	let level = rd(ram, crate::disc_usa::va(LEVEL));
 	let site = site_id(level).and_then(|id| texts.get(ram, id)).unwrap_or_default();
-	Some(Facts { kind, cur: cur as usize, rows, site, bolts: rd(ram, BOLTS) as i32 })
+	Some(Facts { kind, cur: cur as usize, rows, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32 })
 }
 
 fn texts(ram: &[u8], g: &mut Game) -> Option<Texts> {
@@ -516,6 +662,8 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let Some(f) = f else {
 		*lock(&FACTS) = None;
 		*lock(&QUIT) = Quit::default();
+		EXTRA_SEL.store(false, Ordering::Relaxed);
+		EATEN.store(0, Ordering::Relaxed);
 		(g.drive, g.seq, g.last) = (Drive::default(), SEQ.load(Ordering::Relaxed), b);
 		crate::modern_tabs::root_gone(modern_open::page_id_now(ram).is_some()); // [PC] nav lane
 		return (b, s);
@@ -524,15 +672,39 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	if seq != g.seq {
 		g.seq = seq;
 		if let Some((row, pick, back)) = lock(&REQ).take() {
+			EXTRA_SEL.store(false, Ordering::Relaxed); // [b58 M4] a click on a row takes the selection back
 			g.drive = Drive { target: Some(row), confirm: pick, back, at: cursor_at(ram, f.kind), ..Drive::default() };
 		}
 	}
 	// [PC] nav lane: a tab clicked on a sub page (modern_tabs.rs): the root cursor written to it and Cross, in one field.
 	if f.kind == Kind::Pause && !g.drive.busy() {
 		if let Some(tab) = crate::modern_tabs::take_root() {
-			g.drive = Drive { target: Some(tab), confirm: true, at: cursor_at(ram, f.kind), direct: true, ..Drive::default() };
+			if tab >= PAUSE_IDS.len() {
+				crate::modern_tabs::cancel(); // [b85 N] the extra Achievements tab clicked on a sub page: open the list at the root
+				crate::ach::open();
+			} else {
+				g.drive = Drive { target: Some(tab), confirm: true, at: cursor_at(ram, f.kind), direct: true, ..Drive::default() };
+			}
 		}
 	}
+	// [b85 N] rac-rs2#22: L1 / R1 walk the pause root's tabs like Left / Right (retail's root ignores them).
+	let (b, new) = if f.kind == Kind::Pause { (shoulders_as_dpad(b), shoulders_as_dpad(new)) } else { (b, new) };
+	// [b58 M4] The extra Achievements tab under the pause root's seven rows is reached with the arrows too.
+	let b = if f.kind == Kind::Pause && !g.drive.busy() {
+		let (sel, open, mask) = extra_step(EXTRA_SEL.load(Ordering::Relaxed), f.cur, f.rows.len(), rac_engine::achievements::available(), new);
+		EXTRA_SEL.store(sel, Ordering::Relaxed);
+		if open {
+			EXTRA_SEL.store(false, Ordering::Relaxed);
+			crate::ach::open();
+		}
+		let (e, out) = eat_held(EATEN.load(Ordering::Relaxed), mask, b); // [b59 M1] until released
+		EATEN.store(e, Ordering::Relaxed);
+		out
+	} else {
+		EXTRA_SEL.store(false, Ordering::Relaxed);
+		EATEN.store(0, Ordering::Relaxed);
+		b
+	};
 	let mut out = match f.kind {
 		Kind::Pause => pause_pad(b),
 		Kind::Title => {
@@ -562,6 +734,14 @@ fn cursor_at(ram: &[u8], kind: Kind) -> u32 {
 		0
 	}
 }
+
+/// [b71 M] PAL text ids -> the disc that runs.
+#[path = "modern_text_ids.rs"]
+pub mod text_ids;
+
+/// [b103 M2] Is a cached text table still the live one.
+#[path = "modern_text_check.rs"]
+mod text_check;
 
 #[cfg(test)]
 #[path = "modern_screen_tests.rs"]

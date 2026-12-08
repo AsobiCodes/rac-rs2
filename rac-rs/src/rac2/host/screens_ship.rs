@@ -64,7 +64,9 @@ pub(super) fn draw(g: &mut Gpu) -> bool {
 /// The retail overlay is left out but for the ship: its picture region (`page::SHIP`) is cut out of the overlay quad and drawn in the
 /// page's window (`page::hole`) over a dark backdrop, so the ship shows and turns as in Classic.
 fn place_ship(g: &mut Gpu) {
-	let ov: Vec<_> = g.hud.iter().filter(|q| q.tex == RETAIL_OV_TEX).cloned().collect();
+	// [b58 M2] The sharp HUD's layer (RETAIL_HD_TEX) is cropped the same way: from 1920 px wide up the ship's picture is drawn there, and
+	// leaving it out showed an empty window (find-out runs b58\m_shack: 1280x960 and 1280x720 show the ship, 1920x1080 and up do not).
+	let ov: Vec<_> = g.hud.iter().filter(|q| q.tex == RETAIL_OV_TEX || q.tex == RETAIL_HD_TEX).cloned().collect();
 	g.hud.retain(|q| q.tex != RETAIL_OV_TEX && q.tex != RETAIL_HD_TEX);
 	let hs = super::screens::hud_size(g);
 	let (w, (fx, fy, fw, fh)) = (Scale::fit(hs.0, hs.1).to_window(page::hole()), page::SHIP);

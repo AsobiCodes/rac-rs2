@@ -110,8 +110,8 @@ mod tests {
 	#[test]
 	fn a_real_level_dump_has_one_marker_with_a_collision_pointer() {
 		// Aranos at field 2000 (the research dump, when present; moby table 0x1964480..0x199a680): the marker the slot basis - 0x465c points to.
-		let Ok(ram) = std::fs::read("E:/ratchet/rac2/runs/ram2000.bin") else {
-			eprintln!("research dump E:/ratchet/rac2/runs/ram2000.bin not present: skipped");
+		let Ok(ram) = std::fs::read("DEVTREE/rac2/runs/ram2000.bin") else {
+			eprintln!("research dump DEVTREE/rac2/runs/ram2000.bin not present: skipped");
 			return;
 		};
 		let mobys: Vec<u32> = (0x196_4480u32..0x199_a680).step_by(0x100).collect();

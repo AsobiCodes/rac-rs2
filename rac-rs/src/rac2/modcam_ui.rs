@@ -24,6 +24,9 @@ struct Ui {
 
 static UI: Mutex<Ui> = Mutex::new(Ui { look: [0.0; 2], zoom: 0.0, keys: [0; 2] });
 static FEED: Mutex<Option<Vec<(u32, u32, Input)>>> = Mutex::new(None);
+/// [b73 L2] The mouse counts of the last fields handed to the game with the Modern camera (`take_ui`), for the late mouse look;
+/// [b74 M] also what the hand made of them and its drive (`with_ring`). Lock order: UI before RING (`take_ui`, `snapshot`).
+static RING: Mutex<crate::late_look::Ring> = Mutex::new(crate::late_look::Ring::new());
 /// The input of the field the game thread runs now (`take_ui`), for the camera hand.
 static CUR: Mutex<(u32, Input)> = Mutex::new((0, Input { look: [0; 2], aim: false, strafe: false, zoom: 0, keys: [0; 2] }));
 
@@ -56,8 +59,21 @@ fn env_choice(v: Option<&str>) -> Option<bool> {
 	}
 }
 
+/// [b76 M, review b75 A M-m1] A mouse count was seen this session (raw window motion in `ui_mouse`, or counts a field took in
+/// `take_ui`: the feed's, a replay's): only then does the camera hand run the late look's four wall tests (`modcam_hand::late_walls`),
+/// so a pad-only player pays nothing for them. Set before the first counts reach a field, so that field's hand already runs them.
+static MOUSE_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether a mouse count was seen this session (`MOUSE_SEEN`).
+pub fn mouse_seen() -> bool {
+	MOUSE_SEEN.load(Ordering::Relaxed)
+}
+
 /// Raw mouse motion while the cursor is captured (window thread).
 pub fn ui_mouse(dx: f32, dy: f32) {
+	if dx != 0.0 || dy != 0.0 {
+		MOUSE_SEEN.store(true, Ordering::Relaxed);
+	}
 	if let Ok(mut u) = UI.lock() {
 		u.look[0] += dx;
 		u.look[1] += dy;
@@ -130,12 +146,23 @@ impl Ui {
 /// Classic camera: only the pad's own R2 as `aim`, `strafe` stays false (no feed, no keys; the code ignores the scripted feed), so the game's pad
 /// is never touched by this module; the mouse counts only while first person is up (`modcam_fp`).
 pub fn take_ui(n: u32, pad: u16) -> Input {
-	let out = if modern() {
+	let on = modern();
+	let out = if on {
 		let Ok(mut u) = UI.lock() else { return Input::default() };
 		let Ok(mut f) = FEED.lock() else { return Input::default() };
 		let w = u.take(n, pad, f.get_or_insert_with(feed));
 		// A replay with the recording's camera input (modcam_rec.rs): that, not the window's.
-		crate::modcam_rec::replayed(n).unwrap_or(w)
+		let out = crate::modcam_rec::replayed(n).unwrap_or(w);
+		// [b73 L2] late_look.rs: what this field takes (the window's, the feed's or a replay's counts). [b74 M, review A m1] Pushed
+		// while the window's lock is still held (`snapshot` takes the same locks in the same order: UI, then RING), so a redraw never
+		// finds this field's counts in neither place.
+		if out.look != [0, 0] {
+			MOUSE_SEEN.store(true, Ordering::Relaxed);
+		}
+		if let Ok(mut r) = RING.lock() {
+			r.push(n, out.look);
+		}
+		out
 	} else if crate::modcam_fp::live() {
 		// Classic in first person (R&C1 fp_look works with Classic too): only the mouse counts, for `modcam_fp::pre_field`.
 		let Ok(mut u) = UI.lock() else { return Input::default() };
@@ -160,6 +187,25 @@ pub fn take_ui(n: u32, pad: u16) -> Input {
 /// The input `take_ui` gave for the field now running (the field number, the input): for the camera hand inside `m.frame()`.
 pub fn current() -> (u32, Input) {
 	CUR.lock().map_or((0, Input::default()), |c| *c)
+}
+
+/// [b73 L2, b74 M] Render thread (late_look.rs): the ring (the counts of the last fields handed out with Modern, what the hand made
+/// of them, its drive) and the window's counts not handed out yet (none under a replay or a scripted pad: their counts are in the
+/// file). [b74 M, review A m1] UI, then RING, both held at once: the order `take_ui` takes them in (no deadlock), so a field taken
+/// meanwhile is either still in the window's counts or already in the ring.
+pub fn snapshot() -> Option<(crate::late_look::Ring, [f32; 2])> {
+	let u = UI.lock().ok()?;
+	let window = if WINDOW_INPUT.load(Ordering::Relaxed) { u.look } else { [0.0; 2] };
+	let r = *RING.lock().ok()?;
+	drop(u);
+	Some((r, window))
+}
+
+/// [b74 M] Game thread, the follow hand after a field (late_look.rs `publish`): the ring alone (no other lock held).
+pub fn with_ring(f: impl FnOnce(&mut crate::late_look::Ring)) {
+	if let Ok(mut r) = RING.lock() {
+		f(&mut r);
+	}
 }
 
 /// Game thread, once per field before `take_ui`: the pad's right stick bytes (`m.set_pad`'s `s[0]`, `s[1]`).

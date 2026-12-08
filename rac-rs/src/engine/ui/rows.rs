@@ -59,6 +59,24 @@ pub struct Needs {
 	pub max: i32,
 }
 
+/// [PC] A row that does nothing in a situation the menu itself knows (user 2026-11-13: "if something is obsolete in a particular
+/// situation it should be greyed out"): row `row` is greyed while the value of row `by` is within `min..=max`. A greyed row stays
+/// in its place and keeps its value (the setting comes back unchanged when the situation ends), but it is drawn dim and ignores
+/// left / right, a click, a drag and Reset; its detail panel shows `why`. (`Needs` is the other way round: the row is hidden.)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dead {
+	pub row: &'static str,
+	pub by: &'static str,
+	pub min: i32,
+	pub max: i32,
+	pub why: T5,
+}
+
+/// The rule that greys `row` for the values the rows hold (`value_of`: None = unknown row = live). Pure.
+pub fn dead_rule<'a>(table: &'a [Dead], row: &str, value_of: &dyn Fn(&str) -> Option<i32>) -> Option<&'a Dead> {
+	table.iter().filter(|d| d.row == row).find(|d| value_of(d.by).is_some_and(|v| (d.min..=d.max).contains(&v)))
+}
+
 pub struct UiRow {
 	/// Stable id the pack's `get` / `set` know the row by.
 	pub id: &'static str,
@@ -146,6 +164,8 @@ pub struct UiMenu {
 	/// shown; `validate` refuses an id that is also a row.
 	pub preset_also: &'static [(&'static str, i32)],
 	pub needs: &'static [NeedsRule],
+	/// [PC] Rows greyed in a situation (`Dead`); empty = none.
+	pub dead: &'static [Dead],
 	pub notices: &'static [Notice],
 	pub chrome: UiChrome,
 }
@@ -245,6 +265,12 @@ impl UiMenu {
 					chain.push(n.row);
 					next = self.find(n.row).and_then(|x| x.needs);
 				}
+			}
+		}
+		for d in self.dead {
+			match (self.find(d.row), self.find(d.by)) {
+				(Some(_), Some(_)) if d.row != d.by && d.min <= d.max && d.why.iter().all(|s| !s.is_empty()) => {}
+				_ => bad.push(format!("dead rule {} by {} names an unknown row, itself, an empty range or an empty text", d.row, d.by)),
 			}
 		}
 		for n in self.notices {

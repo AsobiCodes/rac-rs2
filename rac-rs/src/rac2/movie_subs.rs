@@ -92,9 +92,10 @@ pub fn read(ram: &[u8], base: u32, lang: u32, on: bool, wide: bool, screen_h: i3
 	s
 }
 
-/// The display-frame count of the movie's `frames`-th shown picture (25 a second; the first is count 0) at `rate` fields a second.
+/// The display-frame count of the movie's `frames`-th shown picture (the disc's movie rate: 25 a second PAL, 29.97 USA [b70];
+/// the first is count 0) at `rate` fields a second.
 pub fn count_of(frames: u64, rate: f32) -> i32 {
-	(frames.saturating_sub(1) as f64 * rate as f64 / 25.0) as i32
+	(frames.saturating_sub(1) as f64 * rate as f64 / crate::movie::movie_fps()) as i32
 }
 
 /// A faded line's opacity at `count` (retail: alpha (edge distance + 1) << 27 within 17 frames of an edge, 0x80 = opaque).

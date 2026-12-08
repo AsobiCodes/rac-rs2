@@ -37,6 +37,10 @@ pub(in crate::gsfull) struct GsOvl {
     /// reads it). Its own plane, not the buffer's top byte: the game keeps data there (Boldan: Ratchet's and his ship's T8H
     /// indices at TBP 0..0x6ff, under a 512 x 512 HUD buffer at FBP 0), which a clear to 0xff000000 turned into one colour.
     t: Vec<u8>,
+    /// [b86 X] The see-through share above the whole native picture per overlay pixel (1024 x 1024, 0 = none; [b87 R1] halved:
+    /// t + 2 tb = 255 T up to `OVL_T_MAX` 765 = 3 x): a pass that brightens the frame under it (the explosion flash disc, Cd As + Cd).
+    /// Allocated and cleared with `t`.
+    tb: Vec<u8>,
     /// The grabbed-backdrop area (grab.rs; `set_grab`): None = off.
     pub(super) grab: Option<Grab>,
     /// The IMAGE transfer in progress lands in the area: its data is dropped (`Gs::image`; reset by every TRXDIR write).
@@ -153,6 +157,7 @@ impl Gs {
         self.finish();
         if self.ovl.t.is_empty() {
             self.ovl.t = vec![255; PLANE];
+            self.ovl.tb = vec![0; PLANE];
         }
         let l = luts();
         for y in y0..y0 + h {
@@ -164,6 +169,7 @@ impl Gs {
                 if x < 1024 && y < 1024 {
                     let i = (y * 1024 + x) as usize;
                     self.ovl.t[i] = 255;
+                    self.ovl.tb[i] = 0;
                     if !self.ovl.z.is_empty() {
                         self.ovl.z[i] = 0;
                         self.ovl.z[PLANE + i] = 0;
@@ -181,6 +187,44 @@ impl Gs {
             let t = if x < 1024 && y < 1024 { self.ovl.t.get((y * 1024 + x) as usize).copied().unwrap_or(255) } else { 255 };
             p[3] = 255 - t;
         }
+    }
+
+    /// [b86 X] The boost plane of the w x h overlay picture (`overlay_cover`'s pixels; `ovl_pipe::Frame::boost`): per pixel the share of
+    /// the native picture above the whole one, halved ([b87 R1] 255 = 3 x, 128 = 2 x), or an empty Vec when no pixel has any (the usual
+    /// field: nothing to send).
+    pub fn overlay_boost(&mut self, w: u32, h: u32) -> Vec<u8> {
+        self.finish();
+        let (cw, ch) = (w.min(1024) as usize, h.min(1024) as usize);
+        if super::super::gs_raster::boost_log() {
+            self.boost_report(cw, ch);
+        }
+        if self.ovl.tb.is_empty() || !(0..ch).any(|y| self.ovl.tb[y * 1024..y * 1024 + cw].iter().any(|&b| b != 0)) {
+            return Vec::new();
+        }
+        let mut out = vec![0u8; (w * h) as usize];
+        for y in 0..ch {
+            out[y * w as usize..y * w as usize + cw].copy_from_slice(&self.ovl.tb[y * 1024..y * 1024 + cw]);
+        }
+        out
+    }
+
+    /// [b88 X] `RAC2_BOOSTLOG=1`: this field's brightening pixels (`gs_raster::BOOST_N`, then cleared) and the boost plane in the
+    /// picture's area (bytes > 0, > 127, largest) on stderr.
+    #[cold]
+    fn boost_report(&self, cw: usize, ch: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let n = super::super::gs_raster::BOOST_N.each_ref().map(|a| a.swap(0, Relaxed));
+        let (mut nz, mut hi, mut mx) = (0usize, 0usize, 0u8);
+        if !self.ovl.tb.is_empty() {
+            for y in 0..ch {
+                for &b in &self.ovl.tb[y * 1024..y * 1024 + cw] {
+                    nz += (b != 0) as usize;
+                    hi += (b > 127) as usize;
+                    mx = mx.max(b);
+                }
+            }
+        }
+        eprintln!("boostlog gs: px {} t>255 {} no-plane {} fbmsk {} tmax {} | plane {cw}x{ch} alloc {} nz {nz} >127 {hi} max {mx} target {:?}", n[0], n[1], n[2], n[3], n[4], !self.ovl.tb.is_empty(), self.ovl.target);
     }
 
     /// make_ctx in an overlay field: the first HUD draw picks (and clears) the overlay buffer; draws into it get Ctx::ovl.
@@ -208,6 +252,7 @@ impl Gs {
             cx.ozfar = self.ovl.space;
             // The clear above allocated the see-through plane (the target is always cleared before its first draw).
             cx.ot = if self.ovl.t.is_empty() { 0 } else { self.ovl.t.as_mut_ptr() as usize };
+            cx.otb = if self.ovl.tb.is_empty() { 0 } else { self.ovl.tb.as_mut_ptr() as usize };
         }
     }
 
@@ -327,5 +372,22 @@ mod tests {
         let mut rgba = vec![9u8; 8];
         g.overlay_cover(&mut rgba, 2);
         assert_eq!((rgba[3], rgba[7]), (0, 0));
+    }
+
+    /// [b86 X] The boost plane: cleared with the see-through plane, empty when no pixel of the picture has a share above the whole
+    /// native picture (nothing sent), else the w x h bytes; a share outside the picture does not count.
+    #[test]
+    fn overlay_boost_is_empty_unless_a_pixel_of_the_picture_is_brightened() {
+        let mut g = Gs::new(vec![0u8; VRAM_SIZE], 0);
+        assert!(g.overlay_boost(2, 2).is_empty(), "no overlay field yet");
+        g.ovl.t = vec![255; PLANE];
+        g.ovl.tb = vec![7; PLANE];
+        g.overlay_clear((0, 8, 0, 0, 512, 448));
+        assert!(g.overlay_boost(512, 448).is_empty(), "cleared");
+        g.ovl.tb[5 * 1024 + 600] = 9;
+        assert!(g.overlay_boost(512, 448).is_empty(), "outside the picture");
+        g.ovl.tb[1024 + 1] = 245;
+        let b = g.overlay_boost(2, 2);
+        assert_eq!(b, vec![0, 0, 0, 245]);
     }
 }

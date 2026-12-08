@@ -7,7 +7,7 @@
 //! like R&C1's class 4]). The camera hand reads the unflipped merged bytes (`modcam_ui::note_stick`) and flips them itself, so nothing
 //! is flipped twice. Classic changes nothing. The camera record cell is `basis - 0x4730` [C: Aranos, level 1].
 
-use crate::addrs::{Addrs, OPT_LR};
+use crate::addrs::OPT_LR;
 use rac_formats::bytes::{u16_at, u32_at};
 use std::sync::Mutex;
 
@@ -16,13 +16,8 @@ pub const FREE_LOOK_CLASS: i16 = 4;
 /// The cell holding the current camera record is this far below the render basis [C].
 const CUR_BELOW_BASIS: u32 = 0x4730;
 
-struct Cache {
-	level: Option<u32>,
-	addrs: Option<Addrs>,
-	tries: u32,
-}
-
-static CACHE: Mutex<Cache> = Mutex::new(Cache { level: None, addrs: None, tries: 0 });
+/// [b76 A, review A-m3] The level's render state, re-validated (`aim_point::LevelAddrs`; build 75 kept the first find per level key).
+static CACHE: Mutex<crate::aim_point::LevelAddrs> = Mutex::new(crate::aim_point::LevelAddrs::new());
 
 /// Game thread, once per field before `set_pad`: `sticks` = the pad's [rx, ry, lx, ly] as the game would get them, `keys` = the
 /// camera keys' share (`Input::keys`). Unchanged unless the Modern camera is on and retail's follow / free look camera is current.
@@ -34,7 +29,7 @@ pub fn game_sticks(ram: &[u8], sticks: [u8; 4], keys: [i8; 2]) -> [u8; 4] {
 	if class != 0 && class != FREE_LOOK_CLASS {
 		return sticks;
 	}
-	let lr_reversed = u32_at(ram, OPT_LR as usize).is_ok_and(|w| w == 0);
+	let lr_reversed = u32_at(ram, crate::disc_usa::va(OPT_LR) as usize).is_ok_and(|w| w == 0);
 	let [rx, ry] = crate::modcam_pose::camera_sticks([sticks[0], sticks[1]], keys, class == FREE_LOOK_CLASS, lr_reversed);
 	[rx, ry, sticks[2], sticks[3]]
 }
@@ -42,18 +37,8 @@ pub fn game_sticks(ram: &[u8], sticks: [u8; 4], keys: [i8; 2]) -> [u8; 4] {
 /// The current camera record of the running level: (record address, its class `+0x86`, the camera basis); None while the level's
 /// addresses are not found yet (retried every 30 calls) or the cell holds no record. Game thread, once per field (also `modcam_fp`).
 pub fn current_record(ram: &[u8]) -> Option<(u32, i16, u32)> {
-	let level = u32_at(ram, ee_oracle::rc2::LEVEL as usize).ok()?;
-	let mut g = CACHE.lock().ok()?;
-	if g.level != Some(level) {
-		*g = Cache { level: Some(level), addrs: None, tries: 0 };
-	}
-	if g.addrs.is_none() {
-		g.tries += 1;
-		if g.tries % 30 == 1 {
-			g.addrs = crate::scan_timing::timed("sticks_addrs", || Addrs::find(ram));
-		}
-	}
-	let a = g.addrs?;
+	let level = crate::disc_usa::level_key(u32_at(ram, ee_oracle::rc2::level_addr() as usize).ok()?); // [b75 A] USA: follows the image
+	let a = CACHE.lock().ok()?.get(ram, level, "sticks_addrs").0?;
 	let rec = u32_at(ram, a.basis.wrapping_sub(CUR_BELOW_BASIS) as usize).map_or(0, |w| (w & 0x01ff_ffff) as usize);
 	if rec == 0 || rec + 0x90 > ram.len() {
 		return None;

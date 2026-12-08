@@ -36,7 +36,11 @@ ISO_VERSIONS = {
     'usa': (4214095872, 'aee9275384f739c9b24cd5de6f7e200292db7b01', 'SCUS_971.99', 'SCUS-97199', 'fn_bounds_usa.tsv'),
     # Ratchet & Clank 2 PAL v1.00 (Going Commando, SCES-51607): its own game; levels 0..26 = G/LEVELn.WAD, crates r2*.
     'rc2': (3548545024, '5a64211823e62faf33c0e86f1ad4df962a028ed0', 'SCES_516.07', 'SCES-51607', 'fn_bounds_rc2.tsv'),
+    # Ratchet & Clank 2 USA v2.00 (SCUS-97268): the same program at other addresses (rac2/notes_usa.md); its function list =
+    # the PAL whole-overlay list mapped row by row (b70 U1, rc2usa_fb.py; unmapped rows run in the interpreter).
+    'rc2usa': (3824615424, 'eeba0fff2118b14cbf838e6638ef7af3e72c0c31', 'SCUS_972.68', 'SCUS-97268', 'fn_bounds_rc2_usa.tsv'),
 }
+RC2_VERS = ('rc2', 'rc2usa')
 ISO_VER = 'pal'
 ISO_SEC = 0x800
 ISO_LEVELS = ['0_veldin_tutorial', '1_novalis', '2_aridia', '3_kerwan', '4_eudora', '5_rilgar', '6_nebula_g34', '7_umbris',
@@ -169,7 +173,7 @@ def iso_boot_elf(d):
 
 
 def iso_level_section(d, lvl, idx):
-    if ISO_VER == 'rc2':
+    if ISO_VER in RC2_VERS:
         # G/LEVELn.WAD: header pairs (sector, sectors) from +0x10, the first is the primary block, whose 0x80-byte header
         # holds (offset, size) pairs; part 0 = the code overlay records (rac2/world/src/level.rs).
         lba, size = iso_find(d, f'G/LEVEL{lvl}.WAD')
@@ -210,7 +214,7 @@ FRONT_A, FRONT_B = 19, 20
 
 def is_front(lvl):
     """FRONT_A / FRONT_B when lvl is one of R&C1's front-end pseudo-levels, else 0 (R&C2's levels 19.. are real levels)."""
-    return lvl if lvl in (FRONT_A, FRONT_B) and ISO_VER != 'rc2' else 0
+    return lvl if lvl in (FRONT_A, FRONT_B) and ISO_VER not in RC2_VERS else 0
 
 
 def iso_frontbin_code(d):
@@ -260,7 +264,7 @@ def iso_build_image(d, lvl, size=0x2000000, zero_from=None):
         ram[va:va + len(seg)] = seg
     if is_front(lvl) == FRONT_A:
         return ram, [], boot
-    if ISO_VER == 'rc2' and lvl == 27:
+    if ISO_VER in RC2_VERS and lvl == 27:
         # [stut3] pseudo-level 27 = the boot ELF as loaded (its front-end .text above 0x26e780 included, not zeroed)
         return ram, [], boot
     if zero_from is not None:
@@ -395,13 +399,19 @@ PFX = ''
 # --skin-ff: skinned_vertex_stream's one-joint vertex loop (+0x694 .. +0x928 of f_1f7440 and its twins): first word, FNV-1a
 # 64 of the 166 words (checked again by nothing at run time: ee-oracle skinff.rs depends on exactly these words).
 SKIN_FF = (0x784b0000, 166, 0xe0a6afc1c2f6f8db)
+# [build 99] R&C2's twin of the loop (its boot ELF: PAL 0x2e13e0, the same 166 words on USA v2.00; 157 words are R&C1's): ee-oracle
+# skinff.rs `Rc2`, whose EE half skinff_ee_rc2.rs tools/rc2_stubs.py generates from these words.
+SKIN_FF_RC2 = (0x48a00000, 166, 0x2da18bf618c44afc)
 def skin_head(L):
-    if word(L) != SKIN_FF[0]:
-        return False
-    h = 0xcbf29ce484222325
-    for a in range(L, L + 4 * SKIN_FF[1], 4):
-        h = ((h ^ word(a)) * 0x100000001b3) & 0xffffffffffffffff
-    return h == SKIN_FF[2]
+    for first, n, want in (SKIN_FF, SKIN_FF_RC2):
+        if word(L) != first:
+            continue
+        h = 0xcbf29ce484222325
+        for a in range(L, L + 4 * n, 4):
+            h = ((h ^ word(a)) * 0x100000001b3) & 0xffffffffffffffff
+        if h == want:
+            return True
+    return False
 
 # Vblank-start poll (sceGsSyncV FUN_00118bd0 +0x40, which spins there while no vsync callback is registered, e.g. on the title
 # menu after the PAL 50/60 Hz switch): `lw rt, off(rs)`; `andi rt, rt, 4`; 3 nops; `beq rt, zero, head`; nop. Its head calls the
@@ -416,16 +426,24 @@ if A.src == 'iso':
     if not A.iso:
         sys.exit('--iso PATH is required (the game disc image)')
     iso_check(A.iso, A.verify_sha1)
-    if ISO_VER == 'rc2':
+    if ISO_VER in RC2_VERS:
         # R&C2: resident code ends at 0x26e780 (the front-end .text there is replaced by each level's code overlay);
-        # vblank poll pc / pad read as ee-oracle rc2/mod.rs ADDRS; overlay code up to 0x450000.
+        # vblank poll pc / pad read as ee-oracle rc2/mod.rs ADDRS. CODE_HI (code pointers that become block labels): at least
+        # 0x460000, raised below to the end of the level's code record (0x43fa00..0x4b0210; build 57 package R).
         OV_START, VBLANK_WAIT, PAD_READ, CODE_HI, PFX = 0x26e780, 0x11b190, 0x128a50, 0x460000, 'r2'
         # Code between the listed functions may be data the level changes (one changed word disables a whole set).
         A.no_holes = True
     if A.bounds is None:
         A.bounds = os.path.join(HERE, ISO_VERSIONS[ISO_VER][4])
     _d = IsoDisc(A.iso)
-    ram = bytes(iso_build_image(_d, lvl, zero_from=OV_START)[0])
+    _img, _recs, _ = iso_build_image(_d, lvl, zero_from=OV_START)
+    ram = bytes(_img)
+    if ISO_VER in RC2_VERS:
+        # The level's code is the overlay record that holds the entry point (G/LEVELn.WAD part 0, the last record; the game's
+        # loader copies each record to its load address): its end is the real code end, past 0x450000 in 20 of the 27 levels.
+        for _lo, _sz, _fl, _ent in _recs:
+            if _lo <= _ent < _lo + _sz:
+                CODE_HI = max(CODE_HI, _lo + _sz + 3 & ~3)
 else:
     ram = open(os.path.join(A.src.split(':', 1)[1], 'eeMemory.bin'), 'rb').read()
 if A.bounds is None:
@@ -474,9 +492,9 @@ for line in open(A.stubs):
         stops.add(int(p[0], 16))
 # R&C2's cold-boot hook rules (ee-oracle rc2/cold_hooks.txt) run in the dispatcher's stub check; one at a function entry
 # also runs from the compiled prologue (`c.hand`), one at any other address must stay visible there, so it is a stop.
-if ISO_VER == 'rc2':
+if ISO_VER in RC2_VERS:
     _entries = {lo for lo, _ in fns}
-    for line in open(os.path.join(A.oracle, 'src', 'rc2', 'cold_hooks.txt')):
+    for line in open(os.path.join(A.oracle, 'src', 'rc2', 'cold_hooks_usa.txt' if ISO_VER == 'rc2usa' else 'cold_hooks.txt')):
         p = line.split()
         if len(p) >= 2 and not p[0].startswith('#'):
             try:

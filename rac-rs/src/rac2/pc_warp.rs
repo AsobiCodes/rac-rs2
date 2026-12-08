@@ -21,7 +21,7 @@ fn rd(ram: &[u8], a: usize) -> u32 {
 }
 
 fn gp_rel(w: u32) -> u32 {
-	GP.wrapping_add((w & 0xffff) as u16 as i16 as i32 as u32)
+	crate::disc_usa::va(GP).wrapping_add((w & 0xffff) as u16 as i16 as i32 as u32)
 }
 
 /// The (pending flag, target level) words of the loaded level's travel request, found by the code shape above.

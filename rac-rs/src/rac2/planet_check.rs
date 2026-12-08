@@ -78,5 +78,6 @@ fn metal_texture_dump() {
 			}
 		}
 	}
-	assert_eq!(seen.len(), crate::metal_materials::METAL_TEXTURES.len());
+	// [b70] the 13 USA_TWINS rows exist only on the USA disc (b70 package F): the PAL disc (this test's disc) sees all others.
+	assert_eq!(seen.len(), crate::metal_materials::METAL_TEXTURES.len() - crate::metal_materials::USA_TWINS.len());
 }

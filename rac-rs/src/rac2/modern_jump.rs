@@ -11,6 +11,10 @@ use std::sync::Mutex;
 
 static WRITES: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
 
+/// Unit tests that queue and apply share the one global list: each takes this lock, so a parallel test never drains its writes.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 	m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -24,6 +28,13 @@ pub fn queue(addr: u32, v: u32) {
 /// ages a pending tab switch (modern_tabs.rs).
 pub fn apply(ram: &mut [u8]) {
 	crate::modern_tabs::tick();
+	apply_writes(ram);
+}
+
+/// Game thread: the queued writes only (no tab tick). [b102 review M1] host/game.rs calls it once more right after `ctl.field` in a
+/// live field, so a write queued by a walk inside `ctl` (the Classic vendor strip's far-hover jump, pc_vendor_hover.rs) is made
+/// before the field whose Left / Right edge goes with it, not one field late.
+pub fn apply_writes(ram: &mut [u8]) {
 	let mut w = lock(&WRITES);
 	// [PC] A replay with pc.bin: the recorded writes, not the window's (pc_rec.rs). A recorded session notes each one.
 	if crate::pc_rec::replaying() {

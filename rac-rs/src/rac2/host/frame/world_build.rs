@@ -133,7 +133,8 @@ impl Stage {
 	fn install(&mut self, g: &mut Gpu, b: Built) {
 		let t0 = Instant::now();
 		let Built { scene, world, build_ms } = b;
-		let World { level, terrain, chunk, shrubs, ties, tie_cols, textures, classes, lighting, coll, .. } = world;
+		let World { level, terrain, chunk, shrubs, ties, tie_cols, tie_move, tie_hide, textures, classes, lighting, coll, omni_art, .. } = world;
+		crate::omni_art::publish(g, &omni_art); // [b78 A] the script mods' font + icons
 		crate::fur::use_level(level); // [PC] fur: this level's Ratchet class is the fur prop (fur.rs)
 		drop_later(std::mem::replace(&mut g.scene, scene));
 		g.lighting = Some(lighting);
@@ -142,7 +143,7 @@ impl Stage {
 		self.water.clear(g);
 		crate::veg::plan(g, coll.as_deref(), terrain, shrubs, textures, ties, &classes.meshes, level); // [PC] Vegetation (veg.rs)
 		let job = self.job.take();
-		*self = Stage { level: Some(level), classes, tie_cols, coll, job, ..Default::default() };
+		*self = Stage { level: Some(level), classes, tie_cols, tie_move, tie_hide, coll, job, ..Default::default() };
 		// The render thread's hitch of a world change (a level, or the game streaming another terrain chunk in).
 		eprintln!("rac2: world installed: level {level} chunk {chunk}, {:.1} ms on the render thread (scene build {build_ms:.1} ms) at log t {:.0}", t0.elapsed().as_secs_f64() * 1e3, super::super::framelog::now_ms());
 	}

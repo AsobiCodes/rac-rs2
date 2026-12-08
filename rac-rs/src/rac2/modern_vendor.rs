@@ -120,8 +120,8 @@ fn rd8(ram: &[u8], a: u32) -> u32 {
 /// The shop of this field (None: no shop up, no quantity prompt found in the level, or words that do not hold). `name` = the text
 /// of an id.
 pub fn read(ram: &[u8], name: &dyn Fn(u32) -> Option<String>) -> Option<Shop> {
-	let level = rd(ram, crate::modern_screen::LEVEL);
-	let mode = rd(ram, if level == 1 { MODE_L1 } else { MODE });
+	let level = rd(ram, crate::disc_usa::va(crate::modern_screen::LEVEL));
+	let mode = rd(ram, if level == 1 { crate::disc_usa::va(MODE_L1) } else { crate::disc_usa::va(MODE) });
 	if mode != VENDOR_MODE {
 		return None;
 	}
@@ -145,16 +145,16 @@ pub fn read_with(ram: &[u8], w: &Words, name: &dyn Fn(u32) -> Option<String>) ->
 			return None;
 		}
 		let ammo = rd(ram, a + 4) == 1;
-		let rec = w.table + rd8(ram, SLOT_MAP + slot) * REC_SIZE;
+		let rec = w.table + rd8(ram, crate::disc_usa::va(SLOT_MAP) + slot) * REC_SIZE;
 		let price = if ammo { rd16(ram, rec + 0x88) } else { rd(ram, rec + 0x80) };
 		let name = name(rd16(ram, rec + 8)).unwrap_or_default();
-		rows.push(Row { slot, ammo, name, price, owned: rd(ram, AMMO + 4 * slot), max: rd16(ram, rec + 0x8e) });
+		rows.push(Row { slot, ammo, name, price, owned: rd(ram, crate::disc_usa::va(AMMO) + 4 * slot), max: rd16(ram, rec + 0x8e) });
 	}
 	let cur = rd(ram, w.cur) as usize;
 	if rows.is_empty() || cur >= rows.len() {
 		return None;
 	}
-	Some(Shop { rows, cur, stage: rd(ram, w.stage), qty: rd(ram, w.qty), bolts: rd(ram, crate::modern_screen::BOLTS), buying: false, all_focus: false, walk: None })
+	Some(Shop { rows, cur, stage: rd(ram, w.stage), qty: rd(ram, w.qty), bolts: rd(ram, crate::disc_usa::va(crate::modern_screen::BOLTS)), buying: false, all_focus: false, walk: None })
 }
 
 /// The browse list's pad: the page's list runs down, the game's strip runs across, so Up / Down walk it like Left / Right [C probe];
@@ -239,6 +239,24 @@ impl Pulse {
 	pub fn step_gated(&mut self, cur: usize, n: usize, ready: bool) -> u16 {
 		self.0.step(cur, n, ready)
 	}
+
+	/// [b102 S1] `step`, but a hover that is more than one row away jumps: the shop's cursor word is written to the row NEXT to the
+	/// target (`modern_jump`, before the field runs) and ONE Left / Right edge goes with it, so retail makes the last step itself
+	/// (one move sound, the item's texts and model as for a key press) instead of 4 fields and one sound per row. Only at the start
+	/// of a pulse and only with the shop's words known; otherwise the walk steps as before. R&C1's `mouse_instant` does the same.
+	/// [b102 review m1] The cursor write is queued only when the walk really sent the Left / Right edge (a walk that gave up at its
+	/// step cap sends nothing, and the cursor must then not move without retail's move code).
+	pub fn step_jump(&mut self, w: Option<&Words>, cur: usize, n: usize) -> u16 {
+		let jump = match (w, self.target()) {
+			(Some(w), Some(t)) if self.0.at_start() && t < n && cur < n && t.abs_diff(cur) > 1 => Some((w.cur, if t > cur { t - 1 } else { t + 1 })),
+			_ => None,
+		};
+		let out = self.0.step(jump.map_or(cur, |j| j.1), n, true);
+		if let Some((at, pre)) = jump.filter(|_| out & (LEFT | RIGHT) != 0) {
+			crate::modern_jump::queue(at, pre as u32);
+		}
+		out
+	}
 }
 
 pub const CROSS_B: u16 = BIT[CROSS];
@@ -321,7 +339,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let on = READY.load(Ordering::Relaxed) && crate::modern_open::modern() && !rac_engine::ui::is_open();
 	let shop = if on {
 		let t = texts(ram, g);
-		read(ram, &|id| t.and_then(|t| t.get(ram, id)))
+		read(ram, &|id| t.and_then(|t| crate::modern_grid::ram_text(ram, &t, id))) // [b73 P] ids read from RAM: no `tid`
 	} else {
 		None
 	};
@@ -332,14 +350,15 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 		hand::cancel();
 		return (b, s);
 	};
-	let (out, shop) = drive(g, shop, b);
+	let words = crate::modern_vendor_find::words(ram, rd(ram, crate::disc_usa::va(crate::modern_screen::LEVEL)));
+	let (out, shop) = drive(g, shop, b, words.as_ref());
 	*lock(&SHOP) = Some(shop);
 	(out, s)
 }
 
 /// The buttons of one field with a modern shop up: the window's request, the Buy all ammo row's keys, Square (Buy all ammo: one
 /// request to the hand, bought at the game's next shop frame), the pulses.
-fn drive(g: &mut Game, mut shop: Shop, b: u16) -> (u16, Shop) {
+fn drive(g: &mut Game, mut shop: Shop, b: u16, words: Option<&Words>) -> (u16, Shop) {
 	let mut out = browse_pad(b, shop.prompt());
 	let new = out & !g.prev;
 	g.prev = out;
@@ -388,7 +407,7 @@ fn drive(g: &mut Game, mut shop: Shop, b: u16) -> (u16, Shop) {
 		out &= !crate::modern_open::MENU_BTNS;
 	}
 	if g.pulse.busy() {
-		out = (out & !crate::modern_open::MENU_BTNS) | g.pulse.step(shop.cur, shop.rows.len());
+		out = (out & !crate::modern_open::MENU_BTNS) | g.pulse.step_jump(words.filter(|_| !shop.prompt()), shop.cur, shop.rows.len());
 	}
 	shop.buying = hand::pending();
 	shop.all_focus = g.nav.focus;
