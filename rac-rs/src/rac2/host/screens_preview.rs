@@ -52,6 +52,19 @@ pub(super) fn draw(g: &mut Gpu, prims: Vec<Prim>, hole: Rect, uv: [f32; 4]) {
 	}
 }
 
+/// A native preview has its own mesh for this field and needs no retail crop.
+/// Record the hole like any gallery so a tab or page hold safely fills it.
+pub(super) fn draw_model(g: &mut Gpu, prims: Vec<Prim>, hole: Rect, key: u32) {
+	*lock() = Some(Preview { hole });
+	g.ui_gpu.set_scene(prims);
+	g.hud.retain(|q| q.tex != RETAIL_OV_TEX && q.tex != RETAIL_HD_TEX);
+	let hs = super::screens::hud_size(g);
+	let r = Scale::fit(hs.0, hs.1).to_window(hole);
+	let viewport = [r.x, r.y, r.w, r.h];
+	rac_engine::overlay::rect(&mut g.hud, viewport, [0.008, 0.106, 0.157, 1.0]);
+	g.preview = Some((key, viewport, 0.0, None));
+}
+
 /// The crop's quads into the hole: the overlay picture, and the sharp HUD's copy when there is one.
 fn crop(g: &mut Gpu, hole: Rect, uv: [f32; 4]) {
 	let hs = super::screens::hud_size(g);

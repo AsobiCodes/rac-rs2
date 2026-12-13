@@ -41,12 +41,37 @@ pub const BURST_ANY: [u8; 2] = [97, 8];
 /// [b47 X1] The engine's effect type for a flame-coloured type-11 slot (no R&C2 pool type: the bank's types end below 0x80, notes_fx_pool.md).
 pub const BLAST_11: u8 = 0xf0;
 
+/// [b126] The engine's effect type for the Lancer's hit flash (type 44, texture 0x32) while Weapon effects is Enhanced: the kit's Lancer
+/// hit row (wfx_lancer.rs) takes it, where as type 44 the fire's Flame row would. Original: the flash is never handed (`wanted_slot`).
+pub const LANCER_HIT: u8 = 0xf1;
+
+/// [b126] Pool types only the weapon-effect rows read (wfx_lancer.rs: 85 tex 0x30 the Lancer's wall hit). Handed only while Weapon
+/// effects is Enhanced, so Original hands exactly what build 125 handed.
+/// [b133 WB] + 53 (the energy sparkle tex 0x32 and the Sheepinator poof tex 0x53) and 60 (the Pulse Rifle rings): wfx_guns.rs.
+/// [b135 W3] + 13 (R.Y.N.O. II's grey shock-wave puffs, tex 0x0a, colour 0x80 0x80 0x80 [C b135\W3\runs\run_ryno]): wfx_hide.rs hides them under the blast the kit draws.
+const WFX_ONLY: [u8; 4] = [85, 53, 60, 13];
+
+/// [b126] Weapon effects is Enhanced (engine wfx_option.rs; `RAC_WFX` overrides): the kit's sprite types are handed too.
+pub fn wfx_on() -> bool {
+	rac_engine::wfx_option::enabled()
+}
+
 /// [b47 X1] The effect type the engine gets for a slot (host/ov_fire.rs `step`): a flame-coloured type 11 is `BLAST_11`, the rest as is.
 pub fn sprite_type(ty: u8, rgba: u32) -> u8 {
 	if ty == 11 && flame_hue(rgba) {
 		BLAST_11
 	} else {
 		ty
+	}
+}
+
+/// [b126] `sprite_type` with the slot's texture: the Lancer's hit flash is `LANCER_HIT` (`wanted_slot` hands it only while the
+/// weapon effects are on, so Original never sees this type).
+pub fn sprite_type_tex(ty: u8, tex: u8, rgba: u32) -> u8 {
+	if ty == 44 && tex == HIT_FLASH_TEX {
+		LANCER_HIT
+	} else {
+		sprite_type(ty, rgba)
 	}
 }
 
@@ -81,7 +106,12 @@ pub static SHOTS: &[ShotRow] = &[
 
 /// Is effect type `ty` one any row reads (host/ov_fire.rs keeps only these sprites)?
 pub fn wanted(ty: u8) -> bool {
-	FIRE.iter().any(|r| r.key == ty as u32) || SMOKE.iter().any(|r| r.kind == ty) || SHOTS.iter().any(|r| r.src == ShotSrc::Sprite(ty))
+	wanted_with(ty, wfx_on())
+}
+
+/// `wanted` with the weapon-effect state given (`wfx`: the kit's own types `WFX_ONLY` too).
+fn wanted_with(ty: u8, wfx: bool) -> bool {
+	FIRE.iter().any(|r| r.key == ty as u32) || SMOKE.iter().any(|r| r.kind == ty) || SHOTS.iter().any(|r| r.src == ShotSrc::Sprite(ty)) || (wfx && WFX_ONLY.contains(&ty))
 }
 
 /// Texture byte (slot +2) of the weapon hit flashes that share a flame type with real fire (see `wanted_slot`).
@@ -100,14 +130,20 @@ fn flame_hue(rgba: u32) -> bool {
 /// type is kept only with a flame's colour (`flame_hue`) or, when Smoke also reads the type, a grey one (Smoke's `grey_only`).
 /// R&C1 picks fire the same way: rows by type, then a colour gate (viewer/firefx.rs `flame_like` / `blast_like`).
 pub fn wanted_slot(ty: u8, tex: u8, rgba: u32) -> bool {
-	if !wanted(ty) {
+	wanted_slot_with(ty, tex, rgba, wfx_on())
+}
+
+/// `wanted_slot` with the weapon-effect state given.
+fn wanted_slot_with(ty: u8, tex: u8, rgba: u32, wfx: bool) -> bool {
+	if !wanted_with(ty, wfx) {
 		return false;
 	}
 	// [b46 W1] The Lancer's hit flash: type 44 with texture 0x32, yellow (0x80 0x70 0x20), two stacked slots of 525000 at the impact
 	// point, life 3 -> 1 [C: RAM dumps of a Lancer run at fg1 0011 fields 8-10; whole bank: 4 slots in 0005 / 0011]. Real flames of
 	// type 44 use texture 0x2f / 0xa / 0x31 (orange 0x80 0x40 0x00, size <= 52500 in 10 states of level 3), so a flame row never takes it.
+	// [b126] With the weapon effects on it is handed as `LANCER_HIT` (`sprite_type_tex`) for the kit's Lancer hit row.
 	if ty == 44 && tex == HIT_FLASH_TEX {
-		return false;
+		return wfx;
 	}
 	if !FIRE.iter().any(|r| r.key == ty as u32) || flame_hue(rgba) {
 		return true;
@@ -120,13 +156,18 @@ pub fn wanted_slot(ty: u8, tex: u8, rgba: u32) -> bool {
 mod tests {
 	use super::*;
 
+	/// The tests below read the rows with the weapon effects Original (build 125's hand-over) unless they say otherwise.
+	fn wanted_slot(ty: u8, tex: u8, rgba: u32) -> bool {
+		wanted_slot_with(ty, tex, rgba, false)
+	}
+
 	#[test]
 	fn rows_name_the_fire_smoke_and_shot_types_and_not_the_ribbon_or_tracer() {
 		for t in [4u8, 15, 21, 44, 8, 74, 97, 0x17, 48, 69, 11, 91] {
-			assert!(wanted(t), "{t}");
+			assert!(wanted_with(t, false), "{t}");
 		}
-		for t in [19u8, 0x16, 2] {
-			assert!(!wanted(t), "{t}");
+		for t in [19u8, 0x16, 2, 85, 89, 59] {
+			assert!(!wanted_with(t, false), "{t}");
 		}
 		assert_eq!(rac_engine::fire_option::sprite_kind(fire_rows(3), 44), Some(FireKind::Flame));
 		assert!(rac_engine::fire_option::sprite_dark(FIRE, 15));
@@ -155,5 +196,24 @@ mod tests {
 		assert_eq!(rac_engine::fire_option::sprite_kind(FIRE, 11), None);
 		assert!(wanted_slot(11, 0x0a, 0x4c00_6af4) && wanted_slot(11, 0x0a, 0x80ff_60ff));
 		assert_eq!((sprite_type(11, 0x4c00_6af4), sprite_type(11, 0x80ff_60ff), sprite_type(44, 0x0000_4080)), (BLAST_11, 11, 44));
+	}
+
+	/// [b126] Weapon effects Enhanced: the Lancer's hit flash is handed as `LANCER_HIT` (never the fire's type 44), the kit's own type
+	/// 85 is handed, the rest is as Original; every sprite row of the kit names a type that reaches it.
+	#[test]
+	fn weapon_effect_types_are_handed_only_while_enhanced() {
+		assert!(wanted_slot_with(44, 0x32, 0x1f20_7080, true) && !wanted_slot_with(44, 0x32, 0x1f20_7080, false));
+		assert_eq!(sprite_type_tex(44, 0x32, 0x1f20_7080), LANCER_HIT);
+		assert_eq!((sprite_type_tex(44, 0x2f, 0x0000_4080), sprite_type_tex(11, 0x0a, 0x4c00_6af4)), (44, BLAST_11));
+		for t in WFX_ONLY {
+			assert!(wanted_with(t, true) && wanted_slot_with(t, 0x41, 0x0004_0707, true), "{t}");
+		}
+		assert!(!rac_engine::fire_option::blast_type(FIRE, LANCER_HIT, false) && rac_engine::fire_option::sprite_kind(FIRE, LANCER_HIT).is_none());
+		let retyped = [crate::wfx_meteor::TY_HOT, crate::wfx_meteor::TY_SMOKE, LANCER_HIT, crate::wfx_shells::hide::TY_BLAST_SMOKE];
+		for r in crate::wfx_rows::all() {
+			if let rac_engine::viewer::wfx::rows::Src::Sprite { ty, .. } = r.src {
+				assert!(wanted_with(ty, true) || retyped.contains(&ty), "kit row type {ty} never reaches the kit");
+			}
+		}
 	}
 }

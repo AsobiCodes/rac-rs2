@@ -63,7 +63,11 @@ fn i16_at(ram: &[u8], a: usize) -> Option<i16> {
 }
 
 /// The font bytes of a text as a string: printable bytes through the font table, 0x01 / '\n' as newlines, other control bytes left out.
+/// [J2W] REVIEW_B M3: the Japanese disc's bytes are kana (`modern_text_jp::decode_lines`), not the PAL / USA font table.
 fn decode(raw: &[u8]) -> String {
+	if crate::disc_usa::jp() {
+		return crate::modern_screen::text_jp::decode_lines(raw, crate::modern_screen::text_jp::glyphs());
+	}
 	raw.iter().filter_map(|&b| if b == 0x01 || b == b'\n' { Some('\n') } else { rac_formats::font_bytes::font_char(b) }).collect()
 }
 
@@ -108,23 +112,10 @@ fn fade(l: &Line, count: i32) -> f32 {
 const PX: f32 = 26.0;
 const STEP: f32 = PX * 1.25;
 
-/// Splits `text` into lines no wider than `room` (words kept whole; the font's newlines kept).
+/// Splits `text` into lines no wider than `room` (words kept whole; the font's newlines kept; Japanese breaks between characters:
+/// the engine's `wrap_with`).
 fn wrap(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
-	let mut out = Vec::new();
-	for para in text.split('\n') {
-		let mut cur = String::new();
-		for w in para.split(' ').filter(|w| !w.is_empty()) {
-			let next = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
-			if !cur.is_empty() && width(&next) > room {
-				out.push(std::mem::replace(&mut cur, w.to_string()));
-			} else {
-				cur = next;
-			}
-		}
-		out.push(cur);
-	}
-	out.retain(|l| !l.is_empty());
-	out
+	rac_engine::ui::kit::text::wrap_with(text, room, width)
 }
 
 impl Script {
@@ -217,6 +208,24 @@ mod tests {
 	}
 
 	#[test]
+	fn jp_movie_text_is_kana_with_its_line_breaks() {
+		// [J2W] REVIEW_B M3: JP bytes (0xb67 "Options" in kana, 0x81 a kana) through the JP sheet, 0x01 kept as a line break.
+		let opt: &[u8] = &[0xc9, 0xe1, 0xbe, 0xd0, 0xed, 0xf7];
+		let mut boxed = opt.to_vec();
+		boxed.extend_from_slice(&[0x01, 0x81]);
+		let mut card = b"**".to_vec();
+		card.extend_from_slice(opt);
+		let ram = ram_with(&[(10, 60, [0x200; 5]), (70, 120, [0x300; 5])], &[(0x200, &boxed), (0x300, &card)]);
+		let ps = rac_engine::ui::GlyphSet::PlayStation;
+		let (o, a) = (crate::modern_screen::text_jp::decode_in(opt, ps), crate::modern_screen::text_jp::decode_in(&[0x81], ps));
+		assert!(o.chars().count() == 5 && !o.is_ascii(), "{o:?}");
+		let s = crate::disc_usa::tests::as_jp(|| read(&ram, 0x100, 0, true, false, 448));
+		assert_eq!(s.lines[0].text, format!("{o}\n{a}"));
+		assert_eq!((s.lines[1].kind, s.lines[1].text.clone()), (Kind::Title, o.clone()));
+		assert_ne!(read(&ram, 0x100, 0, true, false, 448).lines[0].text, s.lines[0].text, "PAL keeps its font table");
+	}
+
+	#[test]
 	fn lines_show_in_their_frames_and_titles_fade() {
 		let ram = ram_with(&[(10, 60, [0x200; 5]), (70, 120, [0x300; 5])], &[(0x200, b"Hi"), (0x300, b"*Card")]);
 		let s = read(&ram, 0x100, 0, true, false, 448);
@@ -237,5 +246,13 @@ mod tests {
 	fn wraps_at_the_box_width() {
 		let l = wrap("aa bb cc\ndd", 50.0, |t| t.len() as f32 * 10.0);
 		assert_eq!(l, vec!["aa bb", "cc", "dd"]);
+	}
+
+	#[test]
+	fn japanese_breaks_between_characters_and_keeps_closing_marks() {
+		let w = |t: &str| t.chars().count() as f32 * 10.0;
+		assert_eq!(wrap("あいうえおかきくけこ。", 50.0, w), vec!["あいうえお", "かきくけこ。"]);
+		assert_eq!(wrap("あいうえお、かきく", 50.0, w), vec!["あいうえお、", "かきく"]);
+		assert_eq!(wrap("aa bb cc", 50.0, w), vec!["aa bb", "cc"]);
 	}
 }

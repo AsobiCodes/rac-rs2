@@ -62,21 +62,26 @@ pub const FRONT_ENTRY: u32 = 0x350f90;
 /// [b71 H] The USA disc's post-Quit-Game player head [C RAM dumps `b71\h\q1\dumps_q{m,c}` fields 4300..5500, the same 59 words in
 /// all eight]: the USA copy is linked 0x5310 below the USA boot ELF's front end (head 0x34fca0 there), as `b71\h\q_reloc_runs.py` finds.
 pub const FRONT_ENTRY_USA: u32 = 0x34a990;
+/// [J2E] The JAPAN disc's post-Quit-Game player head [C `scratch_jp\rc2\tools\jp_front.py`: the copy lies uncompressed in the JP ISO;
+/// its `jal` targets are the JP boot head's (0x353278) - 0x52f0; the same static method gives USA's 0x34a990 and RUNS_USA from the
+/// USA ISO]. Not seen in a RAM dump yet.
+pub const FRONT_ENTRY_JP: u32 = 0x34df88;
 
 /// [b71 H] The post-Quit-Game head of the disc that runs.
 pub fn front_entry() -> u32 {
-	*crate::disc_usa::pick(&FRONT_ENTRY, &FRONT_ENTRY_USA)
+	*crate::disc_usa::pick3(&FRONT_ENTRY, &FRONT_ENTRY_USA, &FRONT_ENTRY_JP)
 }
 
 /// [b71 H] The stub signature of the disc that runs.
 pub(crate) fn front_sig() -> [u32; 4] {
-	*crate::disc_usa::pick(&FRONT_SIG, &FRONT_SIG_USA)
+	*crate::disc_usa::pick3(&FRONT_SIG, &FRONT_SIG_USA, &FRONT_SIG_JP)
 }
 
 /// The hook for the interpreted copy: an oracle host stub (called from the interpreter's step, like R&C1's frontbin player,
 /// `rac1::retail::title_boot::hook_front_movies`). It answers only while RAM at `FRONT_ENTRY` holds a player head (`SPEC`
 /// matches); otherwise (the boot ELF's front end or a level overlay is there) the code runs as retail. Call after every boot.
 /// [b71 H] USA: the same stub at the USA copy's head (`FRONT_ENTRY_USA`; build 70 had none and the game stayed black after Quit Game).
+/// [J2E] JAPAN: the stub at `FRONT_ENTRY_JP`.
 pub fn hook_front(m: &mut ee_oracle::Machine) {
 	m.cpu.add_host_stub(front_entry(), "rc2 front-end movie player after Quit Game", front_sig(), front_call);
 }
@@ -86,6 +91,8 @@ pub fn hook_front(m: &mut ee_oracle::Machine) {
 pub(crate) const FRONT_SIG: [u32; 4] = [0x27bd_ffd0, 0x3c01_001b, 0xac26_23c8, 0xffb2_0010];
 /// [b71 H] The USA copy's first four words (its `sw a2, 0x2328(at)`: the copy's data sits 0x20 below the USA ELF's 0x1b2348 there).
 pub(crate) const FRONT_SIG_USA: [u32; 4] = [0x27bd_ffd0, 0x3c01_001b, 0xac26_2328, 0xffb2_0010];
+/// [J2E] The JAPAN copy's first four words (`sw a2, 0x22a8(at)`: 0x20 below the JP ELF head's 0x1b22c8, as on USA).
+pub(crate) const FRONT_SIG_JP: [u32; 4] = [0x27bd_ffd0, 0x3c01_001b, 0xac26_22a8, 0xffb2_0010];
 
 /// [b58 Q1] Sets the stub bit of `FRONT_ENTRY` only while the front-end copy is the loaded program there, clears it otherwise.
 /// Levels 7 / 11 / 14 / 18 / 21 / 26 have compiled code at that pc: a set bit made the oracle skip the compiled function and run it
@@ -176,6 +183,28 @@ mod tests {
 		assert_eq!(FRONT_SIG_USA, FRONT_USA[..4]);
 		assert_eq!((front_entry(), front_sig()), (FRONT_ENTRY, FRONT_SIG), "PAL unchanged");
 		crate::disc_usa::tests::as_usa(|| assert_eq!((front_entry(), front_sig()), (FRONT_ENTRY_USA, FRONT_SIG_USA)));
+	}
+
+	/// [J2E] The 59 words of the JAPAN post-Quit-Game head as the JP ISO holds them (`jp_front.py`, two identical copies).
+	const FRONT_JP: [u32; 59] = [
+		0x27bdffd0, 0x3c01001b, 0xac2622a8, 0xffb20010, 0xffb30018, 0x0080902d,
+		0x00a0982d, 0xffb00000, 0xffb10008, 0x3c04001b, 0x3c050038, 0xffb40020,
+		0x0100882d, 0x0120802d, 0xffbf0028, 0x2484e760, 0x3c01001b, 0xac2722ac,
+		0x0c09bd1c, 0x34a5cac0, 0x0000a02d, 0x0200202d, 0x0c0a0f74, 0x0080282d,
+		0x0c046ac4, 0x00000000, 0x0040202d, 0x0c046aac, 0x24050001, 0x0240202d,
+		0x0260282d, 0x0c0d390e, 0x0220302d, 0x1040000a, 0x8f8432bc, 0x3c02000d,
+		0x3c06000d, 0x34429048, 0x0080282d, 0x34c69040, 0x00822021, 0x0c0d381e,
+		0x00a63021, 0x0040a02d, 0x0c0d39b0, 0x00000000, 0x0280102d, 0xdfb00000,
+		0xdfb10008, 0xdfb20010, 0xdfb30018, 0xdfb40020, 0xdfbf0028, 0x3c01001b,
+		0xac2022a8, 0x3c01001b, 0xac2022ac, 0x03e00008, 0x27bd0030,
+	];
+
+	/// [J2E] The JAPAN post-Quit-Game head is a player copy the spec accepts; its stub sits at the JP head.
+	#[test]
+	fn the_jp_front_end_copy_matches_the_spec() {
+		assert_eq!(hash_of(&FRONT_JP, FRONT_ENTRY_JP), reloc().mhash);
+		assert_eq!(FRONT_SIG_JP, FRONT_JP[..4]);
+		crate::disc_usa::tests::as_jp(|| assert_eq!((front_entry(), front_sig()), (FRONT_ENTRY_JP, FRONT_SIG_JP)));
 	}
 
 	fn hash_of(w: &[u32], base: u32) -> u64 {

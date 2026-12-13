@@ -230,6 +230,12 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	} else {
 		None
 	};
+	if !rac_engine::ui::is_open() { // [b130 W m3] an engine UI over a tripped page does not end the trip: the flag keeps its last value
+		crate::watchdog::screen(crate::watchdog::Host::Map, map.is_some());
+	} else {
+		crate::watchdog::covered(crate::watchdog::Host::Map); // [b131 E2 n1]
+	}
+	let map = if crate::watchdog::host_tripped(crate::watchdog::Host::Map) { None } else { map };
 	let Some(map) = map else {
 		*lock(&MAP) = None;
 		*lock(&ASK) = None;

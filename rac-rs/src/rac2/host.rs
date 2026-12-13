@@ -47,7 +47,9 @@ mod ov_hold;
 mod ov_fxlog;
 mod ov_blend;
 mod ov_layers;
+mod ov_rain; // [b137 R] R&C2's rain lines for the engine's Enhanced rain (R75)
 mod ov_fire;
+mod ov_arc;
 mod ov_lava; // [b47 X2] heat haze over the lava sheet
 
 use crate::scene::Scene;
@@ -100,6 +102,7 @@ impl Gate {
 /// What the window and the game thread share.
 #[derive(Default)]
 struct Shared {
+	upgrade: crate::upgrade::Channel,
 	/// The window's pad report: buttons << 32 | sticks (rx ry lx ly).
 	pad: AtomicU64,
 	quit: AtomicBool,
@@ -405,9 +408,9 @@ impl App {
 		// [PC] nav lane, dev: RAC2_INPUT_FEED `ui` / `click` entries through the real window-event path (pc_devfeed.rs).
 		let gate = crate::pc_devfeed::pending(); // [b48 Y5] the field a locked feed run asks for
 		let field = gate.unwrap_or_else(|| self.shared.view.lock().map_or(0, |v| v.field));
-		if let Some(id) = self.gpu.as_ref().map(|g| g.window.id()).filter(|_| gate.is_some() || !crate::pc_devfeed::locked() || crate::pc_devfeed::lockstep_locked()) {
+		if self.gpu.is_some() && (gate.is_some() || !crate::pc_devfeed::locked() || crate::pc_devfeed::lockstep_locked()) {
 			for ev in crate::pc_devfeed::ui_events(field, self.gpu.as_ref().map_or((0, 0), |g| g.win_size())) {
-				self.window_event(el, id, ev);
+				self.route_window_event(el, ev); // [b126 Q8] past the test-run filter: the feed IS the test's input
 			}
 		}
 		// [b45 P1] A changed render scale / upscaler / aspect box applies before anything reads the frame size (R&C1: handler.rs).
@@ -454,7 +457,8 @@ impl ApplicationHandler for App {
 			attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
 		}
 		let window = Arc::new(el.create_window(attrs).expect("window"));
-		self.focused = window.has_focus();
+		rac_engine::input::test_run::no_activate(&window); // [b126 Q8] a test run's window can never become the foreground window
+		self.focused = rac_engine::input::test_run::focus(window.has_focus()); // [b126 Q8] never focused in a test run
 		self.fullscreen = window.fullscreen().is_some();
 		// [b45 P1] Keep-awake follows the window's focus and minimise state (engine/awake.rs), as R&C1's handler.
 		rac_engine::runlog::set_window(&window);
@@ -467,7 +471,44 @@ impl ApplicationHandler for App {
 		window.request_redraw();
 	}
 
-	fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+	fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, mut event: WindowEvent) {
+		// [b126 Q8] A hidden test run never sees the real keyboard, mouse or focus (engine/input/test_run.rs); the dev feed's `ui` /
+		// `ptr` / `click` / `wheel` events enter at `route_window_event`, after this filter.
+		if rac_engine::input::test_run::drop_window_event(&event) {
+			return;
+		}
+		rac_engine::debug_assist::modifiers(&event);
+		rac_engine::display_res::window_event(&mut event);
+		self.route_window_event(el, event);
+	}
+
+	/// Raw mouse motion while the cursor is held: the Modern camera's mouse look (modcam_ui.rs).
+	fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+		if rac_engine::input::test_run::drop_device_event(&event) {
+			return; // [b126 Q8] a hidden test run never reads the real mouse; the feed's `mouse:` motion takes `poll_input_at`
+		}
+		if let DeviceEvent::MouseMotion { delta } = event {
+			// [b79 P2] A mod that owns the mouse gets the motion; the camera look / Quick Select wheel stay out meanwhile.
+			if crate::omni_input::motion(delta.0, delta.1) {
+				return;
+			}
+			// [b49 U5] The hold RULE counts too, not only the OS grab's result: the user's live first person lost every mouse count
+			// while hidden runs (which go by the rule) turned fine, so a grab that failed or lags must not mute the mouse.
+			// [b50 V3] Review finding 8: the rule is computed once per redraw in `update_cursor` (`RULE`), not per raw event.
+			let held = self.cursor.grabbed() || (!rac_engine::ui::is_open() && RULE.load(Ordering::Relaxed));
+			RAW_SEEN.fetch_add(1, Ordering::Relaxed);
+			if !held {
+				RAW_DROPPED.fetch_add(1, Ordering::Relaxed);
+			}
+			self.mouse_motion(delta.0, delta.1, self.focused, held); // [b46 U1] one route, the dev feed's too
+		}
+	}
+}
+
+impl App {
+	/// [b126 Q8] Every window event after the test-run filter: the real ones from winit (`window_event`), the dev feed's directly
+	/// (pc_devfeed.rs `ui_events`).
+	fn route_window_event(&mut self, el: &ActiveEventLoop, event: WindowEvent) {
 		// [b79 P2] The script mods see every event first; a mod that owns the mouse / keyboard (its screen is open) keeps presses, the wheel
 		// and the cursor from the game (releases pass, so nothing sticks).
 		crate::omni_input::note_window_event(&event);
@@ -580,7 +621,9 @@ impl ApplicationHandler for App {
 						el.exit();
 					}
 					if event.state == ElementState::Pressed {
-						self.held.insert(k);
+						// A menu may have consumed the original press. A repeat can
+						// never become a new press when that menu closes.
+						if !event.repeat { self.held.insert(k); }
 					} else {
 						self.held.remove(&k);
 					}
@@ -602,25 +645,6 @@ impl ApplicationHandler for App {
 			}
 			WindowEvent::RedrawRequested => self.on_redraw_requested(el), // [b56 Q3] split out of window_event (size limit)
 			_ => {}
-		}
-	}
-
-	/// Raw mouse motion while the cursor is held: the Modern camera's mouse look (modcam_ui.rs).
-	fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
-		if let DeviceEvent::MouseMotion { delta } = event {
-			// [b79 P2] A mod that owns the mouse gets the motion; the camera look / Quick Select wheel stay out meanwhile.
-			if crate::omni_input::motion(delta.0, delta.1) {
-				return;
-			}
-			// [b49 U5] The hold RULE counts too, not only the OS grab's result: the user's live first person lost every mouse count
-			// while hidden runs (which go by the rule) turned fine, so a grab that failed or lags must not mute the mouse.
-			// [b50 V3] Review finding 8: the rule is computed once per redraw in `update_cursor` (`RULE`), not per raw event.
-			let held = self.cursor.grabbed() || (!rac_engine::ui::is_open() && RULE.load(Ordering::Relaxed));
-			RAW_SEEN.fetch_add(1, Ordering::Relaxed);
-			if !held {
-				RAW_DROPPED.fetch_add(1, Ordering::Relaxed);
-			}
-			self.mouse_motion(delta.0, delta.1, self.focused, held); // [b46 U1] one route, the dev feed's too
 		}
 	}
 }
@@ -707,6 +731,9 @@ pub fn run(iso: &str, o: Opts, shots: Option<String>) -> Result<(), String> {
 	// The ship's glass and the glows are drawn by the engine (host/ov_layers.rs), not into the GS overlay.
 	rac_engine::gsfull::layer_tris::enable(ov_layers::enabled());
 	rac_engine::gsfull::layer_tris::enable_fx(ov_layers::fx_enabled());
+	rac_engine::gsfull::layer_tris::register_strip_filter(ov_arc::accept);
+	// [b127 V] Moby runs into a side buffer (the Fizzwidget cockpit monitor) run in overlay mode (engine gsfull/side_buf.rs).
+	rac_engine::gsfull::side_buf::enable(true);
 	let start_state = crate::states::start_dir();
 	if let Some(d) = start_state.as_deref() {
 		crate::states::load_cam(d);

@@ -21,8 +21,9 @@ const LAVA_STEPS: usize = 4;
 
 /// [b103] R51: the bubble classes. [C data] item record +0x14 (boot 0x239ba0 + id * 0xe0; the hit's attacker class,
 /// rac2/notes_weapon_levels.md FUN_002ae4e0; it reads 0x5c9 for the Lava Gun 29 = the stream above): Shield Charger 45 = 0xa5c,
-/// Tesla Barrier 77 / Mega 107 / Ultra 108 = 0x1192. [I] that this class is the drawn bubble moby (no run has seen it: the user was
-/// playing; a wrong class only leaves the hero's normal trench).
+/// Tesla Barrier 77 / Mega 107 / Ultra 108 = 0x1192. [C b135 W3] that this class is NOT the drawn bubble: the only 0xa5c record is the held glove (r 0.35, update 0x3bc230 on
+/// level 7: sound voice + crackle sprites, no dome), so `bubbles` reads nothing and the hero's normal trench stays; the dome (seen in the
+/// b134 pictures round Ratchet for 120+ fields) is code-drawn from a state not found in 3 PAL tries [?] (notes_wfx_w3.md "W3").
 pub const SHIELD: [u16; 2] = [0xa5c, 0x1192];
 /// A bubble's sphere radius (m) outside this range is not a bubble read.
 const SHIELD_R: [f32; 2] = [0.5, 3.0];
@@ -144,10 +145,14 @@ pub fn stream_fires(s: &[([f32; 3], [f32; 3])]) -> Vec<Fire> {
 /// One field of R&C2: the mobys the game drew and the hero go to the core with the listed ground of the engine's scene.
 pub fn game_field(g: &rac_engine::viewer::Gpu, scene: &crate::scene::Scene) {
 	let hero = scene.hero_group.first().map(|h| [h[0], h[1], h[2]]);
-	let (fires, hero_r) = of_field(scene.field, hero);
+	let (fires, mut hero_r) = of_field(scene.field, hero);
+	if let (0.0, Some(h), Some(b)) = (hero_r, hero, crate::wfx_shield::bubble()) {
+		hero_r = bubble_r(h, &[b]); // [b137 S] R51: the bubble as the game draws it (wfx_shield.rs: its water-program batches)
+	}
+	crate::wfx_shield::publish(scene.field, &scene.movers, hero); // [b137 S] R66: the Enhanced shield's frame
 	rac_engine::ground_feed::set_hero_r(hero_r);
 	let inp = Inputs { hero, movers: &scene.movers, fires: &fires, no_ground: !g.has_ground(), ..Inputs::default() };
-	field(scene.level as u32, scene.field, &inp, &|p| g.ground_under(p));
+	field_open(scene.level as u32, scene.field, &inp, &|p| g.ground_under(p), &|p| g.ground_under_open(p));
 }
 
 #[cfg(test)]

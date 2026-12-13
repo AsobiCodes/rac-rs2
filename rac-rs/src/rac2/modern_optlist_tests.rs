@@ -178,3 +178,23 @@ fn the_usa_subtitles_row_keeps_cross_and_shows_its_value() {
 	assert_eq!(crate::modern_optlist_page::value(&f, Row::Retail(5), 0), "", "Camera has no value");
 	assert_eq!(crate::modern_optlist_page::value(&Facts { sets: sh(false), ..f }, Row::Retail(6), 0), "Off");
 }
+
+// [J2W] REVIEW_B M2: on JP Circle flips an in-place row and acts on a focused PC row as Cross does; PAL keeps Cross only.
+#[test]
+fn jp_circle_confirms_on_the_options_list() {
+	let circle = rac_engine::input::binds::BIT[rac_engine::input::binds::CIRCLE];
+	let rows = pause();
+	let disp = pos(&rows, Row::Pc(Pc::Display));
+	crate::disc_usa::tests::as_jp(|| {
+		let mut n = Nav::default();
+		assert!(n.set_cross(true, circle, circle, 0), "JP: Circle flips an in-place row");
+		let mut n = Nav { focus: Some(disp), ..Nav::default() };
+		assert_eq!(n.keys(&rows, 4, circle, circle).act, Some(Pc::Display), "JP: Circle opens a focused PC row");
+		let mut n = Nav { focus: Some(disp), ..Nav::default() };
+		assert_eq!(n.keys(&rows, 4, CROSS_B, CROSS_B).act, Some(Pc::Display), "JP: Cross still works");
+	});
+	let mut n = Nav::default();
+	assert!(!n.set_cross(true, circle, circle, 0), "PAL: Circle is no confirm");
+	let mut n = Nav { focus: Some(disp), ..Nav::default() };
+	assert_eq!(n.keys(&rows, 4, circle, circle).act, None);
+}

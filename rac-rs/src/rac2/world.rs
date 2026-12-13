@@ -32,6 +32,7 @@ pub struct World {
 	pub sky: Option<Sky>,
 	/// The level's moby classes and their textures (the prop pool of this level starts from them).
 	pub classes: Classes,
+	pub(crate) upgrades: crate::upgrade::models::Bank,
 	pub lighting: Lighting,
 	/// The texture packs' replacements of the level's textures (`texpack`), started by `Stage::load` on the render thread.
 	pub repl: Option<rac_engine::texpack::prepared::Prepared>,
@@ -97,9 +98,10 @@ impl World {
 		}
 		let omni_art = crate::omni_art::decode(&l); // [b78 A]
 		let classes = level_classes(iso, &l, &mut textures)?;
+		let upgrades = crate::upgrade::models::Bank::load(iso, &l, &classes, &textures);
 		let coll = crate::veg::collision(&l, colls.get(chunk).filter(|_| chunk > 0).map(|b| &b[..]));
 		eprintln!("rac2: level {id}: terrain chunk {chunk}: {} terrain meshes, {} ties, {} shrubs, {} moby classes", terrain.len(), ties.len(), shrubs.len(), classes.decoded.len());
-		Ok(World { level: id, terrain, chunk, shrubs, ties, tie_cols, tie_move, tie_hide, textures, sky, classes, lighting: lighting(&l, lights), repl, coll, omni_art })
+		Ok(World { level: id, terrain, chunk, shrubs, ties, tie_cols, tie_move, tie_hide, textures, sky, classes, upgrades, lighting: lighting(&l, lights), repl, coll, omni_art })
 	}
 }
 
@@ -137,7 +139,7 @@ fn level_classes(iso: &str, l: &Level, textures: &mut HashMap<u32, Texture>) -> 
 		match c {
 			Ok(c) => {
 				if classtex_on(cid) {
-					eprintln!("classtex {cid:#x}: glow {:#x} colour_start {} second_last {} last {} verts {} joints {}", c.glow, c.colour_start, c.second_last_start, c.last_start, c.mesh.positions.len(), c.joints);
+					eprintln!("classtex {cid:#x}: glow {:#x} colour_start {} tint {}..{} verts {} joints {}", c.glow, c.colour_start, c.tint_start, c.tint_end, c.mesh.positions.len(), c.joints);
 					let mut keys = std::collections::BTreeMap::new();
 					for f in &c.mesh.faces {
 						*keys.entry(f.0).or_insert(0u32) += 1;

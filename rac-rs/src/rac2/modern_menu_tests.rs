@@ -112,6 +112,7 @@ fn a_new_file_matches_high_except_the_listed_rows() {
 }
 
 /// The Graphics rows no preset sets: the upscaler choice, its quality and Frame generation are hardware / taste, not a quality level.
+// [b133 WD] weaponfx is back in the presets (Low Original, Medium / High Enhanced; out since b126 while its looks waited).
 const NOT_IN_PRESETS: [&str; 3] = ["upscaler", "upscale_q", "framegen"];
 
 #[test]
@@ -162,4 +163,37 @@ fn presets_cover_clouds_like_r_and_c_one() { // [b55 N4]
 	let mut o = PcOptions::new();
 	assert!(apply(&mut o, "clouds", 3));
 	assert_eq!(value(&o, "clouds"), Some(3));
+}
+
+/// [b23 F] Every drawn Options text fits its box and every detail panel (stacked upscaler chips included) ends above its meter /
+/// footer, in all five languages and both skins (1.0 and 2.0).
+#[test]
+fn every_text_fits_and_every_detail_panel_ends_above_its_footer() {
+	let make = || -> Box<dyn rac_engine::ui::kit::TextMeasure + Send> { Box::new(rac_engine::ui::font::FontMeasure) };
+	// A text the renderer only squeezes (scale >= 0.8) is allowed in both skins; one it would cut with an ellipsis is a hit.
+	let min = |_| rac_engine::ui::fit::RENDER_MIN_SHRINK;
+	assert_eq!(rac_engine::ui::fit::overflows_at(menu(), &make, min), Vec::<String>::new(), "no text is cut in its box");
+	assert_eq!(rac_engine::ui::fit::detail_cuts(menu(), &make), Vec::<String>::new(), "every detail text fits above its meter / footer");
+}
+
+/// [b21 M] Every row of every Options tab can be shown fully by the scroll the game sets (the last row of the longest tab included),
+/// and the list ends above the hint bar. Layout is in design units: the window scale is uniform, so this holds at 1920x1080,
+/// 1024x768 and 2560x1080 alike.
+#[test]
+fn every_options_row_can_be_shown_above_the_hint_bar() {
+	let bad = rac_engine::ui::fit::list_cuts(menu(), &|| Box::new(rac_engine::ui::font::FontMeasure));
+	assert!(bad.is_empty(), "{} rows cut, first: {:?}", bad.len(), bad.first());
+}
+
+/// [b22 B2] The same on the Japan disc: no translated Options text is cut (the renderer squeezes a run down to 0.8 of its size, then
+/// ends it with an ellipsis; `fit::overflows_ja` reports the texts that would need more), in both skins. The texts that are only
+/// squeezed (0.8..1.0) are printed for information, not failed.
+#[test]
+fn every_japanese_options_text_fits_its_box() {
+	let table = std::sync::Arc::new(rac_engine::ui::ja::Table::from_tsvs(&[rac_engine::ui::ja::ENGINE_TSV, crate::ja_ui::TSV]));
+	let make = || -> Box<dyn rac_engine::ui::kit::TextMeasure + Send> { Box::new(rac_engine::ui::font::FontMeasure) };
+	let bad = rac_engine::ui::fit::overflows_ja(menu(), &make, &table);
+	let squeezed = rac_engine::ui::fit::overflows_ja_at(menu(), &make, &table, 1.0);
+	eprintln!("{} Japanese texts squeezed or cut:\n{}", squeezed.len(), squeezed.join("\n"));
+	assert!(bad.is_empty(), "{} Japanese texts cut by the renderer: {:#?}", bad.len(), bad);
 }

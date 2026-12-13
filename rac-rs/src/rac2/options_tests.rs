@@ -62,6 +62,26 @@ fn language_change_is_remembered_once() {
 }
 
 #[test]
+fn a_loaded_saves_language_does_not_win_over_the_file() {
+	// file lang=de (3), a card load copies the save's 0: write 3 back, remember nothing
+	assert_eq!(language_step(3, 0, Some(Lang::De), true, false), (None, Some(3)));
+	// the field after the load ended (busy is also true for one field after): same
+	assert_eq!(language_step(0, 0, Some(Lang::De), true, false), (None, Some(3)));
+	// no lang key: retail, the save's language stays, nothing remembered or written back
+	assert_eq!(language_step(3, 0, None, true, false), (None, None));
+	// an Options-row change with no load is remembered, no write-back
+	assert_eq!(language_step(3, 2, Some(Lang::De), false, false), (Some(Lang::Fr), None));
+	assert_eq!(language_step(3, 2, None, false, false), (Some(Lang::Fr), None));
+	// first look = a quick load / state start: the file's language wins, nothing remembered
+	assert_eq!(language_step(u32::MAX, 0, Some(Lang::De), false, false), (None, Some(3)));
+	assert_eq!(language_step(u32::MAX, 0, None, false, false), (None, None));
+	assert_eq!(language_step(u32::MAX, 3, Some(Lang::De), false, false), (None, None), "equal: nothing to write");
+	// COLD_LANG forces the console language: the file is not the truth
+	assert_eq!(language_step(u32::MAX, 0, Some(Lang::De), false, true), (None, None));
+	// JP / USA: watch_language returns before any of it (`ntsc_line`, unchanged)
+}
+
+#[test]
 fn binds_reload_only_when_a_bind_key_changed() {
 	let a = PcOptions::parse("fps=60\nkbm=x\n");
 	assert!(binds_changed(None, &a), "the first apply loads the binds");

@@ -254,6 +254,8 @@ static PRELOAD: AtomicU8 = AtomicU8::new(0);
 /// as Debug mode is. `real_play`: the field is part of a player's session (not a lockstep, replay or scripted run, no movie, past the
 /// boot); only then the detector runs (R&C1: `!front && !booting`, `field_gs.rs`).
 pub fn field(ram: &[u8], real_play: bool, from_state: bool) {
+	// [J2E] JAPAN: on (J2D had it off). Every word `read` uses is a boot-data word above 0x131db0 that JP keeps at USA's place in
+	// all 28 scopes (PAL->JP matcher unique rows + refvotes, `disc_jp_map` PER; test `jp_places_are_usas`).
 	// [b56 Q1] The pause root is up NOW (the newest field). The display's `Scene::paused` is the HELD scene from before the pause
 	// (host/freeze.rs), so it was false all through a pause: the hint never showed, `open` was refused and the engine closed the list.
 	let page_test = page_test(); // [b57 A]
@@ -309,43 +311,15 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU8, Ordering};
 static PAUSED: AtomicBool = AtomicBool::new(false);
 /// The modern page shows the open list this display frame (`modern_ach.rs`; the HUD list then stays away).
 static HOSTED: AtomicBool = AtomicBool::new(false);
-/// Pad buttons of the last field while the hosted page was up (edges), and the Circle / Triangle that closed it and are still down.
-static LAST: AtomicU16 = AtomicU16::new(0);
 static EAT: AtomicU16 = AtomicU16::new(0);
-/// Fields the up / down direction has been held on the hosted page (its auto-repeat).
-static HOLD: AtomicU8 = AtomicU8::new(0);
-
-/// -1 up, 1 down, 0 none: the d-pad or the left stick (`s` = [rx, ry, lx, ly]; |byte - 0x7f| > 0x2f).
-fn vert(b: u16, s: [u8; 4]) -> i32 {
-	let ly = i32::from(s[3]) - 0x7f;
-	if b & P_UP != 0 || ly < -0x2f {
-		-1
-	} else if b & P_DOWN != 0 || ly > 0x2f {
-		1
-	} else {
-		0
-	}
-}
-
+#[cfg(test)]
+use rac_engine::ui::kit::ach_page::pad::vert;
+#[cfg(test)]
+const P_UP: u16 = 0x1000;
 const P_SELECT: u16 = 0x100;
 static SELECT_DOWN: AtomicBool = AtomicBool::new(false);
-const P_L1: u16 = 0x04;
-const P_R1: u16 = 0x08;
 const P_TRIANGLE: u16 = 0x10;
 const P_CIRCLE: u16 = 0x20;
-const P_LEFT: u16 = 0x8000;
-const P_RIGHT: u16 = 0x2000;
-const P_UP: u16 = 0x1000;
-const P_DOWN: u16 = 0x4000;
-
-/// Cards the page shows now (the banner of a cheated session takes one).
-fn page_size() -> usize {
-	crate::modern_ach::CARDS - usize::from(rac_engine::achievements::cheated())
-}
-
-fn rows() -> usize {
-	rac_engine::achievements::list_view().map_or(0, |v| v.rows.len())
-}
 
 /// The modern pause page is the picture ([b56 Q1] review minor 9: also while the list is closed, so the engine's HUD hint line does
 /// not draw over the page's own Achievements tab and hint bar; it hosts the open list too).
@@ -362,7 +336,16 @@ pub fn draw(hud: &mut Vec<rac_engine::overlay::Quad>, w: f32, h: f32, paused: bo
 	HOSTED.store(hosted, Ordering::Relaxed);
 	rac_engine::achievements::set_hosted(hosted);
 	rac_engine::achievements::hold_toast(ui_open);
+	// [b25 P / b24 review M2] the F6 hint badge's page flag, the same rule as R&C1 (`frame_ui`): the PC Options page over the pause
+	// menu is a pause page (its scene is queued by host/menu.rs before this call, `host/frame.rs pages`); the vendor, the maps and the
+	// other modern pages are not. The engine adds the Modern 2.0 skin test (`ui_text::badge_over_page`).
+	rac_engine::overlay::ui_text::note_pause_page(pause_page(paused, ui_open));
 	rac_engine::achievements::draw(hud, w, h, paused);
+}
+
+/// The F6 badge's page flag (the same rule as R&C1's `frame_ui`): a pause page is up when the game is paused AND the PC Options page is open.
+fn pause_page(paused: bool, ui_open: bool) -> bool {
+	paused && ui_open
 }
 
 /// The Achievements button under the pause root's tabs was clicked (host/screens.rs): open the list.
@@ -375,72 +358,23 @@ pub fn open() {
 /// The window's key (host.rs, after the Debug keys): true = taken. F6 opens the list on the pause root; its keys move the hosted page's
 /// focus (the engine's own list handles them when the HUD list is the picture).
 pub fn key(k: winit::keyboard::KeyCode, pressed: bool, repeat: bool) -> bool {
-	use winit::keyboard::KeyCode as K;
-	let ach = rac_engine::achievements::is_open() && HOSTED.load(Ordering::Relaxed);
-	if !ach || k == K::F6 {
-		return rac_engine::achievements::ui_key(k, pressed, repeat, PAUSED.load(Ordering::Relaxed));
-	}
-	let (page, n) = (page_size(), rows());
-	let step = match k {
-		K::ArrowUp => 1,
-		K::ArrowDown => 2,
-		K::PageUp | K::ArrowLeft => 3,
-		K::PageDown | K::ArrowRight => 4,
-		K::Home => 5,
-		K::End => 6,
-		K::Escape => 7,
-		_ => return false,
-	};
-	if pressed {
-		let p = page as isize;
-		match step {
-			1 => rac_engine::achievements::move_focus(-1, page, n),
-			2 => rac_engine::achievements::move_focus(1, page, n),
-			3 => rac_engine::achievements::move_focus(-p, page, n),
-			4 => rac_engine::achievements::move_focus(p, page, n),
-			5 => rac_engine::achievements::move_focus(isize::MIN, page, n),
-			6 => rac_engine::achievements::move_focus(isize::MAX, page, n),
-			_ if !repeat => rac_engine::achievements::close(),
-			_ => {}
-		}
-	}
-	true
+	rac_engine::ui::kit::ach_page::key(k, pressed, repeat, PAUSED.load(Ordering::Relaxed))
+}
+
+/// [J2W] The pad buttons that close the hosted list: Triangle / Circle; on the Japanese disc Triangle only (JP confirms with
+/// Circle, and the Circle that opened the list from the pause root's extra tab must not close it again).
+pub(crate) fn close_mask() -> u16 {
+	if crate::disc_usa::jp() { P_TRIANGLE } else { P_TRIANGLE | P_CIRCLE }
 }
 
 /// The game thread's pad each field (host/game.rs): while the list is open the game gets a neutral pad. The hosted page's own moves:
 /// Up / Down a card, Left / Right / L1 / R1 a page, Triangle / Circle close.
 pub fn pad(b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	const NEUTRAL: (u16, [u8; 4]) = (0, [0x80; 4]);
-	if rac_engine::achievements::is_open() && HOSTED.load(Ordering::Relaxed) {
-		let new = b & !LAST.swap(b, Ordering::Relaxed);
-		if new & (P_TRIANGLE | P_CIRCLE) != 0 {
-			rac_engine::achievements::close();
-			EAT.store(b & (P_TRIANGLE | P_CIRCLE), Ordering::Relaxed);
-		} else {
-			let (page, n) = (page_size(), rows());
-			let p = page as isize;
-			// [b85 N] rac-rs2#22 ("cannot be navigated with a controller"): the left stick walks the cards like the d-pad (dead zone as
-			// retail's pad writer), and a held direction repeats (one card on the press, after 20 fields every 4th).
-			let dir = vert(b, s);
-			let hold = if dir != 0 { HOLD.load(Ordering::Relaxed).saturating_add(1) } else { 0 };
-			HOLD.store(hold, Ordering::Relaxed);
-			let d = if dir != 0 && (hold == 1 || (hold > 20 && hold % 4 == 0)) {
-				dir as isize
-			} else if new & (P_LEFT | P_L1) != 0 {
-				-p
-			} else if new & (P_RIGHT | P_R1) != 0 {
-				p
-			} else {
-				0
-			};
-			if d != 0 {
-				rac_engine::achievements::move_focus(d, page, n);
-			}
-		}
+	if let Some(eat) = rac_engine::ui::kit::ach_page::pad::field(HOSTED.load(Ordering::Relaxed), b, s, close_mask()) {
+		EAT.fetch_or(eat, Ordering::Relaxed);
 		return NEUTRAL;
 	}
-	LAST.store(0, Ordering::Relaxed);
-	HOLD.store(0, Ordering::Relaxed);
 	// [b56 Q1] Select (the keyboard's M) on the modern pause root opens the list: the pad's way in (the tab row of the pause menu wraps
 	// after SPECIAL, retail's own rows). The press is the list's, not the game's.
 	let fresh_select = b & P_SELECT != 0 && !SELECT_DOWN.swap(true, Ordering::Relaxed);
@@ -463,6 +397,16 @@ pub fn pad(b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 
 #[cfg(test)]
 mod tests {
+	/// [b26 T] The badge's page flag is the PC Options page over a PAUSED game only (b24 review M2). This tests the rule's truth table only: the call at the field step (the `note_pause_page` write above) is not reached by a test [review B26 A m4].
+	#[test]
+	fn pause_page_needs_pause_and_options() {
+		use super::pause_page;
+		assert!(pause_page(true, true), "PC Options over the pause menu");
+		assert!(!pause_page(true, false), "the pause root alone hosts its own badge");
+		assert!(!pause_page(false, true), "the title's Options page: no pause");
+		assert!(!pause_page(false, false));
+	}
+
 	use super::*;
 
 	/// [b60 S] R7: one cause value; Debug mode is never blamed on the save.
@@ -704,5 +648,22 @@ mod tests {
 		assert_eq!(only(&r, &b), vec!["challenge_mode"]);
 		r[CHALLENGE] = 3;
 		assert!(get(&r, "challenge_mode").met);
+	}
+
+	/// [J2E] JAPAN: every word the detector reads has a JP place, USA's (PAL - 0x80), in the boot scope and every level scope;
+	/// and the detector reads a JP RAM (level word at 0x1a79f8, a skill byte at USA's place).
+	#[test]
+	fn jp_places_are_usas() {
+		crate::disc_usa::tests::as_jp(|| {
+			for &(a, _) in ADDRS.iter() {
+				for sc in 0..=27u8 {
+					assert_eq!(crate::disc_usa::lookup(sc, a as u32), (a as u32 - 0x80, true), "{a:#x} scope {sc}");
+				}
+			}
+			let mut r = ram();
+			set32(&mut r, LEVEL - 0x80, 3);
+			r[SKILLS - 0x80 + 2] = 1;
+			assert!(read(&r).unwrap().iter().filter(|x| x.met).count() == 1);
+		});
 	}
 }

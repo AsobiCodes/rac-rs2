@@ -15,6 +15,15 @@ use rac_engine::ui::theme::*;
 #[path = "modern2_help.rs"]
 mod help2;
 
+#[path = "modern_challenge_page.rs"]
+pub(crate) mod challenge;
+
+#[path = "modern_special_page.rs"]
+mod special_page;
+
+#[path = "modern_help_controls.rs"]
+mod controls;
+
 const PAD: f32 = 20.0;
 const ROW_H: f32 = 58.0;
 /// The picture hole's box in the detail panel; the icon is fitted inside it.
@@ -34,21 +43,24 @@ pub fn icon_src(k: usize) -> [f32; 4] {
 pub struct Built {
 	pub prims: Vec<Prim>,
 	pub rows: Vec<Rect>,
+	pub first: usize,
+	pub gallery: bool,
 	pub hole: Rect,
 	pub uv: [f32; 4],
 }
 
 impl Built {
 	pub fn row_at(&self, x: f32, y: f32) -> Option<usize> {
-		self.rows.iter().position(|r| r.contains(x, y))
+		self.rows.iter().position(|r| r.w > 0.0 && r.contains(x, y)).map(|k| self.first + k)
 	}
 }
 
 /// The pause shell with the Help tab selected; hints Open and Back.
 pub fn shell(f: &Facts, look: Look) -> PageScreen {
-	let sf = ScreenFacts { kind: Kind::Pause, cur: 4, rows: f.tabs.clone(), site: f.site.clone(), bolts: f.bolts };
+	let sf = ScreenFacts { kind: Kind::Pause, cur: f.kind.tab(), rows: f.tabs.clone(), site: f.site.clone(), bolts: f.bolts };
 	let mut s = modern_pages::pause(&sf, look);
 	s.hints = vec![Hint { kind: HintKind::Change, text: modern_pages::word(&OPEN, look.lang).to_string() }, Hint { kind: modern_pages::back_kind(look.device), text: modern_pages::word(&modern_pages::BACK, look.lang).to_string() }]; // [b46 U6]
+	if !f.kind.selects() { s.hints.remove(0); }
 	s
 }
 
@@ -63,9 +75,20 @@ fn fill(out: &mut Vec<Prim>, rect: Rect, radius: f32, fill: Rgba, border: Option
 	out.push(Prim::RRect { rect, radius, fill, border: border.map(|(width, colour)| Border { width, colour }) });
 }
 
-/// The page body. `aspect` = the game picture's aspect (the overlay fills the picture rect, so a crop of w x h overlay pixels
-/// shows with aspect (w * aspect) : (h * 512 / 448)).
+#[cfg(test)]
 pub fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32) -> Built {
+	build_look(f, m, aspect, Look::default())
+}
+
+/// Help uses the same device, language and glyph set as its pause shell.
+/// Only pages with retail illustrations need the game picture's aspect.
+pub fn build_look(f: &Facts, m: &dyn TextMeasure, aspect: f32, look: Look) -> Built {
+	if f.kind == crate::modern_help::Kind::Controls {
+		return controls::build(f, m, look, &rac_engine::input::kbm::binds());
+	}
+	if f.kind != crate::modern_help::Kind::Help {
+		return special_page::build(f, m, aspect);
+	}
 	if rac_engine::ui::skin::v2() {
 		return help2::build(f, m, aspect);
 	}
@@ -84,7 +107,7 @@ pub fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32) -> Built {
 		rows.push(r);
 	}
 	let src = icon_src(f.cur);
-	let hole = contain(VIEW, src[2] * aspect, src[3] * 512.0 / 448.0);
+	let hole = contain(VIEW, src[2] * aspect, src[3] * 512.0 / crate::modern_grid_page::ov_rows());
 	out.extend(holed_panel(DETAIL_PANEL, hole, 16.0, PANEL, Border { width: 1.0, colour: HAIRLINE }));
 	let x = VIEW.right() + 24.0;
 	let w = DETAIL_PANEL.right() - PAD - x;
@@ -96,5 +119,5 @@ pub fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32) -> Built {
 		}
 	}
 	fill(&mut out, hole, 0.0, WHITE.tint(0.0), Some((1.0, HAIRLINE)));
-	Built { prims: out, rows, hole, uv: uv_of(src) }
+	Built { prims: out, rows, first: 0, gallery: false, hole, uv: uv_of(src) }
 }

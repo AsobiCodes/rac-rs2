@@ -122,9 +122,8 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 			return;
 		}
 	};
-	// The retail sound driver's SPU2 writes of each field play on the SPU2 voice mixer (spumix.rs). No device, RAC2_NOSOUND=1
-	// or a lockstep run: the game runs silent.
 	crate::mods_omni::init(&mut m.cpu); // [b56 Q5] script mods (omni loader): nothing happens without a mod folder
+	{ let sh = shared.clone(); m.set_abort(move || sh.quit.load(Ordering::Relaxed)); } // [b115 F2] RV114 M2: a closed window ends a field's host wait at once (oracle Machine::set_abort)
 	let mut audio = if r.lockstep || std::env::var_os("RAC2_NOSOUND").is_some() { None } else { rac_engine::audio::Audio::new() };
 	if audio.is_some() { m.record_sound(); }
 	// Lockstep: Aranos's world (the loader's first job) is in before the first field.
@@ -134,6 +133,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 	let (mut next, t0) = (Instant::now(), Instant::now());
 	let log = std::env::var_os("RAC2_LOG").is_some();
 	let ramhash = std::env::var_os("RAC2_RAMHASH").is_some();
+	let mut upgrades = crate::upgrade::Watch::default();
 	let mut feed = Feed { level_sent: 0, asked: None, sent: 1, res: Resolver::default(), tx: level_tx };
 	let recording = r.rec_pad.is_empty() && (!r.lockstep || crate::pc_rec::rec_lockstep());
 	let mut rec = boot::RECDIR.get().filter(|_| recording).and_then(|d| std::fs::File::create(d.join("pad.bin")).ok()).map(std::io::BufWriter::new);
@@ -152,14 +152,12 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		let (b, s) = r.pad(&shared, field);
 		let (b, s) = field_pad(&mut m.cpu.mem.ram, &mut ctl, field, live, b, s);
 		let (b, s) = crate::ach::pad(b, s); // [b55 N5] the achievements list open: a neutral pad for the game
-		// The Modern camera's input of this field (modcam_ui.rs; the camera hand reads it back with `current()`); its aim, the
-		// right mouse button / the feed, is R2. With the Classic camera and a replay `b` stays exactly what the replay holds.
+		// Modern camera input. Classic replays keep the original pad.
 		crate::modcam_ui::note_stick([s[0], s[1]]);
 		let cam = crate::modcam_ui::take_ui(field as u32, b);
 		crate::modcam_fp::pre_field(&mut m.cpu.mem, cam.look); // [b45 P5] first person: the mouse turns the view (modcam_fp.rs)
 		let b = crate::modcam_ui::with_aim(b, &cam);
-		// Retail's camera reads the stick with retail's sign: the controller's share is flipped to the mouse's while it runs
-		// (modcam_sticks.rs). The hand got the raw bytes above; the recording keeps the raw bytes too (a replay flips the same way).
+		// modcam_sticks flips the controller sign for retail. Record the raw bytes.
 		m.set_pad(b, crate::modcam_sticks::game_sticks(&m.cpu.mem.ram, s, cam.keys));
 		record(&mut rec, field, b, s);
 		crate::modcam_rec::record(&mut rec_cam, field, &cam);
@@ -174,6 +172,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 			break;
 		}
 		crate::ramdump::set_field(field);
+		crate::ramdump::poke(&mut m, field); // [b139 SR3] RAC2_POKE dev aid (shield hit hunt)
 		crate::movie_overlay::gate_front(&mut m.cpu); // [b58 Q] the host stub at 0x350f90 only while the front-end copy is there
 		crate::pc_debug::pre_field(&mut m, field);
 		crate::pc_prompts::begin_field(&mut m.cpu.mem, field as u32, live); crate::crater_coll::field(&mut m.cpu.mem.ram, field as u32); // [PC] the prompts' device of this field (pc_prompts.rs); [b88 D4] sand-crater collision (crater_coll.rs; one line: game() is at the 150-line limit)
@@ -181,8 +180,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		crate::mods_omni::pad(&mut m.cpu); // [b56 Q5] the mods' on_pad (inert without mods)
 		let tf = Instant::now();
 		if let Err(e) = m.frame() {
-			eprintln!("rac2-play: field {field}: {e} (pc {:08x})", m.cpu.pc);
-			crate::ramdump::hang_report(&m);
+			field_failed(&m, field, &e, shared.quit.load(Ordering::Relaxed));
 			break;
 		}
 		crate::scan_timing::field(field as u64, tf.elapsed(), m.cpu.icount);
@@ -194,7 +192,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		// [PC] Language remembered (parity row 57, R&C1 pcext `watch_language`): a change of the game's word after the boot's own
 		// write is saved as `lang=` (options.rs).
 		if field > crate::options::LANG_WATCH_FROM {
-			crate::options::watch_language(m.rd8(crate::disc_usa::va(crate::addrs::LANG)) as u32, field);
+			crate::options::lang_field(&mut m, field); // [b126 L2] the file's language over a loaded save's (R63)
 			// [PC] The Subtitles row and the game's Subtitles byte, both ways (subs_sync.rs).
 			if live {
 				crate::subs_sync::watch(&mut m);
@@ -234,6 +232,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		}
 		let t_frame = tf.elapsed();
 		crate::ach::field(&m.cpu.mem.ram, live && !r.lockstep && field > 120 && !crate::pc_rec::replaying() && !crate::movie::playing(), r.state.as_deref().is_some_and(|s| !crate::states::own_quick_load(s))); // [b57 A] F9 child of the player's own quick save = real play (M1); // [b55 N5] [b56 Q1] achievements: the detector reads the RAM after a real-play field (not a replay / lockstep / scripted / movie / boot field); a savestate start latches 'cheated'
+		upgrades.observe(&shared.upgrade, &m.cpu.mem.ram, field, r.lockstep, shared.overlay.load(Ordering::Relaxed) && shared.native.load(Ordering::Relaxed), audio.as_mut());
 		let overlay = feed.field(&m, &shared, r.lockstep, field);
 		let t_send0 = Instant::now();
 		if tx.send(FieldIn { field, jobs: rx.try_iter().collect(), crtc: Crtc::from_regs(&m.cpu.mem.gs), overlay, grab: (shared.native.load(Ordering::Relaxed) && !crate::movie::playing()).then_some(crate::addrs::GRAB), space: crate::space_flight::in_flight(&m.cpu.mem.ram) }).is_err() { // [b46 U4]
@@ -245,6 +244,7 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		if r.lockstep && !shared.drawn.wait(|d| d >= field, &shared.quit) {
 			break;
 		}
+		shared.upgrade.wait(&shared.quit);
 		let slept = if r.lockstep { tw.elapsed().as_secs_f32() * 1000.0 } else { pace(&mut next) };
 		let total = t_loop0.elapsed().as_secs_f32() * 1000.0;
 		let (fr, sn) = (t_frame.as_secs_f32() * 1000.0, t_send.as_secs_f32() * 1000.0);
@@ -257,6 +257,19 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 		rac_engine::texpack::discover::finish(); // [PC] DEV RAC_TEXNAMES final write + the texture pack's HUD counters (test runs only)
 	}
 	shared.over.store(true, Ordering::Relaxed);
+}
+
+/// A failed field's log line and, unless the window closed (`closed`, [b115 F2]), the hang report. b116 F3 (RV115 m2): a game thread
+/// that never handed `cpu` back (`Machine::is_lost`) may still run on it, so then neither its pc nor its RAM is read.
+fn field_failed(m: &ee_oracle::Machine, field: u64, e: &str, closed: bool) {
+	if m.is_lost() {
+		eprintln!("rac2-play: field {field}: {e} (the game thread did not stop; its state is not read)");
+		return;
+	}
+	eprintln!("rac2-play: field {field}: {e} (pc {:08x})", m.cpu.pc);
+	if !closed {
+		crate::ramdump::hang_report(m);
+	}
 }
 
 /// The live game thread's wait for the next field time; returns the ms slept (0 when the field ran late).
@@ -340,6 +353,7 @@ impl Feed {
 		// [PC] The effect pool of this field while Fire / Smoke / weapon lights want it (rac2/fx_pool.rs, host/ov_fire.rs).
 		crate::fx_pool::note(field, &m.cpu.mem.ram, scene.level);
 		crate::fx_shots::note(field, &m.cpu.mem.ram, &scene.mobies); // [b47 X1] the player's shots (explosion gate, rocket lights)
+		crate::wfx_meteor::note(field, &m.cpu.mem.ram, &scene.mobies); // [b126 L1] the weapon-effect kit's points (Meteor / Lava / Lancer)
 		crate::ground_src::note(field, &m.cpu.mem.ram, &scene.mobies); // [b103 R50/R51] Lava Gun stream ends + the shield bubble for the snow
 		super::ov_layers::note_camera(field, scene.view.is_some());
 		let _old = std::mem::replace(&mut *shared.view.lock().unwrap(), std::sync::Arc::new(scene)); // [b104 FR RV5-F2] old scene freed outside the lock

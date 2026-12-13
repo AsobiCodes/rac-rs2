@@ -34,6 +34,9 @@ pub fn value(f: &Facts, r: Row, lang: usize) -> String {
 
 /// The page: pause = the shell with the Options tab, title = no shell; the rows panel; the Quit question over it while asked.
 pub fn build(f: &Facts, look: Look) -> PageScreen {
+	if f.title_menu {
+		return PageScreen { hints: modern_pages::hints_for(look), ..look.title(f.retail.clone(), f.sel, true) };
+	}
 	let rows = match &f.sound {
 		Some(sd) => crate::modern_optlist_sound::rows(sd), // [b46 W4] the Sound page
 		None => f.rows.iter().enumerate().map(|(i, &r)| PageRow { label: label(f, r, look.lang), value: value(f, r, look.lang), selected: i == f.sel, ..Default::default() }).collect(),

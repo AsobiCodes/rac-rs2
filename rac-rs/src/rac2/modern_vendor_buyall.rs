@@ -5,7 +5,21 @@
 //! focus on it (retail's cursor stays on row 0), Down gives it back, Cross there starts the run; Square starts it from anywhere in
 //! the list (R&C1's key). Left out against R&C1: the browse sound when only the focus moves (R&C2's shop cue is not mapped [?]).
 use crate::modern_screen::{LEFT, RIGHT};
-use crate::modern_vendor::{Ask, Shop, CROSS_B};
+use crate::modern_vendor::{Ask, Shop};
+
+/// [b127 P3] The "Refill all ammo" switch (row `refill`, key `buyall`, default On; R&C1's `buyall_on`). Off = retail's vendor: the page
+/// has no Buy all ammo row (the list starts at the top), the row never gets the focus, Square starts nothing (the key stays the game's).
+pub fn enabled() -> bool {
+	#[cfg(test)]
+	if let Some(v) = TEST_SWITCH.with(|c| c.get()) {
+		return v;
+	}
+	crate::options::get().buyall_on()
+}
+
+/// Test hook: this thread's own value of the switch (None = the options file's).
+#[cfg(test)]
+thread_local!(pub static TEST_SWITCH: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) });
 
 /// The keys' memory on the Buy all ammo row: the focus and the keys eaten until released (retail reads new presses, so a key let
 /// through later would count as a fresh press).
@@ -29,9 +43,10 @@ pub fn nav(n: &mut Nav, live: bool, cur: usize, pad: u16, new: u16) -> Keys {
 	n.eat &= pad;
 	let (mut ask, mut start) = (None, false);
 	if live && n.focus {
-		if new & CROSS_B != 0 {
+		let ok = crate::modern_screen::confirm_mask(); // [J2W] JP Circle starts the run too
+		if new & ok != 0 {
 			start = true;
-			n.eat |= CROSS_B;
+			n.eat |= new & ok;
 		}
 		if new & RIGHT != 0 {
 			n.focus = false;

@@ -304,7 +304,7 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	};
 	let tabs = PAUSE_IDS.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
 	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| texts.get(ram, id)).unwrap_or_default();
-	let equip = texts.get(ram, T_EQUIP).map(|t| decode(t.as_bytes())).unwrap_or_default();
+	let equip = texts.get(ram, T_EQUIP).unwrap_or_default(); // [J2T] `get` already decodes: a 2nd pass garbled kana / accents
 	let no_ammo = texts.get(ram, T_NO_AMMO).unwrap_or_default();
 	Some(Facts { page, groups, sel, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, equip, no_ammo, level })
 }
@@ -465,6 +465,8 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 			g.walk = Walk { target: Some(to), confirm, back, at: crate::modern_jump::at(crate::modern_jump::manager(ram), off), ..Walk::default() };
 		}
 	}
+	// [b126 Q2d] rac-rs2#28: L1 / R1 switch to the previous / next tab here too (the shell shows LB / RB).
+	let b = crate::modern_tabs::bumpers(f.page.tab(), b);
 	// [PC] nav lane: a tab clicked on the tab bar (modern_tabs.rs): back to the root first.
 	if crate::modern_tabs::want_back(f.page.tab()) {
 		g.walk = Walk { back: true, ..Walk::default() };

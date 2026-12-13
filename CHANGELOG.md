@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.0
+
+- Adds support for Japanese discs, new upgrade animations and updated explosion and electrical effects.
+- Upgrade animations now queue simultaneous gains. Look for new effects on Siberius and in the Joba arena. Performance varies by planet.
+- Optional Arsenal Mastery now lets you switch between damage per level and node unlocks with shared XP. Enable only the unified version.
+
 ## v0.3.0 (2026-12-06)
 
 Modern 2.0 menus, two Arsenal Mastery mods, an over-the-shoulder camera, snow and sand you can dig, a better mod loader and a round of fixes. Compared with v0.2.0, the last public version.

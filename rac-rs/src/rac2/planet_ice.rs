@@ -38,6 +38,11 @@ const GRELBIN_TIES: &[u32] = &[];
 /// glossier with the ice look on]. Candidates 0x30004, 0x3000d, 0x3000c add nothing in view.
 const GRELBIN_SHRUBS: &[u32] = &[0x30005];
 
+/// [b137 I, R73] Terrain (tfrag) textures that are frozen water, by `viewer::metal_texture_hash`, ascending (engine `Pack::ice_textures`: the
+/// draws of these textures get the frozen-lake look, viewer/icefx/frozen.wgsl). Siberius' big flat floor "murky blue water" = the blue
+/// frost ice 0x8624c69b0e3332ce (ground_table.rs leaves it out of the snow rows). Needs a non-empty `ice_keys` on the level (the gate).
+pub static TERRAIN: &[u64] = &[0x0348b10851867df6, 0x8624c69b0e3332ce, 0x9d8a96c57174fbaa];
+
 /// RAC2_ICE_KEYS parsed once (None: unset or empty).
 fn env_keys() -> Option<(&'static [u32], &'static [u32])> {
 	static V: OnceLock<Option<(&'static [u32], &'static [u32])>> = OnceLock::new();
@@ -77,6 +82,12 @@ mod tests {
 		for (t, s) in [(SIBERIUS_TIES, SIBERIUS_SHRUBS), (GRELBIN_TIES, GRELBIN_SHRUBS)] {
 			assert!(t.iter().all(|k| k >> 16 == 2) && s.iter().all(|k| k >> 16 == 3), "bare tie / shrub keys");
 		}
+	}
+
+	#[test]
+	fn terrain_ice_hashes_are_sorted_and_unique() {
+		assert!(TERRAIN.windows(2).all(|w| w[0] < w[1]), "binary search in metalfx::ice_flag");
+		assert!(!TERRAIN.is_empty());
 	}
 
 	/// Bare key as icefx.rs `bare` (tie / shrub material bits dropped).

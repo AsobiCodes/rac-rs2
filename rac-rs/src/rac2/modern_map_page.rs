@@ -136,7 +136,7 @@ fn lead(out: &mut Vec<Prim>, f: &Facts, sym: Symbol, x: f32, cy: f32, m: &dyn Te
 		rrect(out, rect, 6.0, CAP_BG, Some((1.0, CAP_BORDER)));
 		text(out, rect.cx(), rect.cy(), FontRole::SemiBold, 13.0, TEXT, Align::Center, 0.0, 0.0, &key_name(sym));
 	} else {
-		out.push(Prim::Glyph { rect, kind: f.glyphs.glyph(sym), colour: symbol_colour(sym) });
+		out.push(Prim::Glyph { rect, kind: f.glyphs.glyph(rac_engine::ui::input::confirm_shown(sym)), colour: symbol_colour(rac_engine::ui::input::confirm_shown(sym)) });
 	}
 	w
 }

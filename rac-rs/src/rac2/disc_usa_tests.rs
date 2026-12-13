@@ -167,7 +167,7 @@ fn hex_literals(s: &str) -> Vec<(u64, usize)> {
 
 /// Is the literal after `pre` the argument of `va(` / `va_level(` (or the level argument of `va_level(x, `)?
 fn routed(pre: &str) -> bool {
-	if pre.ends_with("disc_usa::va(") || pre.ends_with("va_level(") {
+	if pre.ends_with("disc_usa::va(") || pre.ends_with("disc_usa::va_known(") || pre.ends_with("va_level(") {
 		return true;
 	}
 	pre.rfind("va_level(").map_or(false, |k| {
@@ -268,8 +268,8 @@ fn level_word_maps_between_discs() {
 #[test]
 fn movie_player_on_both_discs() {
 	use super::movie::{END, END_USA, ENTRY, ENTRY_USA, HASH, HASH_USA};
-	let pal = boot_elf("RAC2_PAL_ISO", "E:\\Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)\\Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso", "SCES_516.07");
-	let usa = boot_elf("RAC2_USA_ISO", "DEVTREE\\rac2\\usa\\disc\\Ratchet & Clank - Going Commando (USA) (v2.00).iso", "SCUS_972.68");
+	let pal = boot_elf("RAC2_PAL_ISO", "./Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)\\Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso", "SCES_516.07");
+	let usa = boot_elf("RAC2_USA_ISO", "./rac2\\usa\\disc\\Ratchet & Clank - Going Commando (USA) (v2.00).iso", "SCUS_972.68");
 	if pal.is_none() {
 		println!("skipped: no PAL ISO");
 	}
@@ -298,6 +298,7 @@ use std::collections::{HashMap, HashSet};
 /// Named address constants used outside `va` on purpose: (file under src/rac2, NAME, reason). A row that
 /// matches nothing is no error (other packages edit these files).
 const ALLOW: &[(&str, &str, &str)] = &[
+	("ps2_mul.rs", "MANT", "the 23 mantissa bits of a float: a mask, not an address"),
 	("boot.rs", "PAL_FLAG", "PAL only: `usa() ||` short-circuits the read"),
 	("boot.rs", "VIDEO_60", "PAL only: same line as PAL_FLAG"),
 	("video60.rs", "PAL_FLAG", "PAL 50 / 60 Hz switch: `register` returns on USA and `wanted()` is false there"),
@@ -615,7 +616,7 @@ fn unrouted_uses(s: &Src, mods: &Mods, consts: &Consts, items: &HashMap<String, 
 				};
 				let Some((m, n)) = target.filter(|(m, n)| is_addr(m, n)) else { continue };
 				let inside_own_const = !item.is_empty() && is_addr(&s.module, &item);
-				let routed = stack.iter().any(|c| ["va", "va_level", "map_in", "pick"].contains(&c.as_str()));
+				let routed = stack.iter().any(|c| ["va", "va_known", "va_level", "map_in", "pick", "pick3"].contains(&c.as_str()));
 				if !inside_own_const && !routed {
 					out.push((format!("{}:{}", s.file, i + 1), n.clone(), item.clone(), format!("{m}::{n}  {}", s.raw[i].trim())));
 				}
@@ -748,7 +749,7 @@ fn scope_signatures_are_one_per_image() {
 #[test]
 fn scope_follows_the_overlay_in_usa_dumps() {
 	use super::disc_usa::{scope_of, SCOPE_BOOT};
-	const B: &str = "DEVTREE/scratch_rc2_b42/";
+	const B: &str = "./scratch_rc2_b42/";
 	let rows: &[(&str, i32, u8, u8)] = &[
 		("b70/c/dump_usa/ram02900.bin", 0, SCOPE_BOOT, 0),
 		("b70/c/tdump_usa/ram00520.bin", -1, 0, SCOPE_BOOT),

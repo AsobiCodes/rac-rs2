@@ -79,6 +79,7 @@ fn cleared(ok: bool, world: bool) -> std::ops::Range<usize> {
 /// Display-frame step after the Options page's (`menu::step`). `world`: the engine draws the world this frame; `done`: the GS fields
 /// done of the picture shown (host/frame.rs `redraw`).
 pub(super) fn step(g: &mut Gpu, world: bool, aspect: f32, done: u64) {
+	g.clear_posed_preview();
 	let ok = !ui_gpu::refused() && !ui::is_open();
 	// [PC] Debug mode's planet list is up: the modern page steps aside (pc_devtools.rs; R&C1 pause.rs Gate::list_open). fx1: only the
 	// drawing does; the readers' READY and the kept scene stay, so the page is back on the first frame after the list closes (check A
@@ -103,7 +104,7 @@ pub(super) fn step(g: &mut Gpu, world: bool, aspect: f32, done: u64) {
 	// [PC] The last modern page kept over retail's short gaps (page changes, the close, transient cursor fields: screens_hold.rs);
 	// left as it is while the planet list is up.
 	if show || !ok {
-		super::screens_hold::frame(g, drew, ok && world, done);
+		super::screens_hold::frame(g, drew, ok, world, done); // [b125 R62] the title too (`may_keep`)
 	}
 	// [b55 N4] The title's backdrop: retail's title is plain black behind its menu, R&C1's modern title has its scene. R&C2 lays the
 	// port's own animated galaxy painting (modern_map_art.rs, the Galactic Map's) under every modern page that is up without the
@@ -237,13 +238,9 @@ fn pages(g: &mut Gpu, ok: bool, show: bool, world: bool, aspect: f32, done: u64)
 fn draw(g: &mut Gpu, f: &Facts) -> bool {
 	let (screen, ach) = crate::modern_ach::page(f, look(), modern_pages::build(f, scr::quit_state(), look())); // [b55 N5] the Achievements tab / page
 	let mut screen = screen;
-	if ach.is_none() && scr::extra_selected() {
-		// [b58 M4] the arrows reached the extra Achievements tab: it is the highlighted entry, the game's last row is not
-		if let Some(m) = screen.menu.get_mut(f.cur) {
-			m.selected = false;
-		}
-		if let Some(m) = screen.menu.get_mut(scr::PAUSE_IDS.len()) {
-			m.selected = true;
+	if let Some(extra) = scr::extra_selected().filter(|_| ach.is_none() && f.kind == scr::Kind::Pause) {
+		for (i, tab) in screen.menu.iter_mut().enumerate() {
+			tab.selected = i == extra.index(scr::PAUSE_IDS.len());
 		}
 	}
 	let (layout, prims) = page_draw::frame(&screen, &FontMeasure);
@@ -299,7 +296,7 @@ impl App {
 					s.hover = None;
 					return false;
 				};
-				if s.hover != Some(i) && s.screen.menu.get(i).is_some_and(|m| m.live) && !crate::modern_ach::is_extra(i) { // [b55 N5]
+				if s.hover != Some(i) && s.screen.menu.get(i).is_some_and(|m| m.live) { // [b55 N5]
 					s.hover = Some(i);
 					scr::request(i, false, false);
 				}
@@ -309,7 +306,6 @@ impl App {
 				let Some((x, y)) = self.ui_pos else { return true };
 				match (button, hit(s, x, y)) {
 					(b, h) if crate::modern_ach::click(*b == MouseButton::Left, *b == MouseButton::Right, h) => {} // [b56 Q1] the open Achievements page
-					(MouseButton::Left, PageHit::Menu(i)) if crate::modern_ach::is_extra(i) => crate::ach::open(), // [b55 N5] the Achievements tab
 					(MouseButton::Left, PageHit::Menu(i)) if s.screen.menu.get(i).is_some_and(|m| m.live) => scr::request(i, true, false),
 					(MouseButton::Left, PageHit::Button(k)) => scr::answer(k == 0),
 					(MouseButton::Right, _) if s.screen.dialog.is_some() => scr::answer(false),

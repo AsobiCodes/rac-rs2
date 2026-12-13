@@ -130,7 +130,7 @@ pub fn snap(ram: &[u8], l: &Locs) -> Option<Snap> {
 /// Whether the press `pad` on this menu opens the modern page: the Options list current, its cursor on the Camera row, Cross down,
 /// the Modern menu style, the UI pipes working.
 pub fn decide(s: Option<&Snap>, pad: u16, modern: bool, gpu_ok: bool) -> bool {
-	if !modern || !gpu_ok || pad & BIT[CROSS] == 0 {
+	if !modern || !gpu_ok || pad & crate::modern_screen::confirm_mask() == 0 { // [J2W] JP: Circle too
 		return false;
 	}
 	let Some(s) = s else { return false };
@@ -354,7 +354,7 @@ pub fn title_row(ram: &[u8], s: &Snap) -> Option<u32> {
 /// to the PC Display tab too, modern_optlist_set.rs `S_DOOR`). Pure.
 pub fn title_decide(st: Style, row: Option<u32>, pad: u16, gpu_ok: bool) -> bool {
 	use crate::modern_optlist::set::{ID_ADJUST, ID_PROGRESSIVE};
-	st == Style::Original && gpu_ok && pad & BIT[CROSS] != 0 && matches!(row, Some(ID_ADJUST | ID_PROGRESSIVE))
+	st == Style::Original && gpu_ok && pad & crate::modern_screen::confirm_mask() != 0 && matches!(row, Some(ID_ADJUST | ID_PROGRESSIVE))
 }
 
 /// The doors for the Cross in `b` (the UI pipes working): the pause Options list's Camera row in every style, then (Original) the
@@ -450,7 +450,8 @@ impl LocsCache {
 
 pub(crate) fn snap_now(ram: &[u8]) -> Option<Snap> {
 	let mut l = LOCS.lock().unwrap_or_else(|e| e.into_inner());
-	let post = crate::disc_usa::usa() && crate::front_copy::post_quit(ram);
+	// [J2T3] JP = USA's build line: its post-quit copy is relinked too (`front_copy::RUNS_JP`, -0x4000 as USA) [I], so it flips as USA.
+	let post = crate::disc_usa::moved() && crate::front_copy::post_quit(ram);
 	let key = crate::disc_usa::level_key(rd(ram, crate::disc_usa::va(crate::modern_screen::LEVEL)));
 	let locs = l.get(ram, TICK.load(Ordering::Relaxed), key, post)?;
 	snap(ram, &locs)
@@ -470,7 +471,9 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let (b, s) = crate::modern_optlist::filter(ram, b, s); // [b45 P4B] the modern Options list (its Cross on Camera still opens the door)
 	if menu_host::pad_filter(b) {
 		if rac_engine::ui::is_open() {
-			OPTIONS_UP.store(snap_now(ram).is_some_and(|x| x.page_id == OPTIONS_PAGE), Ordering::Relaxed);
+			OPTIONS_UP.store(snap_now(ram).is_some_and(|x| x.page_id == OPTIONS_PAGE || (style() != Style::Original &&
+				crate::modern_screen::gate(x.page_id, rd(ram, x.page + 0xe0), crate::modern_screen::manager(ram, &x), crate::modern_screen::title_state(ram))
+					== Some(crate::modern_screen::Kind::Pause))), Ordering::Relaxed);
 		}
 		return (0, [0x80; 4]);
 	}
@@ -483,7 +486,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	// the door for that Cross.
 	CLICK.store(false, Ordering::Relaxed);
 	let door = b;
-	if door & BIT[CROSS] == 0 || rac_engine::pack::get().ui.is_none() {
+	if door & crate::modern_screen::confirm_mask() == 0 || rac_engine::pack::get().ui.is_none() {
 		return (b, s);
 	}
 	// The Camera door stays open with every menu style: R&C2 has no classic PC option pages (R&C1 keeps its PC rows in the

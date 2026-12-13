@@ -34,7 +34,7 @@ fn lead2(out: &mut Vec<Prim>, f: &Facts, sym: Symbol, x: f32, cy: f32, m: &dyn T
 		k::keycap(out, x, cy, &key_name(sym));
 		w
 	} else {
-		out.push(Prim::Glyph { rect: Rect::new(x, cy - 11.0, 22.0, 22.0), kind: f.glyphs.glyph(sym), colour: symbol_colour(sym) });
+		out.push(Prim::Glyph { rect: Rect::new(x, cy - 11.0, 22.0, 22.0), kind: f.glyphs.glyph(rac_engine::ui::input::confirm_shown(sym)), colour: symbol_colour(rac_engine::ui::input::confirm_shown(sym)) });
 		22.0
 	}
 }

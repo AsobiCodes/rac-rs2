@@ -45,7 +45,14 @@ const fn row(hash: u64, cut: &'static [[u16; 4]]) -> FurRow {
 /// 3 red, 5 black arms, 7 and 8 plain fur. Armor 4 (Carbonox, all metal) and 6 (purple costume: armor 0's layout with a painted
 /// face, never seen worn in a game picture) have no row = no fur (see fur_armor.rs). [b47 X2] The worn armor id is RAM u8 0x1a7aa0
 /// (notes_fur.md); the rows key on the body texture, so no id read is needed.
-static ROWS: [FurRow; 7] = [
+/// [JP] The Japanese disc (SCPS-15056) ships G/ARMOR.WAD with armors 0, 1, 2, 3, 5 and 7's body texture re-drawn (smoother face
+/// fur, a dark eye with a white highlight) and re-quantized (other palette): same 256x256 atlas layout, so the same cut lists, only
+/// other hashes [C: scratch_jp rc2/tools/armtex_iso.py lists runs/usal/armtex_{pal,jp}.txt; armdiff.py + armpair.py pictures
+/// runs/fur/armdiff/pair_a*.png: mean texel delta 2.7..3.4; armcut_jp.py: the plate rule leaves 15 / 10 single texels of armors 2 /
+/// 3 outside the PAL cuts]. Armors 4, 6, 8 are byte-equal to PAL. Content hashes, so these rows never match on PAL / USA.
+pub const JP_BODY: [(u8, u64); 6] = [(0, 0x1d09_9659_854a_26db), (1, 0xa7f1_6b3a_3cbe_29c7), (2, 0x1374_5a5e_4e38_eb55), (3, 0x187c_ba19_6ca1_33b5), (5, 0xcb04_415d_bca9_f7bf), (7, 0x5189_1169_8edf_8f61)];
+
+static ROWS: [FurRow; 13] = [
 	row(BODY_TEXTURE, &CUT),
 	row(0x18f2_0800_5f3a_66b1, &CUT),
 	row(0xacd5_db83_808f_4c33, &crate::fur_armor::CUT_A2),
@@ -53,6 +60,13 @@ static ROWS: [FurRow; 7] = [
 	row(0xaa51_fbd4_7d6a_515f, &CUT),
 	row(0x9efb_68a1_c95c_c863, &CUT),
 	row(0x7690_90bf_9760_5711, &CUT),
+	// [JP] twins of rows 0..5 (JP_BODY order), same cuts.
+	row(JP_BODY[0].1, &CUT),
+	row(JP_BODY[1].1, &CUT),
+	row(JP_BODY[2].1, &crate::fur_armor::CUT_A2),
+	row(JP_BODY[3].1, &crate::fur_armor::CUT_A3),
+	row(JP_BODY[4].1, &CUT),
+	row(JP_BODY[5].1, &CUT),
 ];
 
 /// R&C1's look (rac1/hero_fur.rs PARTS), unchanged.
@@ -136,14 +150,29 @@ mod tests {
 	#[test]
 	fn every_fur_armor_has_its_row() {
 		let rows = &spec().unwrap().rows;
-		assert_eq!(rows.len(), 7);
+		assert_eq!(rows.len(), 13);
 		let mut h: Vec<u64> = rows.iter().map(|r| r.hash).collect();
 		h.sort();
 		h.dedup();
-		assert_eq!(h.len(), 7);
+		assert_eq!(h.len(), 13);
 		assert_eq!(rows[2].mask.cut[..CUT.len()], CUT[..]);
 		assert_eq!(rows[3].mask.cut[..CUT.len()], CUT[..]);
 		assert!(rows[2].mask.cut.len() > CUT.len() && rows[3].mask.cut.len() > CUT.len());
+	}
+
+	/// [JP] Each JP body hash (armtex_jp.txt, texture 0 of armors 0, 1, 2, 3, 5, 7) has a row with its PAL twin's cut list.
+	#[test]
+	fn jp_armors_have_twin_rows() {
+		let rows = &spec().unwrap().rows;
+		let jp_disc = [(0u8, 0x1d09_9659_854a_26dbu64), (1, 0xa7f1_6b3a_3cbe_29c7), (2, 0x1374_5a5e_4e38_eb55), (3, 0x187c_ba19_6ca1_33b5), (5, 0xcb04_415d_bca9_f7bf), (7, 0x5189_1169_8edf_8f61)];
+		assert_eq!(JP_BODY, jp_disc);
+		let pal = [(0u8, BODY_TEXTURE), (1, 0x18f2_0800_5f3a_66b1), (2, 0xacd5_db83_808f_4c33), (3, 0x2af1_e583_07e0_bbdd), (5, 0xaa51_fbd4_7d6a_515f), (7, 0x9efb_68a1_c95c_c863)];
+		for ((a, jh), (pa, ph)) in jp_disc.iter().zip(pal.iter()) {
+			assert_eq!(a, pa);
+			let j = rows.iter().find(|r| r.hash == *jh).unwrap_or_else(|| panic!("no JP row for armor {a}"));
+			let p = rows.iter().find(|r| r.hash == *ph).unwrap();
+			assert_eq!(j.mask.cut, p.mask.cut, "armor {a}: JP cut = PAL cut (same atlas layout)");
+		}
 	}
 
 	/// Eye, mouth line and nose carry no fur, the eye socket's length is 0, cheeks and the forehead keep theirs.

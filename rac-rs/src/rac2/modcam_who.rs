@@ -77,10 +77,29 @@ pub fn at(ram: &[u8], moby: u32) -> Option<Who> {
 	Some(Who { moby: m, body: Body::of(class), pos })
 }
 
+/// [b126 Q3, rac-rs2#29 Hypnomatic] Retail's follow camera targets the HERO STRUCT position (hero base 0x189ea0 + 0x80), not a
+/// moby record: Aranos 0x4270c0 (in the follow update 0x42b8d0) calls 0x425640 = `lq 0x189f20; sq` into its frame [C]. It is
+/// bit-equal to the hero moby's position in 553 of the 560 fg1 states with a hero moby (Clank's sections included); the 7 others
+/// are ship / script states whose moby is parked at the origin [C `b126\Q3\scan_hpos2.py`]. With the Hypnomatic the player drives a
+/// bot while the hero moby pointer stays on the invisible Ratchet: Classic (retail) follows the bot, so the bot is in the hero
+/// struct position [I]. Same struct on every disc: the USA map moves 0x18a160..0x18c36c by -0x80 as one block [C], so the
+/// position is taken 0x2210 below the (routed) hero moby pointer.
+const POS_BELOW_PTR: u32 = 0x2210;
+
+/// The hero struct position (None when unset: all zero, or not finite).
+fn struct_pos(ram: &[u8], ptr_at: u32) -> Option<[f32; 3]> {
+	let a = ptr_at.checked_sub(POS_BELOW_PTR)?;
+	let pos = [0, 4, 8].map(|k| f32::from_bits(rd32(ram, a + k).unwrap_or(u32::MAX)));
+	(pos.iter().all(|x| x.is_finite()) && pos != [0.0; 3]).then_some(pos)
+}
+
 /// The controlled character: the moby at `HERO_MOBY` when it is a plausible record, else the first record of the moby table whose
-/// start word is at `table` (the rule before this lane; that record is Ratchet's).
+/// start word is at `table` (the rule before this lane; that record is Ratchet's). The position is the hero struct's (what retail's
+/// follow camera targets) when it is set, else the record's.
 pub fn find(ram: &[u8], table: u32) -> Option<Who> {
-	rd32(ram, crate::disc_usa::va(HERO_MOBY)).and_then(|p| at(ram, p)).or_else(|| rd32(ram, table).and_then(|first| at(ram, first)).map(|w| Who { body: Body::Ratchet, ..w }))
+	let ptr_at = crate::disc_usa::va(HERO_MOBY);
+	let hero = rd32(ram, ptr_at).and_then(|p| at(ram, p)).map(|w| Who { pos: struct_pos(ram, ptr_at).unwrap_or(w.pos), ..w });
+	hero.or_else(|| rd32(ram, table).and_then(|first| at(ram, first)).map(|w| Who { body: Body::Ratchet, ..w }))
 }
 
 /// The controlled moby changed since the last field (both known): the camera's target jumps from one character to the other.
@@ -151,6 +170,21 @@ mod tests {
 		put(&mut r, HERO_MOBY, 0x1c30580);
 		put(&mut r, 0x1c30580 + POS, f32::NAN.to_bits());
 		assert_eq!(find(&r, 0x1b251c).map(|w| w.moby), Some(0x1c2c680), "a NaN Clank falls back to the table");
+	}
+
+	#[test]
+	fn the_hypnomatic_bot_is_followed_by_the_hero_struct_position() {
+		let mut r = ram();
+		put(&mut r, HERO_MOBY, 0x1c2c680);
+		let bot = [340.0f32, 170.5, 111.25];
+		for (k, v) in bot.iter().enumerate() {
+			put(&mut r, HERO_MOBY - POS_BELOW_PTR + 4 * k as u32, v.to_bits());
+		}
+		assert_eq!(HERO_MOBY - POS_BELOW_PTR, 0x189f20);
+		let w = find(&r, 0x1b251c).unwrap();
+		assert_eq!((w.moby, w.body, w.pos), (0x1c2c680, Body::Ratchet, bot), "the record stays Ratchet's, the pivot is retail's target");
+		put(&mut r, HERO_MOBY - POS_BELOW_PTR, f32::NAN.to_bits());
+		assert_eq!(find(&r, 0x1b251c).unwrap().pos, [328.30, 158.41, 110.00], "an unset struct position keeps the record's");
 	}
 
 	#[test]

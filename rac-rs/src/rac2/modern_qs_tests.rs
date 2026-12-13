@@ -149,7 +149,7 @@ fn ring_slots_get_their_weapon_ammo_bar() {
 fn ring_pointer_follows_the_manager_word() {
 	assert_eq!(ring_ptr_at(crate::modern_screen::MANAGER), RING_PTR);
 	assert_eq!(ring_ptr_at(0x1a910c), 0x1a91e0);
-	let Ok(ram) = std::fs::read("DEVTREE/scratch_rc2_b42/bisect/dump_qs/ram00190.bin") else { return };
+	let Ok(ram) = std::fs::read("./scratch_rc2_b42/bisect/dump_qs/ram00190.bin") else { return };
 	let s = crate::modern_open::find(&ram).and_then(|l| crate::modern_open::snap(&ram, &l)).expect("menu up");
 	assert_eq!(s.base, 0x1a910c);
 	let p = rd(&ram, ring_ptr_at(s.base));
@@ -208,4 +208,34 @@ fn v2_weapons_are_a_honeycomb_hit_by_the_hexagon() {
 	let cards = scoped(Skin::V2, || scoped_cards(true, || page::build(&f, 0)));
 	assert!(cards.hex.is_empty() && cards.cells.len() == two.cells.len());
 	assert!(page::build(&f, 0).hex.is_empty(), "Modern 1.0 unchanged");
+}
+
+#[test]
+fn v2_hand_card_names_stay_inside_their_cards() {
+	// [jp F3] The 2.0 hand cards were 34 units high for a 37-unit icon + name: the name sat on / past the bottom border (every disc,
+	// every window shape: the page is laid out in the 1280 x 720 design space, so 1024x768 and 2560x1080 place this same layout).
+	use rac_engine::ui::kit::skin2::grid;
+	use rac_engine::ui::prim::Prim;
+	use rac_engine::ui::skin::{scoped, scoped_cards, Skin};
+	for cards in [false, true] {
+		let f = facts((0, 0), 1);
+		let two = scoped(Skin::V2, || scoped_cards(cards, || page::build(&f, 0)));
+		let button = two.button.expect("an owned weapon is selected");
+		let hands: Vec<_> = two.cells.iter().filter(|c| c.0 .0 == 1).collect();
+		assert_eq!(hands.len(), 5);
+		for &&((_, k), r) in &hands {
+			assert!(r.bottom() <= button.y, "hand card {k} above the Equip button: {r:?} {button:?}");
+			assert!(r.x >= grid::SIDE_PANEL.x && r.right() <= grid::SIDE_PANEL.right(), "{r:?}");
+			let name = &f.hand[k].name;
+			let t = two.prims.iter().find_map(|p| match p { Prim::Text(t) if &t.text == name => Some(t), _ => None }).expect("name drawn");
+			assert!(t.y - t.px * 0.5 >= r.y + 3.0 && t.y + t.px * 0.5 + 3.0 <= r.bottom() + 1e-3, "name {name} inside its card: y {} in {r:?}", t.y);
+			let icon_bottom = two.prims.iter().filter_map(|p| match p {
+				Prim::Image { rect, .. } | Prim::RRect { rect, .. } if rect.w == rect.h && rect.w >= 12.0 && (rect.cx() - r.cx()).abs() < 1e-3 && rect.y >= r.y && rect.y < t.y => Some(rect.bottom()),
+				_ => None,
+			});
+			for b in icon_bottom {
+				assert!(b <= t.y - t.px * 0.5, "icon above the name in card {k}");
+			}
+		}
+	}
 }

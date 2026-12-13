@@ -29,7 +29,7 @@ const NOT_READY: T5 = [
 	"Non ancora pronto in questa versione: si vede tutto il volo, qualunque sia questa impostazione.",
 ];
 
-pub static FAST_TRAVEL: [UiRow; 1] = [UiRow {
+pub static FAST_TRAVEL: [UiRow; 2] = [UiRow {
 	note: if fast_travel_ready() { None } else { Some(NOT_READY) },
 	..row(
 	"fasttravel",
@@ -46,7 +46,26 @@ pub static FAST_TRAVEL: [UiRow; 1] = [UiRow {
 	0,
 	Cost::None,
 	None,
-)}];
+)}, REFILL];
+
+/// [b127 P3] "Refill all ammo" (R&C1's row `refill`, key `buyall`, default On; rac1/modern_menu/rows_camera.rs VENDOR). Off = retail's
+/// vendor: no Buy all ammo row, no focus on it, Square starts nothing (`modern_vendor_buyall::enabled`).
+pub const REFILL: UiRow = row(
+	"refill",
+	TOG,
+	["Refill all ammo", "Tout recharger", "Alle Munition auff\u{fc}llen", "Rellenar toda la munici\u{f3}n", "Ricarica tutte le munizioni"],
+	[
+		"At a vendor, one button fills the ammo of every weapon.",
+		"Chez un vendeur, un seul bouton remplit les munitions de chaque arme.",
+		"Beim H\u{e4}ndler f\u{fc}llt eine Taste die Munition jeder Waffe auf.",
+		"Con un vendedor, un bot\u{f3}n rellena la munici\u{f3}n de cada arma.",
+		"Da un venditore, un tasto ricarica le munizioni di ogni arma.",
+	],
+	NO,
+	1, // On by default (`PcOptions::buyall_on`)
+	Cost::None,
+	None,
+);
 
 pub const S_GAMEPLAY: T5 = ["Gameplay", "Jeu", "Spiel", "Juego", "Gameplay"];
 pub const T_GAME: T5 = ["Game", "Jeu", "Spiel", "Juego", "Gioco"];
@@ -126,6 +145,16 @@ const NOT_AVAILABLE: T5 = [
 	"Non disponibile: manca omniloader.dll",
 ];
 
+/// [b17 L] The row note of a native mod with hooks while the loader library is older than ABI 1.9 (engine `omni::old_loader`): the
+/// game refuses it (it would fault on the game thread); the row is greyed, its value kept.
+const OLD_LOADER: T5 = [
+	"Needs a newer omniloader.dll: update it in the launcher",
+	"Exige un omniloader.dll plus r\u{e9}cent : mettez-le \u{e0} jour dans le launcher",
+	"Braucht eine neuere omniloader.dll: im Launcher aktualisieren",
+	"Necesita un omniloader.dll m\u{e1}s reciente: actual\u{ed}zalo en el launcher",
+	"Serve un omniloader.dll pi\u{f9} recente: aggiornalo nel launcher",
+];
+
 /// The Mods tab's section (built once): the master row and ONE row per installed script mod (name + On / Off, [b57 A] m12). Without the
 /// loader library ([b57 A] m11) every row stays in the list with its stored value but carries the "not available" note and writes nothing.
 pub fn mods_section() -> UiSection {
@@ -139,8 +168,10 @@ pub fn mods_section() -> UiSection {
 		for m in crate::mods_page::rows(st) {
 			let name = leak(m.name.clone());
 			let mut r = row(leak(format!("mod_{}", m.id)), TOG, [name; 5], MOD_DESC, NO, 0, Cost::None, None);
-			r.note = Some(note);
-			rac_engine::ui::live::set_dim(r.id, !ready);
+			// [b17 L] an old loader library refuses this native mod (hooks): the reason instead of "next start", greyed.
+			let old = ready && rac_engine::omni::old_loader::refuses(&m.id);
+			r.note = Some(if old { OLD_LOADER } else { note });
+			rac_engine::ui::live::set_dim(r.id, !ready || old);
 			rows.push(r);
 		}
 	}
@@ -221,14 +252,21 @@ pub fn mods_set(id: &str, v: i32) -> bool {
 
 /// The options-file rows of this file.
 pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
-	(id == "fasttravel").then(|| crate::fast_travel::on(o) as i32)
+	match id {
+		"fasttravel" => Some(crate::fast_travel::on(o) as i32),
+		"refill" => Some(o.buyall_on() as i32),
+		_ => None,
+	}
 }
 
 pub fn apply(o: &mut PcOptions, id: &str, v: i32) -> bool {
-	if id != "fasttravel" {
-		return false;
+	match id {
+		"fasttravel" => {
+			crate::fast_travel::apply(o, v != 0);
+		}
+		"refill" => o.buyall = Some(v != 0),
+		_ => return false,
 	}
-	crate::fast_travel::apply(o, v != 0);
 	true
 }
 
@@ -248,6 +286,17 @@ mod tests {
 	}
 
 	#[test]
+	fn refill_row_round_trips_the_buyall_key_and_is_on_by_default() {
+		let mut o = PcOptions::new();
+		assert_eq!((value(&o, "refill"), REFILL.def), (Some(1), 1), "a new file: Buy all ammo on");
+		assert!(apply(&mut o, "refill", 0) && value(&o, "refill") == Some(0) && !o.buyall_on());
+		let o2 = PcOptions::parse(&o.to_text());
+		assert_eq!((value(&o2, "refill"), o2.buyall), (Some(0), Some(false)));
+		assert!(apply(&mut o, "refill", 1) && PcOptions::parse(&o.to_text()).buyall_on());
+		assert_eq!(FAST_TRAVEL[1].id, "refill");
+	}
+
+	#[test]
 	fn fast_travel_row_carries_the_not_ready_note_while_it_is_not_ready() {
 		assert_eq!(FAST_TRAVEL[0].note.is_some(), !fast_travel_ready());
 		assert_eq!(FAST_TRAVEL[0].def, 0, "the stored value stays: the row is only a note while it is not ready");
@@ -260,10 +309,13 @@ mod tests {
 		assert_eq!(sec.rows[0].id, "mods_load");
 		let script = |r: &&UiRow| r.id == "mods_load" || r.id.starts_with("mod_");
 		// [b57 A] a script row always has a note: "applies at the next start" with the loader, "not available" without it.
-		let want = if crate::mods_page::loader_ready() { NEXT_START } else { NOT_AVAILABLE };
-		assert!(sec.rows.iter().filter(script).all(|r| r.note == Some(want)));
-		// [b59 M2] the script rows are dim exactly while the loader is missing
-		assert!(sec.rows.iter().filter(script).all(|r| rac_engine::ui::live::dim(r.id) == !crate::mods_page::loader_ready()));
+		// [b17 L] a native mod with hooks under a loader older than ABI 1.9: the "newer omniloader.dll" note, greyed.
+		let ready = crate::mods_page::loader_ready();
+		let old = |r: &UiRow| ready && r.id.strip_prefix("mod_").is_some_and(rac_engine::omni::old_loader::refuses);
+		let want = |r: &UiRow| if old(r) { OLD_LOADER } else if ready { NEXT_START } else { NOT_AVAILABLE };
+		assert!(sec.rows.iter().filter(script).all(|r| r.note == Some(want(r))));
+		// [b59 M2] the script rows are dim exactly while the loader is missing (or, [b17 L], too old for this mod)
+		assert!(sec.rows.iter().filter(script).all(|r| rac_engine::ui::live::dim(r.id) == (!ready || old(r))));
 		// [b63] the texture pack rows follow the script rows, "applies at the next planet"; a pack row is never dim (no loader needed).
 		// [b64 m6] the master is dim, with the "no pack" note, exactly while no pack is installed.
 		let packs: Vec<&UiRow> = sec.rows.iter().filter(|r| !script(r)).collect();

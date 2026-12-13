@@ -7,7 +7,7 @@ use rac_engine::ui::kit::skin2 as k;
 use rac_engine::ui::kit::skin2::{col, grid};
 
 /// `f` drawn in `outer` minus `hole` (four clipped strips).
-fn around(out: &mut Vec<Prim>, outer: Rect, hole: Rect, f: impl Fn(&mut Vec<Prim>)) {
+pub(super) fn around(out: &mut Vec<Prim>, outer: Rect, hole: Rect, f: impl Fn(&mut Vec<Prim>)) {
 	let strips = [
 		Rect::new(outer.x, outer.y, outer.w, hole.y - outer.y),
 		Rect::new(outer.x, hole.bottom(), outer.w, outer.bottom() - hole.bottom()),
@@ -42,7 +42,7 @@ pub(super) fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32) -> Built {
 		rows.push(r);
 	}
 	let src = icon_src(f.cur);
-	let hole = contain(VIEW2, src[2] * aspect, src[3] * 512.0 / 448.0);
+	let hole = contain(VIEW2, src[2] * aspect, src[3] * 512.0 / crate::modern_grid_page::ov_rows());
 	around(&mut out, DETAIL, hole, |o| k::side_panel(o, DETAIL));
 	k::boxed(&mut out, hole.inset(-4.0), k::Look::Empty);
 	let x = VIEW2.right() + 20.0;
@@ -55,5 +55,5 @@ pub(super) fn build(f: &Facts, m: &dyn TextMeasure, aspect: f32) -> Built {
 			k::text(&mut out, VIEW2.x, VIEW2.bottom() + 36.0 + i as f32 * 22.0, FontRole::Regular, 15.0, col::BODY, Align::Left, dw, 0.0, line);
 		}
 	}
-	Built { prims: out, rows, hole, uv: uv_of(src) }
+	Built { prims: out, rows, first: 0, gallery: false, hole, uv: uv_of(src) }
 }

@@ -27,6 +27,7 @@ use std::sync::atomic::Ordering;
 pub(super) struct Stage {
 	level: Option<usize>,
 	classes: Classes,
+	upgrades: crate::upgrade::models::Bank,
 	tie_cols: TieCols,
 	/// [b59 T] The ties the game moves at run time (tie_move.rs).
 	tie_move: crate::tie_move::TieMove,
@@ -258,7 +259,6 @@ impl App {
 	/// One redraw: the newest GS picture, a freshly decoded world, this field's world while the engine's world is the level
 	/// the game is in (else the GS's whole picture), the draw; lockstep: the field drawn to the game thread.
 	pub(super) fn redraw(&mut self) {
-		// A movie the game plays (movie.rs) is drawn over the frame.
 		super::framelog::begin();
 		let pk = rac_engine::viewer::profile::span("pk_movie"); // [b55 N2] sub-spans of `pick`: which part of stage 0 costs the 5-35 ms
 		self.movie_step();
@@ -275,8 +275,7 @@ impl App {
 		let (ww, wh) = g.win_size();
 		let win_h = picture_rect(ww as f32, wh as f32, self.aspect)[3] as u32;
 		rac_engine::gscap::set_hd_target(crate::hud_layout::hd_height(pic_h, win_h, self.aspect, sharp), sharp);
-		// Read before the picture is taken: the picture is this field's or a newer one.
-		let done = self.gs.done.load(Ordering::SeqCst);
+		let done = self.gs.done.load(Ordering::SeqCst); // take the picture of this field or newer
 		let pic_no_world = self.take_picture();
 		let Some(g) = self.gpu.as_mut() else { return };
 		let pk = rac_engine::viewer::profile::span("pk_world"); // [b55 N2]
@@ -314,7 +313,7 @@ impl App {
 			self.ov_layers.update(g, overlay, frozen, field, &tris, layers_view(field).as_ref(), &hero, show);
 			// [b47 X2] Heat haze over the lava sheet (ov_lava.rs): the sheet's points of a live overlay field with the world shown.
 			let lava_view = layers_view(field).filter(|_| overlay && show && super::ov_layers::enabled());
-			self.ov_layers.lava.field(newest.level, field, lava_view.as_ref().map(|v| (&tris[..], v)), overlay && frozen);
+			self.ov_layers.lava.field(newest.level, newest.arena_centre, field, lava_view.as_ref().map(|v| (&tris[..], v)), overlay && frozen);
 		}
 		drop(pk);
 		let pk = rac_engine::viewer::profile::span("pk_smooth"); // [b55 N2]
@@ -365,11 +364,13 @@ impl App {
 		self.aspect = scene.view.as_ref().map_or(self.aspect, |v| v.aspect());
 		let debug_on = cam.is_some() && self.shared.playing.load(Ordering::Relaxed) && self.playing.is_none();
 		pages(g, cam.is_some(), self.ov_overlay, self.aspect, fill, debug_on, &scene, done);
+		let upgrade = self.shared.upgrade.frame(g, &self.stage.upgrades, done, self.shots.as_ref().map(|s| s.dir.as_str()));
 		let shot = k < sub && self.shots.as_ref().is_some_and(|s| s.want(done, k));
 		let live = self.livecap.as_ref().is_some_and(|l| l.want(done));
 		super::framelog::stage(2);
 		let snap = crate::pc_freecam::take_snap().filter(|_| self.shots.is_some());
-		let img = draw_marked(g, cam.as_ref(), self.stage.split.take(), shot || live || snap.is_some()); // [b51 G5]
+		let img = draw_marked(g, cam.as_ref(), self.stage.split.take(), shot || live || snap.is_some() || upgrade.path.is_some()); // [b51 G5]
+		upgrade.save(img.as_ref());
 		super::framelog::stage(3);
 		if let Some(p) = g.take_corner(self.shots.is_some()) {
 			crate::screenspot::note_picture(p);
@@ -396,7 +397,7 @@ impl App {
 		}
 		if self.shots.is_some() {
 			self.sub_at.1 = (k + 1).min(sub);
-			if self.sub_at.1 == sub {
+			if self.sub_at.1 == sub && !upgrade.hold {
 				self.shared.drawn.set(done);
 			}
 		} else if !rac_engine::viewer::test_clock::unpaced() {

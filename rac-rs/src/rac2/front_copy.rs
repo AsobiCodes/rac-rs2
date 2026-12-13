@@ -38,6 +38,29 @@ const RUNS_USA: &[(u32, u32, i32)] = &[
 	(0x261218, 0x26e880, -0x4000),
 ];
 
+/// [J2E] JAPAN runs (JP addresses), the same rule as `RUNS_USA` [C `scratch_jp\rc2\tools\jp_front.py`: the copy from the JP ISO
+/// against the JP boot ELF's front end; on the USA ISO the same script gives `RUNS_USA`'s runs]. Left out as on USA: a 4-word
+/// run 0x19d0e8..0x19d1d8 (USA's twin 0x1991c8.. came out +0xc000: lui pairing). Title G: JP boot 0x1f6740 -> 0x1f2740.
+const RUNS_JP: &[(u32, u32, i32)] = &[
+	(0x1a7c94, 0x1a86e8, 8),
+	(0x1a88e8, 0x1a8fb8, 0x10),
+	(0x1b1c90, 0x1b2420, -0x20),
+	(0x1bef00, 0x1bf100, -0x4000),
+	(0x1c1120, 0x1c4ec8, -0x4000),
+	(0x1c4fa8, 0x1c5440, -0x4000),
+	(0x1cd440, 0x1ceb85, -0x4000),
+	(0x1d03e0, 0x1d0500, -0x4000),
+	(0x1d0d00, 0x1d23e0, -0x4000),
+	(0x1f23e0, 0x1f3200, -0x4000),
+	(0x1f5600, 0x1f6970, -0x4000),
+	(0x214970, 0x21eb80, -0x4000),
+	(0x220f80, 0x2269e8, -0x4000),
+	(0x22a9e0, 0x23daa0, -0x4000),
+	(0x2442c0, 0x25ffb8, -0x4000),
+	(0x260110, 0x26f010, -0x4000),
+	(0x270120, 0x272700, -0x4000),
+];
+
 /// Words moved by 8 in the copy (first, last).
 const SHIFT8: (u32, u32) = (0x1a8730, 0x1a87a0);
 /// Words moved by 0x10 in the copy (first, last): the title's mode word 0x1a8c60, the card flags 0x1a8d38 / 0x1a8d3c, the title
@@ -46,8 +69,9 @@ const SHIFT10: (u32, u32) = (0x1a8998, 0x1a914c);
 
 /// The address of the word `a` (of the boot ELF's front end) in the copy. Pure.
 pub fn moved(a: u32) -> u32 {
-	if crate::disc_usa::usa() {
-		return RUNS_USA.iter().find(|r| (r.0..=r.1).contains(&a)).map_or(a, |r| (a as i64 + r.2 as i64) as u32);
+	if crate::disc_usa::moved() {
+		let runs = if crate::disc_usa::jp() { RUNS_JP } else { RUNS_USA };
+		return runs.iter().find(|r| (r.0..=r.1).contains(&a)).map_or(a, |r| (a as i64 + r.2 as i64) as u32);
 	}
 	if (SHIFT8.0..=SHIFT8.1).contains(&a) {
 		a + 8
@@ -126,6 +150,22 @@ mod tests {
 			intro[l..l + 4].copy_from_slice(&0u32.to_le_bytes());
 			assert!(post_quit(&intro) && addr(0x1a8bb0, &intro) == 0x1a8bc0);
 		});
+	}
+
+	/// [J2E] JAPAN: the mode word / card flags / title manager +0x10, title G -0x4000 (JP addresses); the level word stays; the
+	/// head is found at the JP place only.
+	#[test]
+	fn the_jp_copy_maps_as_found() {
+		crate::disc_usa::tests::as_jp(|| {
+			assert_eq!(moved(0x1a8b30), 0x1a8b40);
+			assert_eq!(moved(0x1f6740), 0x1f2740);
+			assert_eq!(moved(0x1b2348), 0x1b2328);
+			for a in [0x1a79f8, 0x1a7420, 0x1ff6a38, 0x19d100] {
+				assert_eq!(moved(a), a, "{a:x}");
+			}
+			assert!(post_quit(&ram_with_head(true)) && !post_quit(&ram_with_head(false)));
+		});
+		crate::disc_usa::tests::as_usa(|| assert!(!post_quit(&crate::disc_usa::tests::as_jp(|| ram_with_head(true)))));
 	}
 
 	#[test]

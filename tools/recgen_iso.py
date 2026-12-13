@@ -15,7 +15,7 @@
 # interpreted with interrupts serviced in place (`slow`). At the vblank wait the host's frame callback runs in place
 # (the game runs on its own thread, ee-oracle `Machine`), so nothing unwinds there.
 # Instructions the generator does not inline run through the interpreter's own `exec` (same semantics by construction).
-import os, sys, struct, argparse, re, shutil
+import os, sys, struct, argparse, re, shutil, bisect
 from array import array
 
 # recgen_iso.py (race step 6): same translator as oracle/recgen.py; inputs differ.
@@ -39,8 +39,9 @@ ISO_VERSIONS = {
     # Ratchet & Clank 2 USA v2.00 (SCUS-97268): the same program at other addresses (rac2/notes_usa.md); its function list =
     # the PAL whole-overlay list mapped row by row (b70 U1, rc2usa_fb.py; unmapped rows run in the interpreter).
     'rc2usa': (3824615424, 'eeba0fff2118b14cbf838e6638ef7af3e72c0c31', 'SCUS_972.68', 'SCUS-97268', 'fn_bounds_rc2_usa.tsv'),
+    'rc2jp': (3683680256, '84608b7ee5f6ab57ef0598984cee674487f4ac7e', 'SCPS_150.56', 'SCPS-15056', 'fn_bounds_rc2_jp.tsv'),
 }
-RC2_VERS = ('rc2', 'rc2usa')
+RC2_VERS = ('rc2', 'rc2usa', 'rc2jp')
 ISO_VER = 'pal'
 ISO_SEC = 0x800
 ISO_LEVELS = ['0_veldin_tutorial', '1_novalis', '2_aridia', '3_kerwan', '4_eudora', '5_rilgar', '6_nebula_g34', '7_umbris',
@@ -387,6 +388,7 @@ WINMEM = DIRECT and not A.no_win_mem
 VUCLEAN = A.vu_guard
 VUGUARD = A.vu_guard
 VUGUARD_MIN = int(os.environ.get('XLAT_GUARD_MIN', '3'))
+HOLD = os.environ.get('XLAT_GUARD_HOLD', '1') != '0'   # build 119 G: one guard across memory ops / VU0 moves (0 = build 118's regions)
 VUA = {}
 VUG = set()
 lvl = A.level
@@ -494,7 +496,7 @@ for line in open(A.stubs):
 # also runs from the compiled prologue (`c.hand`), one at any other address must stay visible there, so it is a stop.
 if ISO_VER in RC2_VERS:
     _entries = {lo for lo, _ in fns}
-    for line in open(os.path.join(A.oracle, 'src', 'rc2', 'cold_hooks_usa.txt' if ISO_VER == 'rc2usa' else 'cold_hooks.txt')):
+    for line in open(os.path.join(A.oracle, 'src', 'rc2', {'rc2usa': 'cold_hooks_usa.txt', 'rc2jp': 'cold_hooks_jp.txt'}.get(ISO_VER, 'cold_hooks.txt'))):
         p = line.split()
         if len(p) >= 2 and not p[0].startswith('#'):
             try:
@@ -1067,10 +1069,11 @@ def pl_call(L, n, last, brl):
     return f"match pl(c, {L:#x}, {last:#x}, {brl:#x}) {{ 1 => break 'b, _ => return }}"
 
 
-def ins_code(op, pc, k, nxt, rem, last, brl):
+def ins_code(op, pc, k, nxt, rem, last, brl, held=False):
     """Code for the k-th instruction (from 1) of a block of which `rem` follow; `nxt` is the PC after it.
     A hardware access runs through the interpreter with its exact count, and if an event is now due before the block
-    ends the rest of the block is interpreted too."""
+    ends the rest of the block is interpreted too. `held`: the instruction lies inside a held ChopGuard span
+    (vu_guard_regions); a memory op's cold call then runs under `_g.lift()` = the MXCSR saved by the guard."""
     if kind(op) == 'm':
         if SHARED:
             if rem and nxt == f'{pc + 4:#x}u32' and slow_enc(pc, rem, last, brl) is not None:
@@ -1085,8 +1088,12 @@ def ins_code(op, pc, k, nxt, rem, last, brl):
         else:
             chk = f" if !c.go({rem}) {{ if !c.slow({last:#x}, {brl:#x}) {{ return; }} break 'b; }}" if rem else ''
             slow = f'c.hw({op:#010x}, {pc:#x}, t + {k}, {nxt});{chk}'
+        if held:
+            slow = f'{{ let _h = _g.lift(); {slow} }}'
         return mem_ins(op, pc, slow)
     s = alu(op, pc)
+    if s is None and HOLD:
+        s = vu_move_code(op)
     if s is None:
         s = vu_code(op, pc)
     if s is None:
@@ -1159,6 +1166,24 @@ def vu_code(op, pc):
     return f'let v = c.fmac({k}, c.vf[{fs}], {tv}); c.vu_out({dst}, v, {dest:#x}, {mac});'
 
 
+def vu_move_code(op):
+    """[PC] (speed) The COP2 special2 ops that are plain bit moves, inline (cpu.rs `vu_special2` does exactly this for them):
+    VNOP (f 47) and VWAITQ (f 59) nothing (`47 | 59 => {}`: Q is written at once by VDIV / VSQRT / VRSQRT), VMOVE (48)
+    `vwr(ft, vf[fs], dest)`, VMR32 (49) the same with the lanes rotated. No float maths, no MXCSR use. None for any other op."""
+    if op >> 26 != 18 or (op >> 21) & 31 < 16 or op & 0x3f < 60:
+        return None
+    f = (op & 3) | ((op >> 4) & 0x7c)
+    dest = (op >> 21) & 15
+    ft, fs = (op >> 16) & 31, (op >> 11) & 31
+    if f in (47, 59):
+        return ''
+    if f == 48:
+        return f'c.vwr({ft}, c.vf[{fs}], {dest:#x});' if ft else ''
+    if f == 49:
+        return f'{{ let s = c.vf[{fs}]; c.vwr({ft}, [s[1], s[2], s[3], s[0]], {dest:#x}); }}' if ft else ''
+    return None
+
+
 def vu_guard_regions(seq):
     """--vu-guard: runs of a block's straight-line instructions that hold at least VUGUARD_MIN COP2 FMAC ops and
     otherwise only inline integer instructions (no memory op, no FPU, no call out of the block), trimmed to start and end
@@ -1169,6 +1194,10 @@ def vu_guard_regions(seq):
 
     def ok(pc, op):
         if vu_upper_form(op) is not None:
+            return True
+        if HOLD and (kind(op) == 'm' or vu_move_code(op) is not None):
+            # [PC] (speed, build 119 G) held across memory ops (inline RAM / scratchpad / Mem::fbuf bytes, integer only; the
+            # cold hardware call runs under `_g.lift()`) and VU0 bit moves, so adjacent FMAC groups share one guard.
             return True
         o = op >> 26
         if kind(op) != 'n' or o in (17, 28) or (o == 18 and (op >> 21) & 31 not in (1, 2, 5)):
@@ -1416,7 +1445,7 @@ def compile_fn(lo, hi, labels):
                 body.append(f'// {pc:08x}: {dis(op, pc)}')
             if pc in gs:
                 body.append('{ let _g = fpu::ChopGuard::new();')
-            s = ins_code(op, pc, i + 1, f'{pc + 4:#x}u32', n - i - 1, last, brl)
+            s = ins_code(op, pc, i + 1, f'{pc + 4:#x}u32', n - i - 1, last, brl, pc in VUG)
             if s:
                 body.append(s)
             if pc in ge:
@@ -1653,10 +1682,313 @@ def fname(a):
     return f'{n}_{a:06x}' if n else f'f_{a:06x}'
 
 
+# [PC] (speed, build 117 R) R&C2 split functions. The list ends some hand-written routines before code they jump to (a body's
+# far chunk placed after small `jal`-called subroutines, or not listed at all): the compiled template left there through
+# `c.tail()`, the dispatcher found no label at that pc and the interpreter ran the rest of the call (5.6 % of the busy EE time,
+# Siberius 2d4b48 0.8 ms per field). A listed function whose intra-procedural flow from its entry (branches and `j` followed,
+# calls stepped over, `jr` / eret / another listed entry / a stop end a path) reaches pcs at or after its end is compiled up
+# to the last reached word, when every reached pc is >= its entry, the extension is at most 0x4000 bytes / words and every
+# word of the extension is listed code or on that flow (no other unlisted word is hashed: it may be data the level changes).
+# The other listed entries inside an extension are stops for that function only (split_stops): the flow leaves there to the
+# entry's own compiled function, so its `c.hand` prologue (PC hooks, cold hooks, profile) still runs.
+SPLIT_MAX_EXT = 0x4000
+SPLIT_MAX_WORDS = 0x4000
+
+
+def split_reach(lo, hi, wd, entries):
+    """pcs reached from lo by intra-procedural flow, or None (invalid word, branch in a delay slot, code before lo, too big)."""
+    seen = set()
+    stack = [lo]
+    while stack:
+        pc = stack.pop()
+        while True:
+            if pc in seen:
+                break
+            if pc != lo and (pc in stops or (pc in entries and not lo <= pc < hi)):
+                break
+            if pc < lo or pc & 3:
+                return None
+            op = wd(pc)
+            if not _valid_op(op):
+                return None
+            seen.add(pc)
+            if len(seen) > SPLIT_MAX_WORDS:
+                return None
+            if kind(op) != 'b':
+                if op >> 26 == 16 and op & 63 == 24:   # eret
+                    break
+                pc += 4
+                continue
+            d = wd(pc + 4)
+            if not _valid_op(d) or kind(d) == 'b':
+                return None
+            if pc + 4 in stops or (pc + 4 in entries and not lo <= pc + 4 < hi):
+                break                                  # delay slot on a stop / another entry ends the path (RV117 n3)
+            seen.add(pc + 4)
+            o, rs, rt = op >> 26, (op >> 21) & 31, (op >> 16) & 31
+            if o == 0:
+                if op & 63 == 9:                       # jalr: a call
+                    pc += 8
+                    continue
+                break                                  # jr: return or switch (its cases are labels of the range already)
+            t = target(op, pc)
+            if o == 2:
+                pc = t
+                continue
+            if o == 3 or (o == 1 and rt >= 16):        # jal / bltzal..: a call
+                pc += 8
+                continue
+            stack.append(t)
+            if (o in (4, 20) and rs == rt) or (o in (6, 22) and rs == 0) or (o == 1 and rs == 0 and rt in (1, 3)):
+                break                                  # always taken
+            pc += 8
+    return seen
+
+
+def split_extend(fns):
+    """{lo: new_hi} for the split functions of this image (boot + level) that can be compiled whole."""
+    wd = lambda a: W[a >> 2] if (a >> 2) < len(W) else 0
+    entries = {lo for lo, _ in fns}
+    iv = []
+    for lo, hi in fns:
+        if iv and lo <= iv[-1][1]:
+            iv[-1][1] = max(iv[-1][1], hi)
+        else:
+            iv.append([lo, hi])
+    ivs = [a for a, _ in iv]
+
+    def listed(a):
+        i = bisect.bisect_right(ivs, a) - 1
+        return i >= 0 and a < iv[i][1]
+    ext, st = {}, {}
+    for lo, hi in fns:
+        r = split_reach(lo, hi, wd, entries)
+        if r is None:
+            st['no_reach'] = st.get('no_reach', 0) + 1
+            continue
+        mx = max(r) + 4
+        if mx <= hi:
+            continue
+        if mx - hi > SPLIT_MAX_EXT or (lo < OV_START < mx):
+            # a boot function must not reach the overlay (>= OV_START): its crate would hash level words (RV117 m4)
+            st['too_far'] = st.get('too_far', 0) + 1
+            continue
+        if not all(listed(a) or a in r for a in range(hi, mx, 4)):
+            st['unlisted'] = st.get('unlisted', 0) + 1
+            continue
+        ext[lo] = mx
+    return ext, st
+
+
+# [build 124 Y, A2] R&C2: a listed range that holds more than one function (Ghidra kept a leaf behind the previous function's
+# `jr ra`). A call (jal / bltzal..bgezall) into its middle left the compiled code: the dispatcher found no entry and the callee
+# ran in the interpreter (Tabora 0x44dbe0, Dobbo 0x440950, 0x32f958, ...). Such a range is cut at the call target t when
+#  - t is the target of a call in a listed function, lies strictly inside exactly one listed range and is no stop,
+#  - the words before t are `jr ra` (0x03e00008), its delay slot and only zero pad words,
+#  - the intra-procedural flow from the current start (split_reach) never reaches t or beyond (so the first part compiles
+#    the same flow, only without the labels at and past t).
+# No word is added to a hash (the two parts hash exactly the words of the old range) and any cut is exact (compiled code
+# behaves like the interpreter whatever its bounds), so the game RAM is unchanged; the callee now runs compiled.
+HIDDEN_SPLITS = []
+HIDDEN_REFUSED = []
+
+
+def hidden_splits(fns):
+    wd = lambda a: W[a >> 2] if (a >> 2) < len(W) else 0
+    entries = {lo for lo, _ in fns}
+    starts = [lo for lo, _ in fns]
+    tg = set()
+    for lo, hi in fns:
+        for pc in range(lo, hi, 4):
+            op = wd(pc)
+            o = op >> 26
+            if o == 3 or (o == 1 and 16 <= (op >> 16) & 31 <= 19):
+                t = target(op, pc)
+                if t is not None and not t & 3:
+                    tg.add(t)
+
+    # [build 126 F1, RV125 m1] fns need not be sorted / disjoint: scan every range that starts before t (prefix max of hi stops early)
+    fns = sorted(fns)
+    starts = [lo for lo, _ in fns]
+    pmax, _m = [], 0
+    for _lo, _hi in fns:
+        _m = max(_m, _hi)
+        pmax.append(_m)
+
+    def owners(t):
+        i = bisect.bisect_right(starts, t) - 1
+        res = []
+        k = i
+        while k >= 0 and pmax[k] > t:
+            if fns[k][0] < t < fns[k][1]:
+                res.append(k)
+            k -= 1
+        return sorted(res)
+
+    def switch_jr(cs, t):
+        # [build 126 F1, RV125 M1] a `jr rX` (X != ra) in [cs, t) is a switch: its cases may lie at or past t, split_reach does not
+        # walk them, so the cut is refused (exact rule; split_reach treats those cases as labels of the whole range)
+        for a in range(cs, t, 4):
+            op = wd(a)
+            if op & 0xfc00003f == 0x00000008 and (op >> 21) & 31 != 31:
+                return True
+        return False
+
+    def after_return(t, cs):
+        # `jr ra` at p, its delay slot at p + 4, then 0..6 zero pad words up to t
+        for npad in range(7):
+            p = t - 8 - 4 * npad
+            if p < cs:
+                return False
+            if any(wd(a) != 0 for a in range(p + 8, t, 4)):
+                return False
+            if wd(p) == 0x03e00008:
+                return True
+        return False
+    cut = {}
+    for t in sorted(tg):
+        if t in entries or t in stops:
+            continue
+        ow = owners(t)
+        if len(ow) != 1:
+            continue
+        cut.setdefault(ow[0], []).append(t)
+    out = []
+    for k, (lo, hi) in enumerate(fns):
+        if k not in cut:
+            out.append((lo, hi))
+            continue
+        cs = lo
+        for t in cut[k]:
+            if not after_return(t, cs):
+                continue
+            r = split_reach(cs, hi, wd, entries)
+            if r is None or max(r) + 4 > t:
+                continue
+            if switch_jr(cs, t):
+                HIDDEN_REFUSED.append((lo, hi, t))
+                continue
+            out.append((cs, t))
+            HIDDEN_SPLITS.append((lo, hi, t))
+            cs = t
+        out.append((cs, hi))
+    return sorted(out)
+
+
+if ISO_VER in RC2_VERS and os.environ.get('XLAT_HIDDEN_SPLIT', '1') != '0':
+    fns = hidden_splits(fns)
+    print('hidden_splits: %d cuts %s' % (len(HIDDEN_SPLITS), ' '.join('%x/%x@%x' % x for x in HIDDEN_SPLITS)))
+    print('hidden_splits_refused_switch: %d %s' % (len(HIDDEN_REFUSED), ' '.join('%x/%x@%x' % x for x in HIDDEN_REFUSED)))
+
+# [build 124 Y, A1] R&C2: a function the bounds list misses whose head a listed function calls (jal / bltzal..bgezall) and
+# whose flow runs on into listed code (Ghidra listed only its tail: Tabora 0x2c1ab0, called from 0x2c242c, branches into the
+# listed 0x2c1d90). Each call target t outside every listed range becomes a function (t, end of its flow) by the split_extend
+# rule: every word of the range is listed code or on the flow from t (split_reach, with the other call targets as entries),
+# no boot function reaches the overlay, no run of 6 zero words on the flow. Seeds are ONLY those call targets (no gap start,
+# no lui constants, no code pointers). Its unlisted words become hashed: a word the running game changes would disable the
+# whole set, so XLAT_HOLES_OUT=DIR writes them per level and b124/Y/holes_check.py compares them with RAM dumps.
+CALL_HOLES = []
+
+
+def call_holes(fns):
+    wd = lambda a: W[a >> 2] if (a >> 2) < len(W) else 0
+    iv = []
+    for lo, hi in fns:
+        if iv and lo <= iv[-1][1]:
+            iv[-1][1] = max(iv[-1][1], hi)
+        else:
+            iv.append([lo, hi])
+    ivs = [a for a, _ in iv]
+
+    def listed(a):
+        i = bisect.bisect_right(ivs, a) - 1
+        return i >= 0 and a < iv[i][1]
+    tg = set()
+    for lo, hi in fns:
+        for pc in range(lo, hi, 4):
+            op = wd(pc)
+            o = op >> 26
+            if o == 3 or (o == 1 and 16 <= (op >> 16) & 31 <= 19):
+                t = target(op, pc)
+                if t is not None and not t & 3 and 0x100000 <= t < CODE_HI and not listed(t) and t not in stops and wd(t):
+                    tg.add(t)
+    ents = {lo for lo, _ in fns} | tg
+    out, st = [], {}
+    for t in sorted(tg):
+        r = split_reach(t, t + 4, wd, ents)
+        if r is None:
+            st['no_reach'] = st.get('no_reach', 0) + 1
+            continue
+        mx = max(r) + 4
+        if mx - t > SPLIT_MAX_EXT or (t < OV_START < mx) or mx > CODE_HI:
+            st['too_far'] = st.get('too_far', 0) + 1
+            continue
+        if not all(listed(a) or a in r for a in range(t, mx, 4)):
+            st['unlisted'] = st.get('unlisted', 0) + 1
+            continue
+        new = sorted(a for a in r if not listed(a))
+        if any(wd(a) == 0 and all(wd(a + 4 * i) == 0 for i in range(1, 6)) for a in new):
+            st['zeros'] = st.get('zeros', 0) + 1
+            continue
+        out.append((t, mx, new))
+    return out, st
+
+
+SPLIT_EXT, SPLIT_STOPS, ORIG_HI = {}, {}, {}
+if ISO_VER in RC2_VERS:
+    SPLIT_EXT, _st = split_extend(fns)
+    if os.environ.get('XLAT_CALL_HOLES', '1') != '0':
+        CALL_HOLES, _hst = call_holes(fns)
+        for _t, _mx, _new in CALL_HOLES:
+            fns.append((_t, _t + 4))
+            SPLIT_EXT[_t] = _mx
+        fns.sort()
+        print('rc2_call_holes: %d functions, %d new hashed words; rejected %s; %s' % (
+            len(CALL_HOLES), sum(len(x[2]) for x in CALL_HOLES), ', '.join('%s %d' % kv for kv in sorted(_hst.items())) or 'none',
+            ' '.join('%x-%x/%d' % (t, m, len(n)) for t, m, n in CALL_HOLES)))
+        if os.environ.get('XLAT_HOLES_OUT'):
+            with open(os.path.join(os.environ['XLAT_HOLES_OUT'], '%s_l%d.txt' % (ISO_VER, lvl)), 'w') as _f:
+                for _t, _mx, _new in CALL_HOLES:
+                    _f.write('%x %x %s\n' % (_t, _mx, ' '.join('%x:%x' % (_a, word(_a)) for _a in _new)))
+    _ents = sorted({lo for lo, _ in fns})
+    for _lo, _hi in fns:
+        if _lo in SPLIT_EXT:
+            _nh = SPLIT_EXT[_lo]
+            ORIG_HI[_lo] = _hi
+            _i = bisect.bisect_left(_ents, _hi)
+            _s = set()
+            while _i < len(_ents) and _ents[_i] < _nh:
+                _s.add(_ents[_i])
+                _i += 1
+            SPLIT_STOPS[_lo] = _s
+    fns = [(lo, SPLIT_EXT.get(lo, hi)) for lo, hi in fns]
+    print('split_extend: %d functions, %d words (boot %d); rejected %s' % (
+        len(SPLIT_EXT), sum((SPLIT_EXT[l] - ORIG_HI[l]) // 4 for l in SPLIT_EXT), len([l for l in SPLIT_EXT if l < OV_START]),
+        ', '.join('%s %d' % kv for kv in sorted(_st.items())) or 'none'))
+
+
+def split_stops_on(lo):
+    """Adds the listed entries inside lo's extension to `stops` (for this function only); returns what to take out again."""
+    s = SPLIT_STOPS.get(lo)
+    if not s:
+        return ()
+    add = s - stops
+    stops.update(add)
+    return add
+
+
+def fn_labels_split(lo, hi):
+    add = split_stops_on(lo)
+    try:
+        return fn_labels(lo, hi)
+    finally:
+        stops.difference_update(add)
+
+
 chosen = list(fns)
 if KEEP_BOOT:
     chosen = [(lo, hi) for lo, hi in chosen if lo >= OV_START]
-fn_lab = [(lo, hi, fn_labels(lo, hi)) for lo, hi in chosen]
+fn_lab = [(lo, hi, fn_labels_split(lo, hi)) for lo, hi in chosen]
 fn_lab = [x for x in fn_lab if x[2]]
 
 # Crates of about CHUNK instructions, address-ordered (neighbours tend to call each other).
@@ -1731,7 +2063,7 @@ for grp, fl in groups.items():
     cur, n = [], 0
     for x in fl:
         cur.append(x)
-        n += (x[1] - x[0]) // 4
+        n += (ORIG_HI.get(x[0], x[1]) - x[0]) // 4   # crate cut as before the split extension (fewer changed crates)
         if n >= CHUNK:
             crates.append((f'{grp}_{len([c for c in crates if c[0].startswith(grp + "_")]):02d}', cur))
             cur, n = [], 0
@@ -1762,11 +2094,15 @@ why = {}
 for cname, fl in crates:
     comp = []
     for lo, hi, labs in fl:
-        arms = compile_fn(lo, hi, labs)
-        # A discovered function with calls uses the dispatch form: every block label is then an entry of the map, so the
-        # return points of its calls (continuations reached through a `jr` of a callee with its own return register) are found.
-        hole_calls = (lo, hi) in HOLES and any(links(word(a)) for a in range(lo, hi, 4) if kind(word(a)) == 'b')
-        comp.append((lo, hi, arms, None if hole_calls else structure(lo, arms)))
+        _add = split_stops_on(lo)
+        try:
+            arms = compile_fn(lo, hi, labs)
+            # A discovered function with calls uses the dispatch form: every block label is then an entry of the map, so the
+            # return points of its calls (continuations reached through a `jr` of a callee with its own return register) are found.
+            hole_calls = (lo, hi) in HOLES and any(links(word(a)) for a in range(lo, hi, 4) if kind(word(a)) == 'b')
+            comp.append((lo, hi, arms, None if hole_calls else structure(lo, arms)))
+        finally:
+            stops.difference_update(_add)
     # Direct calls: structured functions by entry, dispatch-form ones at any label.
     label_fn = {}
     for lo, hi, arms, st in comp:

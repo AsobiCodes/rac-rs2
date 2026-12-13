@@ -32,9 +32,17 @@ pub(crate) fn draw(out: &mut Vec<Prim>, m: &dyn TextMeasure, device: Device, gly
 	w
 }
 
-/// `k::button` with the lead of `sym` at the left (cap measured with `m`).
+/// `k::button` with the lead of `sym` at the left (cap measured with `m`); a Cross pad lead shows the disc's confirm button
+/// (`confirm_shown`: Circle on the Japanese disc).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn button(out: &mut Vec<Prim>, m: &dyn TextMeasure, rect: Rect, primary: bool, device: Device, glyphs: GlyphSet, sym: Symbol, word: &str) {
+	let shown = if device == Device::Keyboard { sym } else { rac_engine::ui::input::confirm_shown(sym) };
+	button_exact(out, m, rect, primary, device, glyphs, shown, word);
+}
+
+/// `button` with `sym` shown as given (a page whose three buttons are retail's own: the Galactic Map planet page).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn button_exact(out: &mut Vec<Prim>, m: &dyn TextMeasure, rect: Rect, primary: bool, device: Device, glyphs: GlyphSet, sym: Symbol, word: &str) {
 	let ink = k::button_bg(out, rect, primary);
 	let px = (rect.h * 0.4).min(17.0);
 	let h = (rect.h * 0.47).min(k::KEYCAP_H + 2.0);

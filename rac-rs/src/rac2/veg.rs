@@ -66,7 +66,7 @@ mod tests {
 	/// state fg1/0200 (cells x 146..206, z 75..94: the tunnel), not the core's (chunk 0, x 18..106); chunk 0's block = the core's.
 	#[test]
 	fn chunk_1_collision_is_its_own_tree() {
-		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "E:/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
+		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "./Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
 		if !std::path::Path::new(&p).is_file() {
 			return;
 		}
@@ -86,7 +86,7 @@ mod tests {
 		if std::env::var("RAC2_VEG_CENSUS").is_err() {
 			return;
 		}
-		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "E:/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
+		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "./Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
 		let only: Option<usize> = std::env::var("RAC2_VEG_LEVEL").ok().and_then(|v| v.parse().ok());
 		for id in 0..30usize {
 			if only.is_some_and(|o| o != id) {
@@ -140,7 +140,7 @@ mod tests {
 	#[test]
 	fn veg_probe() {
 		let Ok(list) = std::env::var("RAC2_VEG_PROBE") else { return };
-		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "E:/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
+		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "./Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
 		let mut sheet: Vec<Vec<[u8; 3]>> = Vec::new();
 		for item in list.split(',') {
 			let (a, b) = item.split_once(':').unwrap();

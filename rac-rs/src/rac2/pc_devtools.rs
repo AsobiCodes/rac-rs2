@@ -57,7 +57,7 @@ pub const NAMES: [&str; LEVELS] = [
 ];
 
 /// The notice drawn when the player switches Debug mode On: R&C1's lines with R&C2's keys, then the warning.
-pub const NOTICE: [&str; 13] = [
+pub const NOTICE: [&str; 14] = [
 	"DEBUG MODE ON",
 	"F4  PLANET LIST / WARP (ENTER GOES, ESC CLOSES)",
 	"F2  FREE CAMERA (WASD, MOUSE, P FREEZE, R RESET, PAD L3 + R3)",
@@ -68,6 +68,7 @@ pub const NOTICE: [&str; 13] = [
 	"F10 SPLIT VIEW CLASSIC / ENHANCED (BRACKET KEYS MOVE, SHIFT FAST, HOME CENTRE, BACKSLASH AUTO WIPE)",
 	"F11 HIDE HUD ON / OFF (CLEAN RECORDINGS)",
 	"F12 SPLIT VIEW LABELS ON / OFF",
+	rac_engine::debug_assist::HELP,
 	"F1 PICTURE, F5 QUICK SAVE, F9 QUICK LOAD STAY (R&C1: F1 LIST, F5 IMMORTALITY)",
 	"WARNING: WARPING CAN SKIP STORY PROGRESS.",
 	"SAVE YOUR GAME FIRST. OFF: OPTIONS - CONTROLS - DEBUG.",
@@ -282,7 +283,7 @@ pub fn warp_failed() {
 /// Debug mode was switched On by the player (options.rs): the notice goes up.
 pub fn announce() {
 	ui().notice = Some(Instant::now());
-	eprintln!("rac2 devtools: Debug mode On (F4 planet list / warp, F2 free camera, F3 draw distance A/B, F7 immortality, F6 infinite ammo, F8 +10000 bolts, F10 split view, F11 hide HUD, F12 split labels)");
+	eprintln!("rac2 devtools: Debug mode On (F4 planet list / warp, F2 free camera, F3 draw distance A/B, F7 immortality, F6 infinite ammo, Shift+F6 both / restore, F8 +10000 bolts, F10 split view, F11 hide HUD, F12 split labels)");
 }
 
 /// Debug mode was switched Off (options.rs): every tool is put away, so a later On starts from nothing.

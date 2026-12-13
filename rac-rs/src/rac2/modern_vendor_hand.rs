@@ -44,7 +44,9 @@ const ID_THANKS: u32 = 0xbdc;
 const ID_NO_BOLTS: u32 = 0xbdd;
 /// The bolts word: gp - 0x75f0 (retail's store; 0x1a7a80 on every level).
 const BOLTS_GP: u32 = 0x75f0;
-const MAX_ROWS: u32 = crate::modern_vendor::MAX_ROWS as u32;
+/// [b126 Q3c] The row list's count word (block + 0x740) and its room: a New Game+ list runs past 24 rows (`modern_vendor::COUNT_OFF`).
+const COUNT_AT: u32 = 0x140 + crate::modern_vendor::COUNT_OFF;
+const LIST_CAP: u32 = crate::modern_vendor::LIST_CAP as u32;
 
 static PENDING: AtomicBool = AtomicBool::new(false);
 /// Tests that touch `PENDING` (here and in modern_vendor_tests.rs) run one at a time.
@@ -176,7 +178,7 @@ pub fn buy_all(c: &mut Cpu, v: &Vendor) -> (u32, bool) {
 	// [b46 W5] U3: the ammo items are listed BEFORE the first purchase and bought by item id, so a rebuild that reorders or drops
 	// rows (it runs after every row) can never make the walk skip one. Same order and result as before while the rows stay put.
 	let mut items = Vec::new();
-	for k in 0..MAX_ROWS {
+	for k in 0..c.mem.rd32(v.block + COUNT_AT).min(LIST_CAP) {
 		let row = v.block + 0x140 + k * ROW_STRIDE;
 		let item = c.mem.rd32(row);
 		if item == 0 {

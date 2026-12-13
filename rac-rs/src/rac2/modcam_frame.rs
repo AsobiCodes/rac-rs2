@@ -13,6 +13,8 @@
 //! (-0.62,0.78,0.05)).
 
 use crate::modcam_pose::{V3, Rows, add3, cross3, dot3, len3, rows, scale3, sub, unit3};
+use rac_engine::modcam_pose;
+pub use rac_engine::modcam_pose::clean_up;
 use rac_engine::fmath::Fm;
 
 /// The gravity word (boot data) the pre-update scales by -1: `addiu s6, v0, -0x5ea0` after `lui v0, 0x19`.
@@ -57,16 +59,12 @@ impl Frame {
 		if self.flat() {
 			return rows(yaw, pitch);
 		}
-		let (sy, cy) = yaw.fsin_cos();
-		let (sp, cp) = pitch.fsin_cos();
-		let comb = |x: f32, y: f32, z: f32| [self.a[0] * x + self.b[0] * y + self.u[0] * z, self.a[1] * x + self.b[1] * y + self.u[1] * z, self.a[2] * x + self.b[2] * y + self.u[2] * z];
-		[comb(cy * cp, sy * cp, -sp), comb(-sy, cy, 0.0), comb(cy * sp, sy * sp, cp)]
+		modcam_pose::orbit_rows(self.a, self.b, self.u, yaw, pitch)
 	}
 
 	/// The eye for a pivot, yaw / pitch and boom length.
 	pub fn eye(&self, pivot: V3, yaw: f32, pitch: f32, len: f32) -> V3 {
-		let f = self.rows(yaw, pitch)[0];
-		[pivot[0] - f[0] * len, pivot[1] - f[1] * len, pivot[2] - f[2] * len]
+		modcam_pose::eye_from_forward(pivot, self.rows(yaw, pitch)[0], len)
 	}
 
 	/// `p` moved `k` along hero up.
@@ -92,17 +90,6 @@ impl Frame {
 	pub fn xy(&self, v: V3) -> (f32, f32) {
 		if self.flat() { (v[0], v[1]) } else { (dot3(v, self.a), dot3(v, self.b)) }
 	}
-}
-
-/// A hero up as the camera uses it: unit length (else world z: the level loads with zeros), snapped to exactly z within 1e-4 so flat
-/// ground runs the unchanged formulas.
-pub fn clean_up(u: V3) -> V3 {
-	let l = len3(u);
-	if !l.is_finite() || (l - 1.0).abs() > 0.1 {
-		return [0.0, 0.0, 1.0];
-	}
-	let u = [u[0] / l, u[1] / l, u[2] / l];
-	if len3(sub(u, [0.0, 0.0, 1.0])) < 1e-4 { [0.0, 0.0, 1.0] } else { u }
 }
 
 /// The address of the smoothed hero up in a RAM image (None while the level's overlay is not loaded): the camera globals base from the

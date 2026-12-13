@@ -57,7 +57,7 @@ impl Sim {
 	/// The hand's step of that field (inside `m.frame()`).
 	fn hand(&mut self) {
 		let n = self.poses.len() as u32;
-		let look = self.ring.buf[n as usize % KEEP].unwrap().look;
+		let look = self.ring.counts(n).unwrap();
 		let (dy, dp) = turn(look, [0.0; 2], &self.g);
 		self.yaw = wrap(self.yaw + dy);
 		self.pitch = (self.pitch + dp).clamp(PITCH.0, PITCH.1);
@@ -365,7 +365,7 @@ impl FloorSim {
 
 	fn hand(&mut self) {
 		let n = self.poses.len() as u32;
-		let look = self.ring.buf[n as usize % KEEP].unwrap().look;
+		let look = self.ring.counts(n).unwrap();
 		let (dy, dp) = turn(look, [0.0; 2], &self.g);
 		self.yaw = wrap(self.yaw + dy);
 		self.pitch = (self.pitch + dp).clamp(PITCH.0, PITCH.1);
@@ -525,7 +525,7 @@ fn the_cap_keeps_the_active_mode_s_own_boom_floor() {
 	let p = pivot_of(&v);
 	let floor = [[0.0, 0.0, -1.0, -(p[2] - 0.1)]];
 	let orbit = |smooth: bool| {
-		let t = turn_view_walled(v, 0.0, -0.6, [5.0, 5.0], &floor, WallFrame { piv: None, smooth, skipped: false });
+		let t = turn_view_walled(v, 0.0, -0.6, [5.0, 5.0], &floor, WallFrame { piv: None, smooth, skipped: false, reach: None });
 		len3(sub(t.eye, p))
 	};
 	let (st, sm) = (orbit(false), orbit(true));
@@ -539,7 +539,7 @@ fn a_rising_hero_s_older_pivot_under_the_newest_floor_still_orbits() {
 	let v = view_at([1.0, 2.0, 3.0], 0.4, 0.1);
 	let p = pivot_of(&v);
 	let floor = [[0.0, 0.0, -1.0, -(p[2] + 0.1)]];
-	let wf = |rise: f32| WallFrame { piv: Some([p[0], p[1], p[2] + rise]), smooth: false, skipped: false };
+	let wf = |rise: f32| WallFrame { piv: Some([p[0], p[1], p[2] + rise]), smooth: false, skipped: false, reach: None };
 	let t = turn_view_walled(v, 0.0, 0.3, [5.0, 5.0], &floor, wf(0.4));
 	assert_eq!(bits(&t), bits(&turn_view(v, 0.0, 0.3, 5.0)), "within RISE: the orbit as without the floor (the eye moves away)");
 	assert_eq!(turn_view_walled(v, 0.0, 0.3, [5.0, 5.0], &floor, WallFrame::default()).eye, v.eye, "no pivot known: in place");
@@ -557,7 +557,7 @@ fn plane_at(n: [f32; 3], p: [f32; 3], gap: f32) -> [[f32; 4]; 1] {
 
 /// [b77 K1] The WallFrame of a newest pivot at `p + d`.
 fn moved(p: [f32; 3], d: [f32; 3]) -> WallFrame {
-	WallFrame { piv: Some(std::array::from_fn(|i| p[i] + d[i])), smooth: false, skipped: false }
+	WallFrame { piv: Some(std::array::from_fn(|i| p[i] + d[i])), smooth: false, skipped: false, reach: None }
 }
 
 #[test]
@@ -639,7 +639,7 @@ fn skipped_wall_tests_add_no_late_turn() {
 	};
 	assert!(late_of(&ring(false), [10.0, 0.0], v, 1, 1.0).is_some(), "tests ran: the window's counts turn the view");
 	assert_eq!(late_of(&ring(true), [10.0, 0.0], v, 1, 1.0), None, "tests skipped: no late turn");
-	let t = turn_view_walled(v, 0.2, -0.1, [5.0, 5.0], &[], WallFrame { piv: None, smooth: false, skipped: true });
+	let t = turn_view_walled(v, 0.2, -0.1, [5.0, 5.0], &[], WallFrame { piv: None, smooth: false, skipped: true, reach: None });
 	assert_eq!(t.eye, v.eye, "the orbit itself never runs without the tests");
 	let mut r = Ring::new();
 	r.push(0, [0, 0]);
@@ -666,4 +666,332 @@ fn a_shoulder_shift_swings_with_the_late_yaw_like_the_next_field_s_pivot() {
 		assert!(len3(sub(old.eye, want)) > 0.5 * side * dyaw.abs(), "dyaw {dyaw}: the old turn was already right");
 	}
 	assert_eq!(bits(&turn_view_shifted(v, 0.05, 0.02, [len, len], &[], WallFrame::default(), 0.0)), bits(&turn_view_walled(v, 0.05, 0.02, [len, len], &[], WallFrame::default())), "no shift: bit for bit");
+}
+
+/// [b131 C5] The hand's probe against vertical walls along the polyline (x, y): the first contact.
+struct Poly(&'static [[f32; 2]]);
+
+impl Probe for Poly {
+	fn seg(&mut self, a: V3, b: V3) -> Option<V3> {
+		let r = [b[0] - a[0], b[1] - a[1]];
+		let mut best: Option<f32> = None;
+		for w in self.0.windows(2) {
+			let (p, q) = (w[0], w[1]);
+			let s = [q[0] - p[0], q[1] - p[1]];
+			let den = r[0] * s[1] - r[1] * s[0];
+			if den.abs() < 1e-9 {
+				continue;
+			}
+			let ap = [p[0] - a[0], p[1] - a[1]];
+			let (t, u) = ((ap[0] * s[1] - ap[1] * s[0]) / den, (ap[0] * r[1] - ap[1] * r[0]) / den);
+			if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) && best.is_none_or(|b| t < b) {
+				best = Some(t);
+			}
+		}
+		best.map(|t| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t))
+	}
+}
+
+/// R&C1's Kerwan pillar (tour 130 B item 6, `late_walls_tests.rs KERWAN`): the logged contacts joined by vertical walls.
+static KERWAN: [[f32; 2]; 8] = [[209.3625, 144.4799], [209.2119, 144.3483], [209.0274, 144.1871], [208.6366, 144.0196], [208.4425, 143.9371], [208.0255, 143.4379], [207.1788, 143.4379], [205.9417, 143.4379]];
+const K_PIV: V3 = [209.940, 140.756, 56.884];
+
+#[test]
+fn the_reach_samples_run_six_more_tests_and_reuse_the_side_hits_and_the_hands_boom() {
+	assert!((REACH_STEP * REACH_HALF as f32 - YAW_MAX).abs() < 1e-6, "the outermost samples are the side tests");
+	struct Count(Poly, u32);
+	impl Probe for Count {
+		fn seg(&mut self, a: V3, b: V3) -> Option<V3> {
+			self.1 += 1;
+			self.0.seg(a, b)
+		}
+	}
+	let mut p = Count(Poly(&KERWAN), 0);
+	let at = (K_PIV, -1.55083, 0.23472, 5.64);
+	let (w, r) = tests_of(&mut p, at, 5.64, false);
+	assert_eq!(p.1, 10, "4 plane tests + 6 reach samples");
+	assert_eq!(w, walls_of(&mut Poly(&KERWAN), at), "the same planes as before");
+	let r = r.expect("samples");
+	assert_eq!(r.len[REACH_HALF], 5.64, "the middle is the hand's own boom limit");
+	let h = Poly(&KERWAN).seg(K_PIV, eye(K_PIV, -1.55083 + YAW_MAX, 0.23472, 5.64)).unwrap();
+	assert!((r.len[REACH_N - 1] - (len3(sub(h, K_PIV)) - 0.2)).abs() < 1e-5, "{:?}", r.len);
+	assert_eq!(tests_of(&mut Poly(&KERWAN), at, f32::NAN, false).1, None, "no boom limit, no samples");
+	assert_eq!(reach_cap([1.0, 0.0, 0.0], WallFrame::default()), f32::INFINITY, "no samples, no cap");
+}
+
+#[test]
+fn a_late_turn_past_the_newest_tested_yaw_stays_in_front_of_a_pillar_edge() {
+	// R&C1's Kerwan case on R&C2's turn: the drawn view on the older drive (boom 5.64 at yaw -1.55083) plus 0.36 rad in flight. The
+	// side plane (parallel to the boom through the +0.6 hit) left the eye 5.23 m out at yaw -1.19 where the rock is 3.613 m away;
+	// with the reach samples it stays in front of it.
+	let at = (K_PIV, -1.55083, 0.23472, 5.64);
+	let (walls, reach) = tests_of(&mut Poly(&KERWAN), at, 5.64, false);
+	let v = view_at([209.830, 146.240, 58.196], -1.55083, 0.23472);
+	let wf = WallFrame { piv: Some(K_PIV), smooth: false, skipped: false, reach: None };
+	let old = turn_view_walled(v, 0.36, 0.0, [5.64, 5.64], &walls, wf);
+	let lo = len3(sub(old.eye, K_PIV));
+	assert!(lo > 5.0 && Poly(&KERWAN).seg(K_PIV, old.eye).is_some(), "without the samples: {lo} m, inside the rock");
+	let t = turn_view_walled(v, 0.36, 0.0, [5.64, 5.64], &walls, WallFrame { reach, ..wf });
+	let l = len3(sub(t.eye, K_PIV));
+	assert!(l < 3.6134 - 0.15 && l > 3.2, "eye {:?} {l} m from the pivot (rock at 3.613)", t.eye);
+	assert!(Poly(&KERWAN).seg(K_PIV, t.eye).is_none(), "in front of the rock");
+	assert_eq!(bits(&t).1, bits(&old).1, "the view turns as before");
+	// No samples (the default frame) and no planes: bit for bit the old orbit.
+	assert_eq!(bits(&turn_view_walled(v, 0.36, 0.0, [5.64, 5.64], &[], wf)), bits(&turn_view(v, 0.36, 0.0, 5.64)));
+}
+
+#[test]
+fn turning_slowly_along_a_wall_keeps_the_boom_steady() {
+	// A long wall 3 m behind the pivot (x = -3), met ever more obliquely as the boom turns 0.02 rad a field: the late eye 0..0.05 rad
+	// past the newest yaw gets the boom the next field's hand will give there to within 4 cm, at 0 the hand's own (a plain min over
+	// the samples around it would jump by the next sample's difference, over 0.15 m here, and back when the field lands).
+	static WALL: [[f32; 2]; 2] = [[-3.0, 30.0], [-3.0, -30.0]];
+	let piv = [0.0f32, 0.0, 1.0];
+	let reach = |yaw: f32| match Poly(&WALL).seg(piv, eye(piv, yaw, 0.2, 6.0)) {
+		Some(h) => (len3(sub(h, piv)) - 0.2).max(0.2),
+		None => 6.0,
+	};
+	for n in 0..20 {
+		let yaw = 0.3 + 0.02 * n as f32;
+		let (_, r) = tests_of(&mut Poly(&WALL), (piv, yaw, 0.2, 6.0), reach(yaw), false);
+		let wf = WallFrame { piv: Some(piv), smooth: false, skipped: false, reach: r };
+		let r = r.unwrap();
+		for o in [0.0f32, 0.005, 0.01, 0.02, 0.05] {
+			let cap = reach_cap(rows(yaw + o, 0.2)[0], wf);
+			assert!((cap - reach(yaw + o)).abs() < 0.04, "yaw {yaw} + {o}: cap {cap} vs the next field's {}", reach(yaw + o));
+			if o == 0.0 {
+				assert!((cap - r.len[REACH_HALF]).abs() < 1e-4, "at the newest yaw: the hand's own");
+			}
+		}
+		let jump = (r.len[REACH_HALF] - r.len[REACH_HALF + 1]).abs().max((r.len[REACH_HALF] - r.len[REACH_HALF - 1]).abs());
+		assert!(jump > 0.15, "a plain min would jump {jump} m");
+	}
+}
+
+/// [b132 L] The segment tests one field runs at R&C1's Kerwan pillar for `want` (4 planes + the reach samples).
+fn calls_of(want: [usize; 2]) -> (u32, Option<Reach>) {
+	struct Count(Poly, u32);
+	impl Probe for Count {
+		fn seg(&mut self, a: V3, b: V3) -> Option<V3> {
+			self.1 += 1;
+			self.0.seg(a, b)
+		}
+	}
+	let mut p = Count(Poly(&KERWAN), 0);
+	let r = tests_in(&mut p, (K_PIV, -1.55083, 0.23472, 5.64), 5.64, false, want).1;
+	(p.1, r)
+}
+
+#[test]
+fn the_reach_band_runs_only_the_tests_the_turn_can_reach() {
+	// [b132 L] Tour 131 A F-1: build 131 ran all six reach samples every field (walls ~100 -> ~250 us). Now: none while the mouse
+	// rests on x (build 130's four plane tests), one for a slow turn, up to three on the turn's side for a flick, all six when the
+	// field before is not known.
+	assert_eq!(want_of(Some(0.0)), [0, 0]);
+	assert_eq!(want_of(Some(0.02)), [1, 0]);
+	assert_eq!(want_of(Some(-0.05)), [0, 2]);
+	assert_eq!(want_of(Some(0.18)), [3, 0]);
+	assert_eq!(want_of(Some(-2.0)), [0, 3]);
+	assert_eq!(want_of(None), [3, 3]);
+	assert_eq!(want_of(Some(f32::NAN)), [0, 0]);
+	for (want, n) in [([0, 0], 4), ([1, 0], 5), ([0, 2], 6), ([3, 0], 7), ([3, 3], 10)] {
+		let (calls, r) = calls_of(want);
+		assert_eq!(calls, n, "{want:?}");
+		let r = r.unwrap();
+		assert_eq!(r.tested.count_ones() as usize, 3 + want[0] + want[1], "{want:?} {:#x}", r.tested);
+		assert!(r.has(0) && r.has(REACH_HALF) && r.has(REACH_N - 1));
+	}
+	let (full, part) = (calls_of([3, 3]).1.unwrap(), calls_of([0, 2]).1.unwrap());
+	for k in (0..REACH_N).filter(|&k| part.has(k)) {
+		assert_eq!((part.len[k], part.hits(k)), (full.len[k], full.hits(k)), "sample {k}");
+	}
+	assert_eq!(turn_since(Some((9, 3.1)), 10, -3.1, true).map(|d| (d * 1e4).round()), Some(832.0), "wraps through pi");
+	assert_eq!(turn_since(Some((8, 0.0)), 10, 0.3, true), None, "a gap: not known");
+	assert_eq!(turn_since(None, 10, 0.3, false), Some(0.0), "no x count: rest");
+	let mut t = Turns::default();
+	assert_eq!(t.see(10, 0.1), None);
+	assert_eq!(t.see(11, 0.2), Some((10, 0.1)));
+	assert_eq!(t.see(11, 0.25), Some((10, 0.1)), "a second step in field 11 turns against field 10");
+	assert_eq!(t.see(12, 0.3), Some((11, 0.25)));
+}
+
+#[test]
+fn the_kerwan_flick_with_the_band_stays_in_front_of_the_pillar_edge() {
+	// [b132 L] Turn 0.18 a field -> three samples on the + side: the 0.36 rad in flight still ends in front of the rock, at the eye
+	// all six samples give.
+	let want = want_of(turn_since(Some((63, -1.73083)), 64, -1.55083, true));
+	assert_eq!(want, [3, 0]);
+	let at = (K_PIV, -1.55083, 0.23472, 5.64);
+	let (walls, reach) = tests_in(&mut Poly(&KERWAN), at, 5.64, false, want);
+	let v = view_at([209.830, 146.240, 58.196], -1.55083, 0.23472);
+	let wf = WallFrame { piv: Some(K_PIV), smooth: false, skipped: false, reach };
+	let t = turn_view_walled(v, 0.36, 0.0, [5.64, 5.64], &walls, wf);
+	let l = len3(sub(t.eye, K_PIV));
+	assert!(l < 3.6134 - 0.15 && l > 3.2, "eye {:?} {l} m from the pivot (rock at 3.613)", t.eye);
+	assert!(Poly(&KERWAN).seg(K_PIV, t.eye).is_none(), "in front of the rock");
+	let a = turn_view_walled(v, 0.36, 0.0, [5.64, 5.64], &walls, WallFrame { reach: tests_of(&mut Poly(&KERWAN), at, 5.64, false).1, ..wf });
+	assert_eq!(bits(&a), bits(&t), "the same view as with all six samples");
+}
+
+#[test]
+fn an_edge_between_a_free_sample_and_a_hit_caps_at_the_hits_hold() {
+	// RV131 m1's numbers: the newest yaw free (5.64), +0.15 hits the rock at 3.61 (holds 3.41), edge at +0.05, the late eye at +0.10:
+	// C5's line gave 5.64 + (3.41 - 5.64) x 0.667 = 4.15 m (0.5 m inside the rock). Now the hit's hold.
+	let mut len = [5.64f32; REACH_N];
+	len[REACH_HALF + 1] = 3.41;
+	let r = Reach { yaw: 0.0, len, tested: (1 << REACH_N) - 1, hit: 1 << (REACH_HALF + 1) };
+	let wf = WallFrame { piv: Some([0.0; 3]), smooth: false, skipped: false, reach: Some(r) };
+	let f = |o: f32| rows(o, 0.2)[0];
+	let cap = reach_cap(f(0.10), wf);
+	assert!(cap <= 3.41 + 1e-5 && cap < 3.61 - 0.15, "cap {cap} (C5's line: 4.15)");
+	for o in [0.002f32, 0.05, 0.10, 0.1499, 0.2] {
+		assert!((reach_cap(f(o), wf) - 3.41).abs() < 1e-5, "o {o}: {}", reach_cap(f(o), wf));
+	}
+	assert!((reach_cap(f(0.0), wf) - 5.64).abs() < 1e-5, "at the newest yaw: the hand's own boom");
+	assert!((reach_cap(f(-0.1), wf) - 5.64).abs() < 1e-5, "the free side keeps the goal");
+	let mut w = r;
+	w.len[REACH_HALF + 2] = 3.0;
+	w.hit |= 1 << (REACH_HALF + 2);
+	// b133 L2 (RV132 m1): two hits 0.41 m apart, no third hit in line beside them: not known to be one wall, the smaller.
+	assert!((reach_cap(f(0.225), WallFrame { reach: Some(w), ..wf }) - 3.0).abs() < 1e-3, "two hits on unknown surfaces: the smaller");
+	let mut u = w;
+	u.tested &= !(1 << (REACH_HALF + 1));
+	assert!((reach_cap(f(0.15), WallFrame { reach: Some(u), ..wf }) - 4.32).abs() < 1e-3, "an untested sample: the line between the tested ones");
+}
+
+#[test]
+fn turning_slowly_along_a_wall_with_the_band_keeps_the_boom_steady() {
+	// [b132 L] C5's slow turn (0.02 rad a field) with only the sample the turn reaches (`want_of` = one on the + side).
+	static WALL: [[f32; 2]; 2] = [[-3.0, 30.0], [-3.0, -30.0]];
+	let piv = [0.0f32, 0.0, 1.0];
+	let reach = |yaw: f32| match Poly(&WALL).seg(piv, eye(piv, yaw, 0.2, 6.0)) {
+		Some(h) => (len3(sub(h, piv)) - 0.2).max(0.2),
+		None => 6.0,
+	};
+	let mut turns = Turns::default();
+	for n in 0..20 {
+		let yaw = 0.3 + 0.02 * n as f32;
+		let want = want_of(turn_since(turns.see(n, yaw), n, yaw, true));
+		assert_eq!(want, if n == 0 { [3, 3] } else { [1, 0] }, "field {n}");
+		let (_, r) = tests_in(&mut Poly(&WALL), (piv, yaw, 0.2, 6.0), reach(yaw), false, want);
+		let wf = WallFrame { piv: Some(piv), smooth: false, skipped: false, reach: r };
+		for o in [0.0f32, 0.005, 0.01, 0.02, 0.05] {
+			let cap = reach_cap(rows(yaw + o, 0.2)[0], wf);
+			assert!((cap - reach(yaw + o)).abs() < 0.04, "yaw {yaw} + {o}: cap {cap} vs the next field's {}", reach(yaw + o));
+		}
+	}
+}
+
+/// [b133 L2] A Reach with every sample tested: `len` holds, `hit` the samples that met a wall.
+fn reach_of_lens(len: [f32; REACH_N], hit: u16) -> Reach {
+	Reach { yaw: 0.0, len, tested: (1 << REACH_N) - 1, hit }
+}
+
+#[test]
+fn two_hits_on_different_surfaces_cap_at_the_smaller() {
+	// [b133 L2] RV132 m1: the hand's own boom held by a back wall (contact 5.5, hold 5.3 < goal 5.64: a hit), the pillar at +0.15
+	// (contact 3.61, hold 3.41), its edge at +0.05, the late eye at +0.10 (t = 4.667). Build 132's line gave 4.04 m (0.4 m inside
+	// the pillar); now the pillar's hold.
+	let mut len = [5.64f32; REACH_N];
+	len[REACH_HALF] = 5.3;
+	len[REACH_HALF + 1] = 3.41;
+	let r = reach_of_lens(len, 1 << REACH_HALF | 1 << (REACH_HALF + 1));
+	let t = REACH_HALF as f32 + 0.10 / REACH_STEP;
+	assert!((r.cap_at(t) - 3.41).abs() < 1e-5, "cap {} (b132's line: 4.04)", r.cap_at(t));
+	assert!(!r.one_wall(REACH_HALF, REACH_HALF + 1));
+	// The back wall also at -0.15 (in line with the newest yaw's contact) does not make the pillar the same wall.
+	let mut b = len;
+	b[REACH_HALF - 1] = 5.5 / (-REACH_STEP).cos() - 0.2;
+	let rb = reach_of_lens(b, 1 << (REACH_HALF - 1) | 1 << REACH_HALF | 1 << (REACH_HALF + 1));
+	assert!((rb.cap_at(t) - 3.41).abs() < 1e-5, "{}", rb.cap_at(t));
+	// Holds within 0.1 m of each other: the line (it never runs past the nearer contact).
+	let mut c = len;
+	c[REACH_HALF + 1] = 5.22;
+	let rc = reach_of_lens(c, 1 << REACH_HALF | 1 << (REACH_HALF + 1));
+	assert!((rc.cap_at(REACH_HALF as f32 + 0.5) - 5.26).abs() < 1e-5, "{}", rc.cap_at(REACH_HALF as f32 + 0.5));
+}
+
+#[test]
+fn hits_in_line_with_a_third_are_one_wall_and_keep_the_line() {
+	// [b133 L2] A flat wall met obliquely (normal 0.9 rad off the samples' yaw, 2 m from the pivot): every sample's contact
+	// 2 / cos(o - 0.9) lies on one line, so two hits 0.6 m apart are joined by the line, also when only one other sample is tested.
+	let o = |k: usize| (k as f32 - REACH_HALF as f32) * REACH_STEP;
+	let mut len = [6.0f32; REACH_N];
+	let mut hit = 0u16;
+	for k in 0..REACH_N {
+		let c = 2.0 / (o(k) - 0.9).cos();
+		if c < 6.0 {
+			len[k] = c - 0.2;
+			hit |= 1 << k;
+		}
+	}
+	let r = reach_of_lens(len, hit);
+	let (i, j) = (REACH_HALF + 1, REACH_HALF + 2);
+	assert!(r.hits(i) && r.hits(j) && (len[i] - len[j]).abs() > 0.1, "{len:?}");
+	assert!(r.one_wall(i, j));
+	let mid = r.cap_at(i as f32 + 0.5);
+	assert!((mid - 0.5 * (len[i] + len[j])).abs() < 1e-5, "the line: {mid}");
+	// Only the bracket, the newest yaw and the ends tested (a slow turn's band): the newest yaw's contact is in line.
+	let mut band = r;
+	band.tested = 1 | 1 << REACH_HALF | 1 << i | 1 << j | 1 << (REACH_N - 1);
+	assert!(band.one_wall(i, j));
+	// Only the far end in line (sample 0 misses the wall, the newest yaw untested): the +0.6 contact is enough.
+	band.tested = 1 | 1 << i | 1 << j | 1 << (REACH_N - 1);
+	assert!(!band.hits(0) && band.hits(REACH_N - 1) && band.one_wall(i, j));
+	// A third sample off the line (a pillar 1 m nearer at +0.45) and nothing in line on the other side: not one wall.
+	let mut q = r;
+	q.len[j + 1] -= 1.0;
+	q.tested = 1 | 1 << i | 1 << j | 1 << (j + 1) | 1 << (REACH_N - 1);
+	assert!(!q.one_wall(i, j), "only the pillar sample beside the bracket");
+	assert!((q.cap_at(i as f32 + 0.5) - len[j]).abs() < 1e-5, "the smaller: {}", q.cap_at(i as f32 + 0.5));
+}
+
+#[test]
+fn the_edge_bracket_ramps_in_from_the_newest_yaws_own_boom() {
+	// [b133 L2] RV132 m2: build 132 gave 5.64 at t = 4 and 3.41 at t = 4 + 1e-4 (a float hair of the drawn blend), so the boom
+	// alternated within one field at the end of a turn. Now a ramp over 0.01 sample (1.5 mrad): continuous, the hold reached at
+	// 4.01 and kept to 4.99.
+	let mut len = [5.64f32; REACH_N];
+	len[REACH_HALF + 1] = 3.41;
+	let r = reach_of_lens(len, 1 << (REACH_HALF + 1));
+	let h = REACH_HALF as f32;
+	assert_eq!(r.cap_at(h), 5.64);
+	for d in [1e-5f32, 1e-4, 1.5e-4] {
+		assert!((r.cap_at(h + d) - 5.64).abs() < 0.04, "+{d}: {}", r.cap_at(h + d));
+		assert!((r.cap_at(h - d) - 5.64).abs() < 1e-5, "-{d}: {}", r.cap_at(h - d));
+	}
+	let mut last = r.cap_at(h);
+	for n in 1..=12 {
+		let c = r.cap_at(h + 0.001 * n as f32);
+		assert!(c <= last + 1e-6 && c >= 3.41 - 1e-5, "step {n}: {c} after {last}");
+		last = c;
+	}
+	for t in [h + 0.0101, h + 0.5, h + 0.989] {
+		assert!((r.cap_at(t) - 3.41).abs() < 1e-5, "{t}: {}", r.cap_at(t));
+	}
+	// Toward the free sample after the hit: the hold, ramped out to the free sample's own goal.
+	assert!((r.cap_at(h + 1.5) - 3.41).abs() < 1e-5);
+	assert!((r.cap_at(h + 2.0 - 1e-4) - 5.64).abs() < 0.04 + 1e-3, "{}", r.cap_at(h + 2.0 - 1e-4));
+	assert_eq!(r.cap_at(h + 2.0), 5.64);
+}
+
+#[test]
+fn past_the_last_sample_the_cap_is_that_sample() {
+	// [b133 L2] RV132 nit 2: a t above REACH_N - 1 gave infinity (no upper bracket).
+	let mut len = [5.64f32; REACH_N];
+	len[REACH_N - 1] = 2.5;
+	len[0] = 1.5;
+	let r = reach_of_lens(len, 1 | 1 << (REACH_N - 1));
+	let end = (REACH_N - 1) as f32;
+	assert_eq!(r.cap_at(end), 2.5);
+	assert_eq!(r.cap_at(end + 0.5), 2.5);
+	assert_eq!(r.cap_at(f32::INFINITY), 2.5);
+	assert_eq!(r.cap_at(f32::NAN), f32::INFINITY);
+	assert_eq!(r.cap_at(-0.5), 1.5, "below the first sample: the first");
+	assert_eq!(r.cap_at(f32::NEG_INFINITY), 1.5);
+	// An end not tested: the nearest tested sample.
+	let mut u = r;
+	u.tested &= !(1 << (REACH_N - 1));
+	assert_eq!(u.cap_at(end + 3.0), 5.64);
+	assert_eq!(Reach::default().cap_at(end + 1.0), f32::INFINITY, "nothing tested");
 }

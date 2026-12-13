@@ -5,8 +5,8 @@ use rac_engine::fmv::mpeg2::Decoder;
 use rac_engine::fmv::pss::{Packet, PssDemuxer};
 use rac_formats::iso::Disc;
 
-const ISO: &str = "E:/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso";
-const OUT: &str = "DEVTREE/scratch_perf_engine/runs/movie_test";
+const ISO: &str = "./Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso";
+const OUT: &str = "./scratch_perf_engine/runs/movie_test";
 
 /// (absolute sector, bytes) of table entry `i`: RC2.HDR (sector 0x3e9) MPEG section: word 1 = base sector, 16-byte records from
 /// word 2 = {sector, bytes} of a subtitle script, {sector, bytes} of the PSS.

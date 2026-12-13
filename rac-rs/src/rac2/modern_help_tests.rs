@@ -64,3 +64,24 @@ fn v2_keeps_the_rows_and_the_hole() {
 	assert!(two.rows.iter().all(|r| r.y >= 187.0 && r.bottom() <= 640.0), "rows between the header and the footer");
 	assert!(two.hole.y >= 187.0 && two.hole.bottom() <= 640.0);
 }
+
+// [b126 Q2d] rac-rs2#28 "Help page icons wrong": the overlay holds retail's draw frame, 416 rows on the NTSC discs; a row's icon crop
+// keeps its frame rows, so its v grows by 448 / 416 there (USA b125: row 7 showed the Gadgets plate), on PAL it is unchanged.
+#[test]
+fn help_icon_crop_follows_the_discs_frame_rows() {
+	use crate::modern_grid_page::{ov_rows, uv_of};
+	let s = page::icon_src(6);
+	assert_eq!(ov_rows(), 448.0);
+	let pal = uv_of(s);
+	assert_eq!(pal[1], s[1] / 448.0);
+	let ntsc = || {
+		let u = uv_of(s);
+		[ov_rows(), u[1], u[3], u[0], u[2]]
+	};
+	for [rows, v0, v1, u0, u1] in [crate::disc_usa::tests::as_usa(ntsc), crate::disc_usa::tests::as_jp(ntsc)] {
+		assert_eq!(rows, 416.0);
+		assert_eq!((v0, v1), (s[1] / 416.0, (s[1] + s[3]) / 416.0));
+		assert_eq!((u0, u1), (pal[0], pal[2]), "x is the same 512 columns");
+		assert!(v1 <= 1.0);
+	}
+}

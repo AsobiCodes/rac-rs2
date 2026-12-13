@@ -6,7 +6,9 @@
 
 use crate::scene::View;
 use rac_engine::gsfull::fx_native::WVert;
-use rac_engine::gsfull::layer_tris::{LayerTri, LayerVert, depth_m};
+use rac_engine::gsfull::layer_tris::{LayerTri, LayerVert, depth_with, z_offset_for};
+#[cfg(test)]
+use rac_engine::gsfull::layer_tris::{depth_m, z_offset};
 use rac_engine::viewer::Gpu;
 use rac_engine::viewer::gpu::layer_fx::WorldTri;
 
@@ -145,11 +147,11 @@ fn err_line(s: String) {
 }
 
 /// The point of a layer vertex in the world: the view ray through its screen pixel at its view depth.
-pub(super) fn unproject(v: &View, p: &LayerVert, hero: &[[f32; 4]]) -> [f32; 3] {
+pub(super) fn unproject(v: &View, p: &LayerVert, hero: &[[f32; 4]], offset: f32) -> [f32; 3] {
 	// In front of its own depth by 0.2 % + 0.15 m: the GS and this renderer round the same surface differently, and a glow lying flush on
 	// the ground would pass the depth test pixel by pixel or not at all. (Was 1.2 %: a point put 0.7 m too near at 60 m shifts against the
 	// world by parallax whenever the camera moves.)
-	let d = depth_m(p.z) / 1.002;
+	let d = depth_with(p.z, offset) / 1.002;
 	let at = ray(v, p);
 	// A point on the hero group is pulled only a little (see `HERO_BIAS_RADII`).
 	let abs = if in_hero(hero, at(d)) { HERO_UNPROJECT_ABS } else { UNPROJECT_ABS };
@@ -159,8 +161,8 @@ pub(super) fn unproject(v: &View, p: &LayerVert, hero: &[[f32; 4]]) -> [f32; 3] 
 /// The point of a layer vertex that WRITES depth (a replace sheet with ZMSK off: level 14's lava) at its own view depth: `unproject`'s
 /// pull lets a blended layer win the depth ties against the surface it lies on, but a pulled sheet that writes depth covers everything
 /// up to 0.2 % + 0.15 m above it [C: the rims of the sunk platforms in the lava, q60903 field 60 vs RAC2_PICTURE=gs].
-pub(super) fn unproject_exact(v: &View, p: &LayerVert) -> [f32; 3] {
-	ray(v, p)(depth_m(p.z))
+pub(super) fn unproject_exact(v: &View, p: &LayerVert, offset: f32) -> [f32; 3] {
+	ray(v, p)(depth_with(p.z, offset))
 }
 
 /// The world point at view depth d on the view ray through a layer vertex's screen pixel.
@@ -176,11 +178,12 @@ pub(super) fn drift_log(field: u64, tris: &[LayerTri], views: &Views) {
 	if !*ON.get_or_init(|| std::env::var_os("RAC2_LAYERDRIFT").is_some()) {
 		return;
 	}
+	let offset = z_offset_for(field);
 	for d in -2i64..=1 {
 		let Some(v) = views.get((field as i64 + d) as u64) else { continue };
 		for (i, t) in tris.iter().take(8).enumerate() {
 			let p = &t.v[0];
-			let dm = depth_m(p.z);
+			let dm = depth_with(p.z, offset);
 			let (a, b) = ((p.px - v.half[0]) / v.fx, (p.py - v.half[1]) / v.fy);
 			let w: [f32; 3] = std::array::from_fn(|k| v.eye[k] + dm * (v.basis[k][2] + a * v.basis[k][0] + b * v.basis[k][1]));
 			eprintln!("drift f{field} d{d} t{i} id{:x} n{} px{:.2} py{:.2} z{dm:.3} w {:.3} {:.3} {:.3} eye {:.3} {:.3} {:.3}", t.id, tris.len(), p.px, p.py, w[0], w[1], w[2], v.eye[0], v.eye[1], v.eye[2]);
@@ -188,13 +191,14 @@ pub(super) fn drift_log(field: u64, tris: &[LayerTri], views: &Views) {
 	}
 }
 
+#[cfg(test)]
 /// The world triangles of one field's layers (those with a depth the projection can place are kept).
 pub(super) fn world(tris: &[LayerTri], v: &View, hero: &[[f32; 4]]) -> Vec<WorldTri> {
-	world_src(tris, v, hero).0
+	world_src(tris, v, hero, z_offset()).0
 }
 
 /// `world`, plus for each world triangle the index of the `LayerTri` it came from (host/ov_fire.rs).
-pub(super) fn world_src(tris: &[LayerTri], v: &View, hero: &[[f32; 4]]) -> (Vec<WorldTri>, Vec<usize>) {
+pub(super) fn world_src(tris: &[LayerTri], v: &View, hero: &[[f32; 4]], offset: f32) -> (Vec<WorldTri>, Vec<usize>) {
 	tris.iter()
 		.enumerate()
 		.filter(|(_, t)| t.world.is_some() || t.v.iter().all(|p| p.z > 0 && p.z < 0x00ff_0000))
@@ -204,6 +208,9 @@ pub(super) fn world_src(tris: &[LayerTri], v: &View, hero: &[[f32; 4]]) -> (Vec<
 				// spark lines) has the vertex colour as its pixel colour: rgb / 255 (a textured one modulates: texel * rgb / 128); alpha is
 				// the blend factor in both (/ 128).
 				let mut c = if t.decal { [1.0; 4] } else { p.rgba.map(|x| x as f32 / 128.0) };
+				if let Some(fix) = t.fixed_add {
+					c[3] = fix as f32 / 128.0;
+				}
 				if t.untextured {
 					c[..3].iter_mut().zip(p.rgba).for_each(|(x, r)| *x = r as f32 / 255.0);
 				}
@@ -213,8 +220,8 @@ pub(super) fn world_src(tris: &[LayerTri], v: &View, hero: &[[f32; 4]]) -> (Vec<
 			let pos = match &t.world {
 				Some(w) => w.map(|c| place(v, &c, t.depth, hero)),
 				// A sheet that writes depth sits at its true depth (`unproject_exact`).
-				None if t.replace && t.zwrite => t.v.map(|p| unproject_exact(v, &p)),
-				None => t.v.map(|p| unproject(v, &p, hero)),
+				None if t.replace && t.zwrite => t.v.map(|p| unproject_exact(v, &p, offset)),
+				None => t.v.map(|p| unproject(v, &p, hero, offset)),
 			};
 			(WorldTri { pos, uv: t.v.map(|p| p.uv), col: t.v.map(|p| col(&p)), id: t.id, tex: t.tex.clone(), additive: t.additive, depth: t.depth, effect: t.world.is_some(), replace: t.replace, zwrite: t.zwrite, alpha: t.alpha }, i)
 		})
@@ -254,8 +261,9 @@ impl Layers {
 		}
 		match (overlay, frozen, view.filter(|_| show)) {
 			(true, false, Some(v)) => {
+				let offset = z_offset_for(field);
 				if !tris.is_empty() && log_on() {
-					let near: Vec<&LayerTri> = tris.iter().filter(|t| depth_m(t.v[0].z) < 25.0).collect();
+					let near: Vec<&LayerTri> = tris.iter().filter(|t| depth_with(t.v[0].z, offset) < 25.0).collect();
 					let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
 					for p in near.iter().flat_map(|t| t.v.iter()) {
 						(lo, hi) = ([lo[0].min(p.px), lo[1].min(p.py)], [hi[0].max(p.px), hi[1].max(p.py)]);
@@ -272,7 +280,7 @@ impl Layers {
 						*t = now;
 					}
 				};
-				let (w, src) = world_src(tris, v, hero);
+				let (w, src) = super::ov_rain::take(tris, world_src(tris, v, hero, offset), v.eye); // [b137 R] the rain lines to the Enhanced rain
 				tick(0);
 				g.set_layer_tris(&w);
 				tick(1);
@@ -365,7 +373,7 @@ mod tests {
 		let z = (16777216.0f32 / 320.0 - 480.0) as u32;
 		let p = |f| LayerVert { px: 256.0, py: 224.0, z, rgba: [128, 64, 128, 100], uv: [0.0; 2], f };
 		let tex = std::sync::Arc::new(rac_formats::level::Texture { w: 1, h: 1, rgba: vec![[255; 4]] });
-		let t = LayerTri { v: [p(255), p(204), p(0)], tex, id: 1, additive: false, decal: false, world: None, depth: true, untextured: false, replace: false, zwrite: false, alpha: Default::default() };
+		let t = LayerTri { v: [p(255), p(204), p(0)], tex, id: 1, additive: false, fixed_add: None, decal: false, world: None, depth: true, untextured: false, replace: false, zwrite: false, alpha: Default::default() };
 		let w = world(&[t], &view(), &[]);
 		assert_eq!(w[0].col[0], [1.0, 0.5, 1.0, 100.0 / 128.0]);
 		assert!((w[0].col[1][0] - 0.8).abs() < 1e-6 && (w[0].col[1][3] - 100.0 / 128.0).abs() < 1e-6);
@@ -414,7 +422,7 @@ mod tests {
 	fn the_centre_pixel_is_straight_ahead_at_the_view_depth() {
 		let z = (16777216.0f32 / 320.0 - 480.0) as u32; // 10 m, drawn 0.2 % + 0.15 m closer
 		let p = LayerVert { px: 256.0, py: 224.0, z, rgba: [128; 4], uv: [0.0; 2], f: 255 };
-		let w = unproject(&view(), &p, &[]);
+		let w = unproject(&view(), &p, &[], z_offset());
 		assert!((w[0] - 10.0).abs() < 0.01 && (w[1] - (20.0 + 10.0 / 1.002 - 0.15)).abs() < 0.05 && (w[2] - 5.0).abs() < 0.01, "{w:?}");
 	}
 
@@ -462,7 +470,7 @@ mod tests {
 		let z = (16777216.0f32 / 320.0 - 480.0) as u32;
 		let p = LayerVert { px: 256.0, py: 224.0, z, rgba: [255, 128, 0, 64], uv: [0.0; 2], f: 255 };
 		let tex = std::sync::Arc::new(rac_formats::level::Texture { w: 1, h: 1, rgba: vec![[255; 4]] });
-		let mut t = LayerTri { v: [p, p, p], tex, id: 0, additive: false, decal: false, world: None, depth: true, untextured: true, replace: false, zwrite: false, alpha: Default::default() };
+		let mut t = LayerTri { v: [p, p, p], tex, id: 0, additive: false, fixed_add: None, decal: false, world: None, depth: true, untextured: true, replace: false, zwrite: false, alpha: Default::default() };
 		let c = world(&[t.clone()], &view(), &[])[0].col[0];
 		assert_eq!(c, [1.0, 128.0 / 255.0, 0.0, 0.5], "rgb / 255, alpha / 128");
 		t.untextured = false;
@@ -475,12 +483,15 @@ mod tests {
 		let z = (16777216.0f32 / 320.0 - 480.0) as u32;
 		let p = LayerVert { px: 256.0 + 40.0, py: 224.0, z, rgba: [128; 4], uv: [0.0; 2], f: 255 };
 		let tex = std::sync::Arc::new(rac_formats::level::Texture { w: 1, h: 1, rgba: vec![[255; 4]] });
-		let mut t = LayerTri { v: [p; 3], tex, id: 0, additive: false, decal: false, world: None, depth: true, untextured: false, replace: true, zwrite: true, alpha: Default::default() };
+		let mut t = LayerTri { v: [p; 3], tex, id: 0, additive: false, fixed_add: None, decal: false, world: None, depth: true, untextured: false, replace: true, zwrite: true, alpha: Default::default() };
 		let ahead = |w: &[WorldTri]| w[0].pos[0][1] - 20.0;
 		let d = depth_m(z);
 		let exact = world(&[t.clone()], &view(), &[]);
 		assert!((ahead(&exact) - d).abs() < 1e-4 && (exact[0].pos[0][0] - (10.0 + d * 0.1)).abs() < 1e-4, "{:?}", exact[0].pos[0]);
-		assert_eq!(exact[0].pos[0], unproject_exact(&view(), &p));
+		assert_eq!(exact[0].pos[0], unproject_exact(&view(), &p, z_offset()));
+		let other = world_src(std::slice::from_ref(&t), &view(), &[], 96.).0;
+		assert!((ahead(&other) - 524288. / (z as f32 + 96.)).abs() < 1e-4);
+		assert!(ahead(&other) > ahead(&exact));
 		// The same sheet without depth writes, and a blended layer: pulled 0.2 % + 0.15 m toward the eye.
 		for (replace, zwrite) in [(true, false), (false, false)] {
 			(t.replace, t.zwrite) = (replace, zwrite);
@@ -493,7 +504,7 @@ mod tests {
 	fn a_pixel_right_and_below_the_centre_lands_right_and_below() {
 		let z = (16777216.0f32 / 320.0 - 480.0) as u32;
 		let p = LayerVert { px: 256.0 + 40.0, py: 224.0 + 40.0, z, rgba: [128; 4], uv: [0.0; 2], f: 255 };
-		let w = unproject(&view(), &p, &[]);
+		let w = unproject(&view(), &p, &[], z_offset());
 		assert!((w[0] - (10.0 + (10.0 / 1.002 - 0.15) * 0.1)).abs() < 0.02, "right by 40 / 400 of 10 m: {w:?}");
 		assert!((w[2] - (5.0 - (10.0 / 1.002 - 0.15) * 0.1)).abs() < 0.02, "below: {w:?}");
 	}

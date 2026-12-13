@@ -99,7 +99,7 @@ fn side(out: &mut Vec<Prim>, m: &dyn TextMeasure, f: &Facts, globe: Rect, hits: 
 	let wd = &p.words;
 	let words = [wd.exit.as_str(), wd.play_movie.as_str(), wd.blast_off.as_str()];
 	for ((r, sym, bit), word) in buttons(SIDE).into_iter().zip(words) {
-		crate::modern_grid_page::grid2::lead::button(out, m, r, sym == Symbol::Cross, f.device, f.glyphs, sym, word);
+		crate::modern_grid_page::grid2::lead::button_exact(out, m, r, sym == Symbol::Cross, f.device, f.glyphs, sym, word);
 		hits.push((r, bit));
 	}
 }

@@ -23,7 +23,7 @@ pub fn set_view(v: i32) {
 }
 
 const OPTIONS: &[T5] = &[
-	["Keyboard and mouse", "Clavier et souris", "Tastatur und Maus", "Teclado y rat\u{f3}n", "Tastiera e mouse"],
+	["Keyboard + mouse", "Clavier et souris", "Tastatur und Maus", "Teclado y rat\u{f3}n", "Tastiera e mouse"],
 	["Controller", "Manette", "Controller", "Mando", "Controller"],
 ];
 const VIEW_DESC: T5 = [
@@ -80,7 +80,8 @@ pub fn text(a: usize, lang: usize, refused: bool) -> String {
 		return REFUSED[l].to_string();
 	}
 	let b = kbm::binds();
-	format!("{} / {}", n(b.1[a][0]), n(b.1[a][1]))
+	// Button NAMES: never translated on the Japan disc (review JP2 #3: "Back" / "Square" are UI words in the tables).
+	rac_engine::ui::ja::keep(format!("{} / {}", n(b.1[a][0]), n(b.1[a][1])))
 }
 
 /// `Pack::ui` `set` of a Bind row in the controller view: 1 / 2 wait for a button for slot 1 / 2, 3 clears. Returns Some(refused)

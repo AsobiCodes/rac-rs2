@@ -261,7 +261,7 @@ fn settle_due_counts_fields() {
 /// fields for SETTLE_FIELDS fields after a level change.
 #[test]
 fn find_cost_on_the_user_state() {
-	let Ok(m) = std::fs::read("DEVTREE/scratch_rc2_b42/b103/M/state19/eeMemory.bin") else { return };
+	let Ok(m) = std::fs::read("./scratch_rc2_b42/b103/M/state19/eeMemory.bin") else { return };
 	let t0 = std::time::Instant::now();
 	let l = find(&m).expect("shapes");
 	let dt = t0.elapsed();

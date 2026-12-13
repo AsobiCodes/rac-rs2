@@ -77,11 +77,12 @@ pub fn quads_tb(tex: usize, sw: f32, sh: f32, pic: [f32; 4], tw: u32, _th: u32, 
 	let mut out = Vec::new();
 	// The margins beside the picture: the stretched outer columns.
 	let right = sw - x0 - pw;
-	if x0 > 0.5 {
-		out.push(q([0.0, 0.0, x0, sh], [c.htx, 0.0, c.htx, 1.0]));
-	}
-	if right > 0.5 {
-		out.push(q([x0 + pw, 0.0, right, sh], [1.0 - c.htx, 0.0, 1.0 - c.htx, 1.0]));
+	// [b126 Q5g] Rows cut at the picture's edge (engine `gscap::edge_cut`, rac-rs#132 class) get no margin on that side.
+	let (cut, (lf, rf)) = (rac_engine::gscap::edge_cut::published(), (rac_engine::gscap::edge_cut::LEFT, rac_engine::gscap::edge_cut::RIGHT));
+	for (on, flag, mx, mw, u) in [(x0 > 0.5, lf, 0.0, x0, c.htx), (right > 0.5, rf, x0 + pw, right, 1.0 - c.htx)] {
+		for (a, b) in if on { super::wide_sides::runs(cut.as_deref(), flag) } else { Vec::new() } {
+			out.push(q([mx, a * sh, mw, (b - a) * sh], [u, a, u, b]));
+		}
 	}
 	// Rows between the bands: the picture as the game draws it.
 	if ht + hb < 1.0 {

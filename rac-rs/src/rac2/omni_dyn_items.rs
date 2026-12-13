@@ -59,6 +59,9 @@ mod tests {
 	use super::*;
 	use crate::omni_dyn::{map as wmap, ITEMS};
 
+	/// The tests share the level cache (CACHE) and its 500 ms retry block: they take turns.
+	static TURN: Mutex<()> = Mutex::new(());
+
 	fn rd32(r: &[u8], a: u32) -> u32 {
 		u32::from_le_bytes(r[a as usize..a as usize + 4].try_into().unwrap())
 	}
@@ -67,10 +70,11 @@ mod tests {
 	/// read through the mapped address equals the RAM byte, the anchors hold, and the table moves with the level.
 	#[test]
 	fn the_window_reads_the_ram_bytes_on_several_levels() {
+		let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
 		let mut bases = std::collections::BTreeSet::new();
 		let mut seen = 0;
 		for state in ["0012", "0031", "0144", "0221", "0310", "0576"] {
-			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{state}/eeMemory.bin")) else { continue };
+			let Ok(ram) = std::fs::read(format!("./rac2/states/fg1/{state}/eeMemory.bin")) else { continue };
 			let t = table(&ram).unwrap_or_else(|| panic!("state {state}: a table"));
 			assert!(item_tab_ok(&ram, t));
 			bases.insert(t);
@@ -94,6 +98,7 @@ mod tests {
 
 	#[test]
 	fn spans_past_the_table_and_no_table_answer_none() {
+		let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
 		assert_eq!(map(&[], 0, 4), None);
 		let mut ram = vec![0u8; 32 << 20];
 		ram[ee_oracle::rc2::level_addr() as usize..][..4].copy_from_slice(&0x7777u32.to_le_bytes()); // its own cache key (tests share the statics)

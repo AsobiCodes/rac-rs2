@@ -171,8 +171,8 @@ fn items_near(ram: &[u8], w: u32) -> Option<u32> {
 	if mg::table_at(ram, at, &ITEMS) {
 		return Some(at);
 	}
-	if !crate::disc_usa::usa() {
-		return None; // [b73 P] PAL: the PAL distance or nothing, as build 71
+	if !crate::disc_usa::ntsc_line() {
+		return None; // [J2T] JP searches as USA. [b73 P] PAL: the PAL distance or nothing, as build 71
 	}
 	(w..w + ITEMS_SPAN).step_by(2).find(|&a| mg::rd16(ram, a + 6) == ITEMS[0] && mg::table_at(ram, a, &ITEMS))
 }
@@ -431,6 +431,8 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 			g.walk = Walk { target: Some(to), confirm, back, at: crate::modern_jump::at(crate::modern_jump::manager(ram), crate::modern_screen::mgr_off(CURSOR)), ..Walk::default() };
 		}
 	}
+	// [b126 Q2d] rac-rs2#28: L1 / R1 switch to the previous / next tab here too (the shell shows LB / RB).
+	let b = crate::modern_tabs::bumpers(TAB, b);
 	// [PC] nav lane: a tab clicked on the tab bar (modern_tabs.rs): back to the root first.
 	if crate::modern_tabs::want_back(TAB) {
 		g.walk = Walk { back: true, ..Walk::default() };

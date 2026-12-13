@@ -16,7 +16,7 @@
 //! - Ring cells: array pointer in the boot word 0x1a91a0, 8 cells of 0x1c bytes, +0 icon id (0xea60 + n, 0 empty), +0x18 ITEM id.
 //!   Slots hold weapons and hand gadgets (level 6: 30, 42, 36 Dynamo, 46 Tractor Beam, 26, 23, 13 Swingshot, 24).
 use crate::modern_grid::{find_items, press_toward, Cell, Tables, OWNED};
-use crate::modern_screen::{decode, site_id, Texts, BOLTS, DOWN, LEFT, LEVEL, PAUSE_IDS, RIGHT};
+use crate::modern_screen::{site_id, Texts, BOLTS, DOWN, LEFT, LEVEL, PAUSE_IDS, RIGHT};
 use rac_engine::input::binds::{BIT, CROSS, L1, R1, TRIANGLE};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -222,7 +222,7 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
 	let hand = HAND.iter().enumerate().map(|(k, &i)| cell_of(ram, items, &texts, false, i, icon(tables.gadgets[0], k, i))).collect();
 	let tabs = PAUSE_IDS.iter().map(|&id| texts.get(ram, id).filter(|t| !t.is_empty())).collect::<Option<Vec<_>>>()?;
 	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| texts.get(ram, id)).unwrap_or_default();
-	let equip = texts.get(ram, T_EQUIP).map(|t| decode(t.as_bytes())).unwrap_or_default();
+	let equip = texts.get(ram, T_EQUIP).unwrap_or_default(); // [J2T] `get` already decodes: a 2nd pass garbled kana / accents
 	Some(Facts { weapons, hand, hand_label: texts.get(ram, T_HAND).unwrap_or_default(), sel, ring, ring_cursor, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, equip })
 }
 

@@ -15,7 +15,25 @@ const SLOT2: f32 = 44.0;
 const RING_C: (f32, f32) = (SIDE.x + SIDE.w * 0.5, SIDE.y + 30.0 + R2 + SLOT2 * 0.66 + 7.0);
 const ARROW2: f32 = 36.0;
 const HAND_Y2: f32 = 462.0;
-const HAND_H2: f32 = 40.0;
+/// [jp F3] 46 (was 40: the 34-unit card was 3 units shorter than icon + name, the name sat on / past the card's bottom border).
+/// Two rows end at 554, two units above `BUTTON2` (556); the gap to the button = the 6-unit gap between the cards.
+const HAND_H2: f32 = 46.0;
+/// [jp F3] Clear space between a card's border and its icon (top) / the name's ink (bottom).
+const CELL_PAD: f32 = 3.0;
+/// The name's band under the icon: a 2-unit gap and the 11-unit line centred 10 under the icon, its ink reaching 15.5 under it.
+const NAME_GAP: f32 = 2.0;
+const NAME_BAND: f32 = 13.0;
+const NAME_INK: f32 = 15.5;
+
+/// [jp F3] Icon size, icon top and the name's centre line for a card: the wanted circle, capped so icon + name fit inside `rect`
+/// with `CELL_PAD` on both sides, the pair centred. The weapons' cards (circle = h + 6 - 38, at least 18, with h >= 59) never reach the cap: unchanged.
+fn stack(rect: Rect, want: f32) -> (f32, f32, f32) {
+	let band = NAME_GAP + NAME_BAND;
+	// Centred on circle + band, the ink ends at h / 2 + circle / 2 + NAME_INK - band / 2: keep it CELL_PAD above the bottom.
+	let circle = want.min(rect.h - 2.0 * (CELL_PAD + NAME_INK) + band).max(8.0);
+	let top = rect.y + (rect.h - (circle + band)) * 0.5;
+	(circle, top, top + circle + 10.0)
+}
 const BUTTON2: Rect = Rect::new(SIDE.x + 40.0, SIDE.y + SIDE.h - 84.0, SIDE.w - 80.0, 36.0);
 
 fn slot_at(i: usize) -> (f32, f32) {
@@ -29,10 +47,9 @@ fn cell(out: &mut Vec<Prim>, f: &Facts, c: &Cell, rect: Rect, selected: bool, ci
 	if !c.owned {
 		return;
 	}
-	let content = circle + 2.0 + 13.0;
-	let top = rect.y + (rect.h - content) * 0.5;
+	let (circle, top, name_y) = stack(rect, circle);
 	pic(out, c.icon, Rect::new(rect.cx() - circle / 2.0, top, circle, circle), if selected { col::GOLD } else { col::CYAN });
-	k::text(out, rect.cx(), top + circle + 10.0, FontRole::Medium, 11.0, if selected { col::GOLD } else { col::BODY }, Align::Center, rect.w - 6.0, 0.0, &c.name);
+	k::text(out, rect.cx(), name_y, FontRole::Medium, 11.0, if selected { col::GOLD } else { col::BODY }, Align::Center, rect.w - 6.0, 0.0, &c.name);
 	if let Some((n, max)) = c.ammo {
 		k::bar(out, Rect::new(rect.x + 12.0, rect.bottom() - 7.0, rect.w - 24.0, 3.0), n as f32 / max.max(1) as f32, true);
 	}

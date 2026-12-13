@@ -9,6 +9,8 @@ const SEGS: usize = 24;
 /// Ring radius as a share of the window height.
 const RADIUS: f32 = 0.022;
 const COLOUR: [f32; 4] = [0.06, 1.0, 0.06, 0.9];
+/// [b127 P4] On a Lock-on target: R&C1's locked reticle colour (red).
+const LOCKED: [f32; 4] = [1.0, 0.06, 0.06, 0.9];
 
 /// The segments (centre x, centre y, length, angle) of a ring of radius `r` around (`cx`, `cy`).
 pub fn segments(cx: f32, cy: f32, r: f32) -> Vec<[f32; 4]> {
@@ -40,7 +42,7 @@ pub fn draw(out: &mut Vec<Quad>, w: f32, h: f32, paused: bool) {
 	let Some((cx, cy)) = place(crate::aim_shot::offset(), w, h) else { return };
 	for [x, y, len, angle] in segments(cx, cy, r) {
 		let n = out.len();
-		rac_engine::overlay::rect(out, [x - len / 2.0, y - t / 2.0, len, t], COLOUR);
+		rac_engine::overlay::rect(out, [x - len / 2.0, y - t / 2.0, len, t], if crate::aim_lock::red() { LOCKED } else { COLOUR });
 		if let Some(q) = out.get_mut(n) {
 			q.angle = angle;
 		}

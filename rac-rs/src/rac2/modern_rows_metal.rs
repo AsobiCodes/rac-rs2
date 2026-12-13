@@ -8,7 +8,7 @@ use rac_engine::ui::{Cost, Needs, NeedsRule, UiRow};
 
 /// The Graphics page's Effects section: Metal, Metal reflections, then Fire and Smoke (rac2/modern_rows_fire.rs), Snow & sand
 /// (rac2/modern_rows_snow.rs), Surface detail (rac2/modern_rows_detail.rs).
-pub static EFFECTS: [UiRow; 6] = [
+pub static EFFECTS: [UiRow; 8] = [
 	// [b45 P2] R&C1's row (rac1/modern_menu/rows_effects.rs): Off / Low / Medium / High = Metal off / on with the floor reflection detail
 	// (engine viewer/metal_detail.rs, key `metal_detail`; default High = a quarter of the render size per axis).
 	row(
@@ -48,6 +48,8 @@ pub static EFFECTS: [UiRow; 6] = [
 	crate::modern_rows_fire::SMOKE,
 	crate::modern_rows_snow::SNOW,
 	crate::modern_rows_detail::DETAIL, // [b104 BM-2] Surface detail
+	crate::modern_rows_lava::LAVA, // [b133 LV2] Lava
+	crate::modern_rows_wfx::WEAPONFX, // [b126 O] Weapon effects
 ];
 
 /// Metal reflections is dimmed while Metal is Off (R&C1's rule).

@@ -55,7 +55,8 @@ const SUNSET: CloudLook = CloudLook { cu: 0.05, sc: 0.45, ac: 0.15, ci: 0.0, tow
 /// The cloud look of `level`, None where the painted sky stays alone.
 pub(super) fn look(level: usize) -> Option<CloudLook> {
 	Some(match level {
-		// Aranos, Endako, Barlow, Todano, Aranos 2, Damosel, the museum: blue sky, painted cirrus and white banks.
+		// Aranos, Endako, Barlow, Todano, Aranos 2, Damosel: blue sky, painted cirrus and white banks (the museum, 21, has no open sky:
+		// none; b131 PFA: it was listed here, the match never had it).
 		0 | 3 | 4 | 12 | 14 | 18 => FAIR,
 		// Siberius: a pale cold sky (violet to teal) with long cirrus: fewer heaps, more veil, cool tint.
 		7 => CloudLook { cu: 0.45, sc: 0.2, ac: 0.15, ci: 0.3, tower: 0.1, haze: 30000.0, pale: 0.25, amb: 1.0, expo: 0.95, tint: Some([0.85, 0.92, 1.0]), ..FAIR },

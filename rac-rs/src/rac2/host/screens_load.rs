@@ -12,6 +12,7 @@ use rac_engine::overlay::Quad;
 use rac_engine::ui::font::FontMeasure;
 use rac_engine::ui::kit::data::HintKind;
 use rac_engine::ui::kit::page::{PageHit, PageLayout, PageScreen};
+use rac_engine::ui::prim::Symbol;
 use rac_engine::ui::kit::{page_draw, Scale};
 use rac_engine::viewer::targets::{RETAIL_HD_TEX, RETAIL_OV_TEX};
 use rac_engine::viewer::Gpu;
@@ -31,6 +32,7 @@ struct Shown {
 	cur: usize,
 	cards: usize,
 	extra: bool,
+	standalone: bool,
 	/// The card the mouse last hovered (a hover asks the game once per card) and the card a click or hover aims at (`ml::shown`).
 	hover: Option<usize>,
 	aim: Option<(usize, u64)>,
@@ -68,7 +70,7 @@ pub(super) fn world_seen(world: bool, done: u64) -> bool {
 /// Draws the page when the game thread read a slot page this field (at the title, or in the pause with the world drawn now or a
 /// few frames ago: `world_seen`); false (and nothing drawn) otherwise.
 pub(super) fn draw(g: &mut Gpu, world: bool) -> bool {
-	let Some(f) = ml::facts().filter(|f| f.title || world) else {
+	let Some(f) = ml::facts().filter(|f| f.title || f.standalone() || world) else {
 		*lock() = None;
 		return false;
 	};
@@ -91,7 +93,7 @@ pub(super) fn draw(g: &mut Gpu, world: bool) -> bool {
 			g.hud.push(Quad { tex: RETAIL_HD_TEX, rect: [r.x, r.y, r.w, r.h], uv, colour: [1.0; 4], angle: 0.0, corners: None });
 		}
 	}
-	*s = Some(Shown { screen: built.screen, layout, win: g.win_size(), sel, cur: f.cur, cards: built.cards, extra: built.extra, hover, aim });
+	*s = Some(Shown { screen: built.screen, layout, win: g.win_size(), sel, cur: f.cur, cards: built.cards, extra: built.extra, standalone: f.standalone(), hover, aim });
 	true
 }
 
@@ -138,8 +140,10 @@ pub(super) fn event(ui_pos: Option<(f32, f32)>, event: &WindowEvent) -> bool {
 					}
 				}
 				(MouseButton::Left, PageHit::Item(i)) if i == s.cards && s.extra => ml::request(None, CIRCLE_BIT, false),
-				(MouseButton::Left, PageHit::Hint(HintKind::Change)) => ml::request(Some(s.sel), CROSS_BIT, false),
-				(MouseButton::Left, PageHit::Hint(HintKind::Back | HintKind::Peek)) | (MouseButton::Right, _) => ml::request(None, TRIANGLE_BIT, false),
+				// [JP slot fix] JP's fixed Cross / Circle hints (modern_load_hints.rs): Cross picks, Circle = the extra row's Circle
+				(MouseButton::Left, PageHit::Hint(HintKind::Button(Symbol::Circle))) => ml::request(None, CIRCLE_BIT, false),
+				(MouseButton::Left, PageHit::Hint(HintKind::Change | HintKind::Button(Symbol::Cross))) => ml::request(Some(s.sel), CROSS_BIT, false),
+				(MouseButton::Left, PageHit::Hint(HintKind::Back | HintKind::Peek)) | (MouseButton::Right, _) if !s.standalone => ml::request(None, TRIANGLE_BIT, false),
 				_ => {}
 			}
 			true // a click on the page never reaches the game (the left button is the game's Circle)

@@ -41,6 +41,14 @@ pub fn hero(page: Page) -> [f32; 4] {
 }
 const OV_W: f32 = 512.0;
 const OV_H: f32 = 448.0;
+
+/// [b126 Q2d] rac-rs2#28 "Help page icons wrong" (seen on USA b125: each Help icon crop sat higher by 7.7 % of its row, row 7 showed
+/// the Gadgets plate): the overlay picture holds retail's draw frame, 512 x 448 on PAL but 512 x 416 on the NTSC discs (USA, JP;
+/// `movie::tv_lines`, `addrs.rs half_y` 208), while retail draws its menus at the same frame rows. Every crop's v and its shown
+/// aspect divide by the running disc's rows.
+pub fn ov_rows() -> f32 {
+	if crate::disc_usa::ntsc_line() { 416.0 } else { OV_H }
+}
 pub(crate) const CYAN: Rgba = Rgba::rgb(0x7FD3E6);
 
 pub const EQUIP: T5 = ["Equip", "\u{c9}quiper", "Ausr\u{fc}sten", "Equipar", "Equipaggia"];
@@ -84,11 +92,12 @@ pub fn contain(r: Rect, w: f32, h: f32) -> Rect {
 /// aspect (w * aspect) : (h * 512 / 448).
 pub fn hole_for(page: Page, aspect: f32) -> Rect {
 	let h = hero(page);
-	contain(VIEWPORT, h[2] * aspect, h[3] * OV_W / OV_H)
+	contain(VIEWPORT, h[2] * aspect, h[3] * OV_W / ov_rows())
 }
 
 pub fn uv_of(src: [f32; 4]) -> [f32; 4] {
-	[src[0] / OV_W, src[1] / OV_H, (src[0] + src[2]) / OV_W, (src[1] + src[3]) / OV_H]
+	let rows = ov_rows();
+	[src[0] / OV_W, src[1] / rows, (src[0] + src[2]) / OV_W, (src[1] + src[3]) / rows]
 }
 
 pub(crate) fn word(t: &T5, lang: usize) -> &'static str {
@@ -263,7 +272,7 @@ pub(crate) fn draw_button_at(out: &mut Vec<Prim>, m: &dyn TextMeasure, look: &Lo
 		fill(out, rect, 6.0, CAP_BG, Some((1.0, CAP_BORDER)));
 		text(out, rect.cx(), rect.cy(), FontRole::SemiBold, 13.0, TEXT, Align::Center, 0.0, cap);
 	} else {
-		out.push(Prim::Glyph { rect, kind: look.glyphs.glyph(Symbol::Cross), colour: symbol_colour(Symbol::Cross) });
+		out.push(Prim::Glyph { rect, kind: look.glyphs.glyph(rac_engine::ui::input::confirm_shown(Symbol::Cross)), colour: symbol_colour(rac_engine::ui::input::confirm_shown(Symbol::Cross)) });
 	}
 	text(out, x0 + lw + 10.0, button.cy(), FontRole::SemiBold, 17.0, INK_ON_ACCENT, Align::Left, button.w - 24.0 - 10.0 - lw, label);
 }

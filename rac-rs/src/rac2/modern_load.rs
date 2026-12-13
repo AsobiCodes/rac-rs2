@@ -32,6 +32,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 pub const PAGE_ID: u32 = 31;
+const STANDALONE_ID: u32 = 34;
 /// The pause's Save page (its Load page is `PAGE_ID`), the page ids of the title root and the pause Options list (their parents).
 pub const PAUSE_SAVE_ID: u32 = 30;
 pub const TITLE_ROOT_ID: u32 = 2;
@@ -129,10 +130,24 @@ pub fn mode_of(kind: u32) -> Option<Mode> {
 pub fn slot_mode(title: bool, id: u32, parent_id: Option<u32>, kind: u32) -> Option<Mode> {
 	match (title, id, parent_id) {
 		(true, PAGE_ID, Some(TITLE_ROOT_ID)) => mode_of(kind),
-		(false, PAUSE_SAVE_ID, Some(OPTIONS_ID)) => Some(Mode::Save),
+		(false, PAUSE_SAVE_ID, Some(OPTIONS_ID)) | (false, STANDALONE_ID, None) => Some(Mode::Save),
 		(false, PAGE_ID, Some(OPTIONS_ID)) => Some(Mode::Load),
 		_ => None,
 	}
+}
+
+/// PAL level 6 dispatcher 386f78 cases 5 and 11 enter a parentless slot
+/// page and set mode 5. It has New Game's handlers (39a1d0 / 39a7d0),
+/// the 2000 flag, and the same two choices, without the Exit hint. Require
+/// this exact structure. A mismatched variant must keep its own prompts.
+fn standalone_widget(r: &[u8], g: u32, page: u32) -> bool {
+	if !scr::is_ram_ptr(g) || !scr::is_ram_ptr(page) || rd(r, g + 8) != 5 || rd(r, g + 0x134) != 1 { return false }
+	let slot = rd(r, page + 0xe8);
+	let legend = rd(r, page + 0xfc);
+	if !scr::is_ram_ptr(slot) || !scr::is_ram_ptr(legend) || slot != rd(r, page + 0xf4) || rd(r, slot + 0x30) & 0x2000 == 0 { return false }
+	let hints = rd(r, legend + 0x34);
+	scr::is_ram_ptr(hints) && scr::untid(rd(r, hints)) == Some(0xbad)
+		&& scr::untid(rd(r, hints + 12)) == Some(ID_NO_SAVE) && rd(r, hints + 24) == 0
 }
 
 /// What one field shows (`see`): this page record, the last facts kept (the title's close fade), or no slot page.
@@ -346,7 +361,7 @@ pub struct Facts {
 	pub caption: String,
 	pub slots: Vec<Option<Slot>>,
 	pub empty: String,
-	/// The title's Save Game page: retail's "Continue without saving" (Circle).
+	/// The title and standalone Save Game pages both include retail's "Continue without saving" (Circle).
 	pub no_save: Option<String>,
 	/// The title root's rows (title) or the pause tabs (pause), the game's texts.
 	pub rows: Vec<String>,
@@ -360,6 +375,13 @@ pub struct Facts {
 	pub pic: bool,
 	/// Retail's fade to black over the page after a title load (`load_exit`): 0 = none, 1 = black.
 	pub fade: f32,
+}
+
+impl Facts {
+	/// Only the parentless page offers Continue outside the title.
+	pub fn standalone(&self) -> bool {
+		!self.title && self.mode == Mode::Save && self.no_save.is_some()
+	}
 }
 
 /// The pulses that take retail's cursor to a slot (no wrap) and then press one button (Cross, Circle, Triangle or none): two fields
@@ -565,7 +587,9 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Option<Facts>> {
 	if box_kind.is_some() && mode != Mode::Save {
 		return other;
 	}
-	let ready = if title { &READY_TITLE } else { &READY_GAME };
+	let standalone = rd(ram, page + 0xe4) == STANDALONE_ID;
+	if standalone && !standalone_widget(ram, gw, page) { return other }
+	let ready = if title || standalone { &READY_TITLE } else { &READY_GAME };
 	if !ready.load(Ordering::Relaxed) || !modern_open::modern() {
 		return None;
 	}
@@ -582,7 +606,10 @@ fn read(ram: &[u8], g: &mut Game) -> Option<Option<Facts>> {
 	let caption = t.get(ram, if mode == Mode::Load { ID_LOAD } else { ID_SAVE }).unwrap_or_default();
 	let slots = (0..N_SLOTS).map(|i| raw(ram, i).map(|r| slot(ram, &t, r))).collect();
 	let empty = t.get(ram, ID_EMPTY).unwrap_or_default();
-	let no_save = (title && mode == Mode::Save).then(|| t.get(ram, ID_NO_SAVE).map(plain)).flatten();
+	let no_save = ((title || standalone) && mode == Mode::Save).then(|| t.get(ram, ID_NO_SAVE).map(plain)).flatten();
+	if standalone && (no_save.as_deref().is_none_or(str::is_empty) || ask.as_ref().is_some_and(|q| q.lines.iter().all(|l| l.trim().is_empty()))) {
+		return None;
+	}
 	let ids: &[u32] = if title { &scr::TITLE_IDS } else { &scr::PAUSE_IDS };
 	let rows = ids.iter().map(|&id| t.get(ram, id).unwrap_or_default()).collect();
 	let site = if title { String::new() } else { scr::site_id(rd(ram, crate::disc_usa::va(scr::LEVEL))).and_then(|id| t.get(ram, id)).unwrap_or_default() };

@@ -1,0 +1,526 @@
+en	ja	where	max_px	note
+# R&C2's Japanese UI words (engine ui::ja, format in src/engine/ui/ja/table.rs). Filled from scratch_jp/ja/strings_rc2.tsv.
+Space Tourist	スペース ツーリスト	rac2/ach.rs:100		row text (English-only t())
+Unlock 5 planets on the Galactic Map	ガラクチック・マップで プラネットを 5コ かいじょする	rac2/ach.rs:100		row text (English-only t())
+Galaxy Hopper	ぎんが ホッパー	rac2/ach.rs:101		row text (English-only t())
+Unlock 10 planets on the Galactic Map	ガラクチック・マップで プラネットを 10コ かいじょする	rac2/ach.rs:101		row text (English-only t())
+Across the Galaxy	ぎんがを またにかけて	rac2/ach.rs:102		row text (English-only t())
+Unlock all 13 planets on the Galactic Map	ガラクチック・マップで 13コの プラネットを すべて かいじょする	rac2/ach.rs:102		row text (English-only t())
+Armed to the Teeth	ぶそう カンペキ	rac2/ach.rs:103		row text (English-only t())
+Own 10 weapons	ぶきを 10コ もつ	rac2/ach.rs:103		row text (English-only t())
+Arms Dealer	ぶき しょうにん	rac2/ach.rs:104		row text (English-only t())
+Own 16 weapons	ぶきを 16コ もつ	rac2/ach.rs:104		row text (English-only t())
+Full Arsenal	ガラメカ コンプリート	rac2/ach.rs:105		row text (English-only t())
+Own all 24 weapons	24コの ぶきを すべて もつ	rac2/ach.rs:105		row text (English-only t())
+Evolve a weapon	ぶきを 1つ しんかさせる	rac2/ach.rs:106		row text (English-only t())
+It's Evolving	しんかちゅう!	rac2/ach.rs:106		row text (English-only t())
+Evolution Fan	しんかマニア	rac2/ach.rs:107		row text (English-only t())
+Evolve 4 weapons	ぶきを 4つ しんかさせる	rac2/ach.rs:107		row text (English-only t())
+Buy an armour upgrade	アーマー アップグレードを かう	rac2/ach.rs:108		row text (English-only t())
+Suited Up	アーマー そうちゃく!	rac2/ach.rs:108		row text (English-only t())
+Armour Collector	アーマー コレクター	rac2/ach.rs:109		row text (English-only t())
+Buy 3 armour upgrades	アーマー アップグレードを 3つ かう	rac2/ach.rs:109		row text (English-only t())
+Nano Boosted	ナノ ブースト!	rac2/ach.rs:110		row text (English-only t())
+Raise your nanotech to 12	ナノテックを 12まで ふやす	rac2/ach.rs:110		row text (English-only t())
+Nanotech Veteran	ナノテック ベテラン	rac2/ach.rs:111		row text (English-only t())
+Raise your nanotech to 24	ナノテックを 24まで ふやす	rac2/ach.rs:111		row text (English-only t())
+He Went Commando	ぎんがの コマンドーっす	rac2/ach.rs:65		achievement / row text
+Obtain all the other achievements	ほかの じっせきを すべて たっせいする	rac2/ach.rs:65		achievement / row text
+Collect all 40 Platinum Bolts	40コの プラチナムボルトを すべて あつめる	rac2/ach.rs:66		row text (English-only t())
+Platinum Power	プラチナム パワー	rac2/ach.rs:66		row text (English-only t())
+Master all 30 skill points	30コの スキルポイントを すべて ゲットする	rac2/ach.rs:67		row text (English-only t())
+Super Skilled	スーパー スキル	rac2/ach.rs:67		row text (English-only t())
+Destruction Time	ぶっこわし タイム	rac2/ach.rs:68		row text (English-only t())
+Own every weapon, fully upgraded	すべての ぶきを てにいれ、 さいごまで アップグレード させる	rac2/ach.rs:68		row text (English-only t())
+Collect 2,000,000 bolts	2,000,000ボルト あつめる	rac2/ach.rs:69		row text (English-only t())
+I Got Bolts to Trade	ボルトなら あるぜ	rac2/ach.rs:69		row text (English-only t())
+Commando Again	もういちど コマンドー	rac2/ach.rs:70		row text (English-only t())
+Finish the game and start Challenge Mode	ゲームを クリアして チャレンジモードを はじめる	rac2/ach.rs:70		row text (English-only t())
+Kill all the enemies on Joba with the wrench, without dying	やられずに ジョッバの てきを レンチだけで ぜんめつ させる	rac2/ach.rs:71		row text (English-only t())
+Wrench Ninja II: Massacre	レンチ・サムライ	rac2/ach.rs:71		row text (English-only t())
+Max out your nanotech	ナノテック (たいりょく) を げんかいまで ふやす	rac2/ach.rs:72		row text (English-only t())
+Nano to the Max	ナノマックス	rac2/ach.rs:72		row text (English-only t())
+That's Impossible!	ザッツ・インポッシブル!	rac2/ach.rs:73		row text (English-only t())
+Win the Impossible challenge in the Megacorp games	メガコープゲームで インポッシブル チャレンジを クリアする	rac2/ach.rs:73		row text (English-only t())
+Buy every weapon, shield and upgrade for the ship	シップの ぶき・シールド・アップグレードを すべて かう	rac2/ach.rs:74		row text (English-only t())
+Nice Ride	ヘビーチューンド ファイター	rac2/ach.rs:74		row text (English-only t())
+Bolted Down	ボルト ためこみ	rac2/ach.rs:75		row text (English-only t())
+Collect 1,000,000 bolts	1,000,000ボルト あつめる	rac2/ach.rs:75		row text (English-only t())
+Grind the rails of Damosel without taking damage	ダモーセルの グラインド レールを ノーダメージで クリアする	rac2/ach.rs:76		row text (English-only t())
+Midtown Insanity	ノーダメグラインダー	rac2/ach.rs:76		row text (English-only t())
+Defeat Chainblade using only the wrench	チェーンブレードを レンチだけで たおす	rac2/ach.rs:77		row text (English-only t())
+Wrench Ninja: Blade to Blade	レンチ・ニンジャ	rac2/ach.rs:77		row text (English-only t())
+Now Its Time...	いまこそ・・・	rac2/ach.rs:78		row text (English-only t())
+Obtain the R.Y.N.O. II	ランチャー8ネオを てにいれる	rac2/ach.rs:78		row text (English-only t())
+Obtain the Zodiac	ゾディアックを てにいれる	rac2/ach.rs:79		row text (English-only t())
+Collect 100 crystals in the Tabora desert	タボーラの さばくで クリスタルを 100コ あつめる	rac2/ach.rs:80		row text (English-only t())
+Heal Your Chi	クリスタルマニア	rac2/ach.rs:80		row text (English-only t())
+Keep the 4 bank civilians on Damosel safe	ダモーセルの ぎんこうで 4にんを まもりぬく	rac2/ach.rs:81		row text (English-only t())
+Safety Deposit	セーフガードでペイオフ	rac2/ach.rs:81		row text (English-only t())
+Break every breakable in the Megacorp store on Oozla	ウーズラの メガコープストアを こわしつくす	rac2/ach.rs:82		row text (English-only t())
+More Vandalism?	まだ こわすの?	rac2/ach.rs:82		row text (English-only t())
+Clank Needs a New Pair of Shoes	ギャンブル・キング	rac2/ach.rs:83		row text (English-only t())
+Win 300 bolts and a skill point from the slot machines	スロットで 300ボルトと スキルポイントを あてる	rac2/ach.rs:83		row text (English-only t())
+Destroy every city building in the Dobbo boss battle	ドボーンの ボスせんで まちの たてものを すべて こわす	rac2/ach.rs:84		row text (English-only t())
+Robo Rampage	ロボ・ランページ	rac2/ach.rs:84		row text (English-only t())
+Bolt Scavenger II	ボルト ハンター 2	rac2/ach.rs:85		row text (English-only t())
+Collect 100,000 bolts	100,000ボルト あつめる	rac2/ach.rs:85		row text (English-only t())
+Beat the Barlow hoverbike race in 2:10 or less	バーロウの ホバーバイク レースで 2:10 いないに ゴールする	rac2/ach.rs:86		row text (English-only t())
+Speed Demon	スピード・デーモン	rac2/ach.rs:86		row text (English-only t())
+Prehistoric Rampage	きょうりゅうハント	rac2/ach.rs:87		row text (English-only t())
+Shoot the pterodactyls on Oozla	ウーズラで そらとぶ きょうりゅうを うちおとす	rac2/ach.rs:87		row text (English-only t())
+Be a Moon Child	ストーンマニア	rac2/ach.rs:88		row text (English-only t())
+Mine all 101 moonstones on Grelbin	グレルビンの ムーンストーンを 101コ すべて ほりだす	rac2/ach.rs:88		row text (English-only t())
+2B Hit or Not 2B Hit	アリーナのでんせつ	rac2/ach.rs:89		row text (English-only t())
+Defeat the B2 Brawler without taking damage	B2ブロウラーを ノーダメージで たおす	rac2/ach.rs:89		row text (English-only t())
+Destroy 10 robots with the cranes on Endako	エンダコーの クレーンで ロボットを 10き こわす	rac2/ach.rs:90		row text (English-only t())
+Operate Heavy Machinery	オペレーターズ マッシーン	rac2/ach.rs:90		row text (English-only t())
+Grind the power cable and the lumber yard on Boldan without damage	ボルダンの パワーケーブルと ざいもくおきばを ノーダメージで グラインドする	rac2/ach.rs:91		row text (English-only t())
+No Shocking Developments	ノーダメレーラー	rac2/ach.rs:91		row text (English-only t())
+Collect 50,000 bolts	50,000ボルト あつめる	rac2/ach.rs:92		row text (English-only t())
+More Bolts?	もっと ボルト?	rac2/ach.rs:92		row text (English-only t())
+Blow up the snowman on Siberius	シベリウスの ゆきだるまを こわす	rac2/ach.rs:93		row text (English-only t())
+You Can Break a Snow Dan	スノウダルマー	rac2/ach.rs:93		row text (English-only t())
+Bye Bye Birdies	バードハント	rac2/ach.rs:94		row text (English-only t())
+Kill 12 birds on Joba	ジョッバで トリを 12ひき たおす	rac2/ach.rs:94		row text (English-only t())
+Protect all the tourists from the squirrels on Todano	トダーノで リスから ツアーきゃくを まもりぬく	rac2/ach.rs:95		row text (English-only t())
+You're My Hero	あんぜんツアー	rac2/ach.rs:95		row text (English-only t())
+Try to Sleep	インソムニア	rac2/ach.rs:96		row text (English-only t())
+Turn 16 squirrels into sheep on Todano	トダーノで リスを 16ひき ヒツジに かえる	rac2/ach.rs:96		row text (English-only t())
+Moving Violation	うごくなキケン	rac2/ach.rs:97		row text (English-only t())
+Shoot down 14 ships over Snivelak	スニベラックで シップを 14き うちおとす	rac2/ach.rs:97		row text (English-only t())
+Museum Tour	ミュージアム ツアー	rac2/ach.rs:98		row text (English-only t())
+Visit the Insomniac Museum	インソムニアック ミュージアムを たずねる	rac2/ach.rs:98		row text (English-only t())
+Obtain the Carbonox Armor	カーボノックス アーマーを てにいれる	rac2/ach.rs:99		row text (English-only t())
+Yay Carbon	カーボン バンザイ	rac2/ach.rs:99		row text (English-only t())
+Mouse	マウス	rac2/modern2_area_map.rs:37 rac2/modern_menu.rs:28 rac2/host/screens_area.rs:32		T5
+Stick	スティック	rac2/modern_menu.rs:33		T5 [b19 X2 fix: Camera tab section title]
+Mission Completed.	ミッションを クリア!	rac2/modern2_missions.rs:56		literal in ?
+Achievements	じっせき	rac2/modern_ach.rs:16		T5
+Achievements are off for this session: Debug mode was on	こんかいの プレイでは じっせきは オフ: デバッグモードが オンでした	rac2/modern_ach.rs:18		T5
+Achievements are off for this session: this quick save has no own-play mark (older version or cheats)	こんかいの プレイでは じっせきは オフ: この クイックセーブには プレイの しるしが ありません (ふるい バージョンか ウラわざ)	rac2/modern_ach.rs:26		T5
+Achievements are off for this session: it started from a saved state	こんかいの プレイでは じっせきは オフ: セーブステートから はじまりました	rac2/modern_ach.rs:34		T5
+Locked	みたっせい	rac2/modern_ach.rs:49		T5
+Unlocked	たっせい	rac2/modern_ach.rs:50		T5
+Hidden achievement	ひみつの じっせき	rac2/modern_ach.rs:51		T5
+Keep playing to find out	プレイを つづけると わかります	rac2/modern_ach.rs:52		T5
+Bronze	ブロンズ	rac2/modern_ach.rs:54		T5
+Silver	シルバー	rac2/modern_ach.rs:55		T5
+Gold	ゴールド	rac2/modern_ach.rs:56		T5
+Platinum	プラチナム	rac2/modern_ach.rs:57		T5
+Planet {level}	プラネット {level}	rac2/modern_area.rs:309 rac2/modern_map.rs:122		template (format!)
+Map	マップ	rac2/modern_area.rs:56		literal in s
+Missions	ミッション	rac2/modern_area.rs:57 rac2/modern_planet.rs:67		literal in s
+Planet	プラネット	rac2/modern_area.rs:58 rac2/modern_planet.rs:66		literal in s
+No Map Available	マップは ありません	rac2/modern_area.rs:59		literal in s
+View Missions	ミッションをみる	rac2/modern_area.rs:60		literal in s
+Play Movie	ムービーを みる	rac2/modern_area.rs:61 rac2/modern_planet.rs:73		literal in s
+Previous Map	まえのマップ	rac2/modern_area.rs:62		literal in s
+Next Map	つぎのマップ	rac2/modern_area.rs:63		literal in s
+Track/Zoom	マップをうごかす	rac2/modern_area.rs:64		literal in s
+Exit	おわる	rac2/modern_area.rs:65 rac2/modern_planet.rs:72		literal in s
+Equip	そうび	rac2/modern_grid_page.rs:46 rac2/modern_qs_page.rs:38		T5
+Uses no ammo	だんやく ふよう	rac2/modern_grid_page.rs:47		T5
+Upgrade	アップグレード	rac2/modern_grid_upgrade.rs:27		T5
+Select	えらぶ	rac2/modern_help_page.rs:55 rac2/modern_pages.rs:20 rac2/pc_controls.rs:64		T5
+Bolts	ボルト	rac2/modern_load_page.rs:20 rac2/modern_vendor_page.rs:40		T5
+Play time	プレイじかん	rac2/modern_load_page.rs:21		T5
+Saved	セーブ	rac2/modern_load_page.rs:22		T5
+Aranos	アラノスじょうくう	rac2/modern_map.rs:60		literal in ?
+Flying Lab	くうちゅうようさい	rac2/modern_map.rs:60		literal in ?
+Megacorp Outlet	メガコープストア	rac2/modern_map.rs:61		literal in ?
+Oozla	ウーズラ	rac2/modern_map.rs:61		literal in ?
+Maktar Nebula	マクタール	rac2/modern_map.rs:62		literal in ?
+Maktar Resort	メガリゾート	rac2/modern_map.rs:62		literal in ?
+Endako	エンダコー	rac2/modern_map.rs:63		literal in ?
+Megapolis	メガポリス	rac2/modern_map.rs:63		literal in ?
+Barlow	バーロウ	rac2/modern_map.rs:64		literal in ?
+Vukovar Canyon	ブッコバーだに	rac2/modern_map.rs:64		literal in ?
+Feltzin System	フェルツォンわくせいたい	rac2/modern_map.rs:65		literal in ?
+Thug Rendezvous	セクター 12345	rac2/modern_map.rs:65		literal in ?
+Canal City	キャナルタウン	rac2/modern_map.rs:66		literal in ?
+Notak	ノータック	rac2/modern_map.rs:66		literal in ?
+Frozen Base	フローズンきち	rac2/modern_map.rs:67		literal in ?
+Siberius	シベリウス	rac2/modern_map.rs:67		literal in ?
+Mining Area	さいくつエリア	rac2/modern_map.rs:68		literal in ?
+Tabora	タボーラ	rac2/modern_map.rs:68		literal in ?
+Dobbo	ドボーン	rac2/modern_map.rs:69		literal in ?
+Testing Facility	メガテストプラント	rac2/modern_map.rs:69		literal in ?
+Deep Space Disposal	DSディスポーザー	rac2/modern_map.rs:70		literal in ?
+Hrugis Cloud	ハルギスせいうん	rac2/modern_map.rs:70		literal in ?
+Joba	ジョッバ	rac2/modern_map.rs:71		literal in ?
+Megacorp Games	メガコープゲーム	rac2/modern_map.rs:71		literal in ?
+Megacorp Armory	メガファクトリー	rac2/modern_map.rs:72		literal in ?
+Todano	トダーノ	rac2/modern_map.rs:72		literal in ?
+Boldan	ボルダン	rac2/modern_map.rs:73		literal in ?
+Silver City	シルバーシティ	rac2/modern_map.rs:73		literal in ?
+Gorn	ゴーン	rac2/modern_map.rs:74		literal in ?
+Thugs-4-Less Fleet	サッグせんかんドック	rac2/modern_map.rs:74		literal in ?
+Snivelak	スニベラック	rac2/modern_map.rs:75		literal in ?
+Thug HQ	サッグしょうかいほんぶ	rac2/modern_map.rs:75		literal in ?
+Distribution Facility	メガりゅうつうセンター	rac2/modern_map.rs:76		literal in ?
+Smolg	スモーグ	rac2/modern_map.rs:76		literal in ?
+Allgon City	オルゴンシティ	rac2/modern_map.rs:77		literal in ?
+Damosel	ダモーセル	rac2/modern_map.rs:77		literal in ?
+Grelbin	グレルビン	rac2/modern_map.rs:78		literal in ?
+Tundor Wastes	ツンドラルへいげん	rac2/modern_map.rs:78		literal in ?
+Protopet Factory	プロトペットせいぞうしょ	rac2/modern_map.rs:79		literal in ?
+Yeedil	メガコープ	rac2/modern_map.rs:79		literal in ?
+Dantopia	ダントピア	rac2/modern_map.rs:80		literal in ?
+Insomniac Museum	インソムニアック ミュージアム	rac2/modern_map.rs:80		literal in ?
+Dobbo Orbit	ドボーンきどう	rac2/modern_map.rs:81		literal in ?
+Testing Facility Moon	バトルムーン	rac2/modern_map.rs:81 rac2/modern_map.rs:82		literal in ?
+Damosel Orbit	ダモーセルきどう	rac2/modern_map.rs:82		literal in ?
+Ship Shack	チューンこうぼうX	rac2/modern_map.rs:83 rac2/modern_shack_page.rs:32		T5
+Slim Cognito's	ばしょは ヒミツ	rac2/modern_map.rs:83		literal in ?
+Wupash Nebula	ウーパスせいうん	rac2/modern_map.rs:84		literal in ?
+Jamming Array	ジャミングえいせい	rac2/modern_map.rs:85		literal in ?
+Galactic Map	ガラクチック・マップ	rac2/modern_map_page.rs:21		T5
+Choose a destination	いきさきを えらんでください	rac2/modern_map_page.rs:22		T5
+Here	ここ	rac2/modern_map_page.rs:23		T5
+Travel	いどう	rac2/modern_map_page.rs:24		T5
+Close map	マップを とじる	rac2/modern_map_page.rs:25		T5
+You are here	げんざいち	rac2/modern_map_page.rs:26		T5
+Screen	がめん	rac2/modern_menu.rs:10		T5
+Custom	カスタム	rac2/modern_menu.rs:101		T5
+Video	ビデオ	rac2/modern_menu.rs:12		T5
+Picture	えいぞう	rac2/modern_menu.rs:13		T5
+System	システム	rac2/modern_menu.rs:15		T5
+Start	スタート	rac2/modern_menu.rs:16		T5
+Renderer	レンダラー	rac2/modern_menu.rs:17 rac2/modern_rows_display.rs:104		T5
+Quality	クオリティ	rac2/modern_menu.rs:20		T5
+Resolution	かいぞうど	rac2/modern_menu.rs:21 rac2/modern_rows_display.rs:24		T5
+Lighting and shadows	ライティングと かげ	rac2/modern_menu.rs:22		T5
+World	ワールド	rac2/modern_menu.rs:23		T5
+Effects	エフェクト	rac2/modern_menu.rs:24		T5
+Camera	カメラ	rac2/modern_menu.rs:27 rac2/modern_menu.rs:50 rac2/modern_optlist_page.rs:13 ...		T5
+Aiming	ねらい	rac2/modern_menu.rs:29		T5
+Mouse axes	マウスの じく	rac2/modern_menu.rs:31		T5
+Display	ディスプレイ	rac2/modern_menu.rs:48 rac2/modern_optlist_page.rs:11 rac2/modern_rows.rs:67		T5
+Graphics	グラフィック	rac2/modern_menu.rs:49 rac2/modern_optlist_page.rs:12		T5
+Most effects need Enhanced lighting	ほとんどの エフェクトには エンハンスド ライティングが ひつようです	rac2/modern_menu.rs:78		T5
+This only shows with Lighting set to Enhanced. Lighting is {a} now.	ライティングが エンハンスドの ときだけ ひょうじされます。 いまの ライティング: {a}	rac2/modern_menu.rs:79		T5 template (format! holes)
+Switch Lighting to Enhanced	ライティングを エンハンスドに する	rac2/modern_menu.rs:80		T5
+Original game screens; these options stay on the Camera and title screen rows	オリジナルの ゲームがめん。 これらの オプションは カメラと タイトルがめんの こうもくに のこります	rac2/modern_menu.rs:83		T5
+Original pause, title and shop screens; these options stay on the Camera row	オリジナルの ポーズ・タイトル・ショップがめん。 これらの オプションは カメラの こうもくに のこります	rac2/modern_menu.rs:83		T5
+Paused - Options	ポーズ - オプション	rac2/modern_menu.rs:86		T5
+Options	オプション	rac2/modern_menu.rs:87		T5
+Saved automatically	じどうで セーブされます	rac2/modern_menu.rs:88		T5
+Now	いま	rac2/modern_menu.rs:89		T5
+Default	デフォルト	rac2/modern_menu.rs:90		T5
+Speed impact	スピードへの えいきょう	rac2/modern_menu.rs:91		T5
+High	ハイ	rac2/modern_menu.rs:92 rac2/modern_rows.rs:38		T5
+Low	ロー	rac2/modern_menu.rs:92 rac2/modern_rows.rs:36		T5
+Medium	ミドル	rac2/modern_menu.rs:92 rac2/modern_rows.rs:37		T5
+Look at the game behind	うしろの ゲームがめんを みる	rac2/modern_menu.rs:93		T5
+View game	ゲームを みる	rac2/modern_menu.rs:94		T5
+Back to the menu	メニューに もどる	rac2/modern_menu.rs:95		T5
+Change	へんこう	rac2/modern_menu.rs:96		T5
+Back	もどる	rac2/modern_menu.rs:97 rac2/modern_pages.rs:21		T5
+Reset to default	デフォルトに もどす	rac2/modern_menu.rs:98		T5
+Switch tab	タブ きりかえ	rac2/modern_menu.rs:99		T5
+Modern 1.0	モダン 1.0	rac2/modern_open.rs:293		literal in set
+Paused	ポーズちゅう	rac2/modern_pages.rs:18		T5
+Current site	げんざいち	rac2/modern_pages.rs:19		T5
+Quit to Desktop	デスクトップに もどる	rac2/modern_pages.rs:22		T5
+Quit to the desktop? Unsaved progress is lost.	デスクトップに もどりますか? セーブしていない しんこうは きえます。	rac2/modern_pages.rs:24		T5
+Yes	はい	rac2/modern_pages.rs:31		T5
+No	いいえ	rac2/modern_pages.rs:32		T5
+Platinum Bolts	プラチナムボルト	rac2/modern_planet.rs:68		literal in s
+Found	みつけた	rac2/modern_planet.rs:69		literal in s
+Used	つかった	rac2/modern_planet.rs:70		literal in s
+Remain	のこり	rac2/modern_planet.rs:71		literal in s
+Blast Off	しゅっぱつ	rac2/modern_planet.rs:74		literal in s
+Classic is the original PS2 lighting. Enhanced is the new PC lighting. The effects below need it.	クラシックは もとの PS2の ライティング。 エンハンスドは あたらしい PCの ライティング。 したの エフェクトには エンハンスドが ひつようです。	rac2/modern_rows.rs:101		T5
+Smooth texture detail	テクスチャの スムージング	rac2/modern_rows.rs:115		T5
+Smooths the blocky look of close-up textures. Off keeps the original sharp texture pixels.	ちかくの テクスチャの ガタガタを なめらかに します。 オフは もとの くっきりした ドットの まま。	rac2/modern_rows.rs:117		T5
+Ambient occlusion	アンビエント オクルージョン	rac2/modern_rows.rs:134		T5
+Soft shadows in corners, creases and under objects.	すみや すきま、 ものの したに やわらかい かげを つけます。	rac2/modern_rows.rs:136		T5
+Dynamic shadows	ダイナミック シャドウ	rac2/modern_rows.rs:150		T5
+Real-time shadows cast by the level and the characters.	ステージや キャラクターが おとす リアルタイムの かげ。	rac2/modern_rows.rs:152		T5
+Global illumination	グローバル イルミネーション	rac2/modern_rows.rs:166		T5
+Light bounces off walls and floors; fire and weapon shots light up what is nearby.	ひかりが かべや ゆかで はねかえり、 ほのおや ぶきの たまが まわりを てらします。	rac2/modern_rows.rs:168		T5
+Water	みず	rac2/modern_rows.rs:183		T5
+Classic is the original water. Low to High use the improved water with reflections.	クラシックは もとの みず。 ロー から ハイは はんしゃの ある あたらしい みずです。	rac2/modern_rows.rs:185		T5
+Volumetric fog	ボリューム フォグ	rac2/modern_rows.rs:200		T5
+Classic is the original fog. Low to High give the fog depth, so light shines through it.	クラシックは もとの きり。 ロー から ハイは きりに おくゆきが でて、 ひかりが さしこみます。	rac2/modern_rows.rs:202		T5
+Particles	パーティクル	rac2/modern_rows.rs:218		T5
+Classic keeps the original sparks and explosions. Low to High use the improved effects.	クラシックは もとの ひばなと ばくはつ。 ロー から ハイは あたらしい エフェクトです。	rac2/modern_rows.rs:220		T5
+Vegetation	しょくぶつ	rac2/modern_rows.rs:235		T5
+Extra grass and plants on the planets. Off is the original.	わくせいに くさや しょくぶつを ふやします。 オフは もとの まま。	rac2/modern_rows.rs:237		T5
+Fur	ファー	rac2/modern_rows.rs:252		T5
+Fur shading for Ratchet. Off is the original look.	ラチェットの けなみを えがきます。 オフは もとの みため。	rac2/modern_rows.rs:254		T5
+Fur style	ファーの スタイル	rac2/modern_rows.rs:268		T5
+Two looks for the fur: Soft or Fluffy.	ファーの みためは 2しゅるい: ソフト か フワフワ。	rac2/modern_rows.rs:270		T5
+Sun rays	ひかりの すじ	rac2/modern_rows.rs:285		T5
+Shafts of light around the sun and bright skies.	たいようと あかるい そらの まわりの ひかりの すじ。	rac2/modern_rows.rs:287		T5
+Draw distance	びょうが きょり	rac2/modern_rows.rs:304		T5
+How far into the distance the level is drawn.	ステージを どこまで とおくまで えがくか。	rac2/modern_rows.rs:306		T5
+Culling	カリング	rac2/modern_rows.rs:322		T5
+Skips drawing what the camera cannot see. On is faster and looks the same.	カメラに うつらない ものを えがきません。 オンは はやく、 みためは おなじです。	rac2/modern_rows.rs:324		T5
+Off	オフ	rac2/modern_rows.rs:33		T5
+On	オン	rac2/modern_rows.rs:34		T5
+Volumetric clouds	ボリューム クラウド	rac2/modern_rows.rs:340		T5
+Classic is the original sky. Low to High add 3D clouds.	クラシックは もとの そら。 ロー から ハイは 3Dの くもを くわえます。	rac2/modern_rows.rs:342		T5
+Classic	クラシック	rac2/modern_rows.rs:35 rac2/modern_rows.rs:73		T5
+Aspect ratio	アスペクトひ	rac2/modern_rows.rs:361		T5
+Auto fills the window. Another shape draws the game in the largest box of that shape, with black bars around it (ReShade is off while they show). 4:3 is the shape of the original PS2 picture.	オートは ウィンドウ いっぱいに ひょうじ。 ほかの かたちでは その かたちの いちばん おおきい わくに えがき、 まわりは くろい おびに なります (その あいだ ReShadeは オフ)。 4:3は もとの PS2の がめんの かたちです。	rac2/modern_rows.rs:363		T5
+Render scale	レンダー スケール	rac2/modern_rows.rs:377		T5
+Draws the picture at this size of the window, then fits it to the window. Below 100% runs faster, above 100% looks sharper.	ウィンドウに たいして この おおきさで えがき、 ウィンドウに あわせます。 100%より したは はやく、 うえは くっきり します。	rac2/modern_rows.rs:379		T5
+FPS limit	FPS せいげん	rac2/modern_rows.rs:393		T5
+The most frames a second the game draws. Display matches your monitor, Off removes the limit.	1びょうに えがく さいだいの コマすう。 ディスプレイは モニターに あわせ、 オフは せいげん なし。	rac2/modern_rows.rs:395		T5
+Frame smoothing	フレーム スムージング	rac2/modern_rows.rs:409		T5
+Draws in-between frames so motion looks smooth on fast monitors. The game itself still runs at its original speed.	あいだの コマを えがいて、 はやい モニターで うごきを なめらかに します。 ゲームじたいは もとの スピードの まま。	rac2/modern_rows.rs:411		T5
+Sharp draws the HUD at your screen resolution. Original keeps the PS2 look.	シャープは HUDを がめんの かいぞうどで えがきます。 オリジナルは PS2の みため。	rac2/modern_rows.rs:430		T5
+Menu style	メニューの スタイル	rac2/modern_rows.rs:451		T5
+Modern redraws the game's menus. Original brings back the game's own screens and keeps this page for the PC options. Classic also keeps the title's PS2 screen page.	モダンは ゲームの メニューを えがきなおします。 オリジナルは ゲームじたいの がめんに もどし、 この ページは PCの オプションよう に のこします。 クラシックは タイトルの PS2 がめんの ページも のこします。	rac2/modern_rows.rs:453		T5
+Classic is the original camera and controls. Static is the mouse camera. Smooth is the mouse camera with a gentle follow.	クラシックは もとの カメラと そうさ。 スタティックは マウス カメラ。 スムーズは やさしく ついてくる マウス カメラ。	rac2/modern_rows.rs:476		T5
+Switching to or from Classic takes effect the next time the game starts.	クラシックとの きりかえは、 つぎに ゲームを はじめたときに はんえい されます。	rac2/modern_rows.rs:488		T5
+Camera speed	カメラの はやさ	rac2/modern_rows.rs:498		T5
+How fast the stick turns the camera. 50 is the standard speed.	スティックで カメラが まわる はやさ。 50が ひょうじゅん。	rac2/modern_rows.rs:500		T5
+Mouse speed	マウスの はやさ	rac2/modern_rows.rs:517		T5
+How fast the mouse turns the camera. Separate from the stick speed.	マウスで カメラが まわる はやさ。 スティックとは べつです。	rac2/modern_rows.rs:519		T5
+Enhanced	エンハンスド	rac2/modern_rows.rs:66		T5
+Original	オリジナル	rac2/modern_rows.rs:69 rac2/modern_rows.rs:77		T5
+Sharp	シャープ	rac2/modern_rows.rs:69		T5
+Auto	オート	rac2/modern_rows.rs:71		row text (English-only t())
+Smooth	スムーズ	rac2/modern_rows.rs:73		T5
+Static	スタティック	rac2/modern_rows.rs:73		T5
+Fluffy	フワフワ	rac2/modern_rows.rs:74		T5
+Soft	ソフト	rac2/modern_rows.rs:74		T5
+Lush	たっぷり	rac2/modern_rows.rs:75		T5
+Moderate	ほどほど	rac2/modern_rows.rs:75		T5
+Modern 2.0	モダン 2.0	rac2/modern_rows.rs:77		T5
+Preset	プリセット	rac2/modern_rows.rs:83		T5
+Low, Medium and High set the graphics rows in one go. Change any row yourself and the preset shows Custom.	ロー・ミドル・ハイで グラフィックの こうもくを まとめて せっていします。 どれかを じぶんで かえると カスタムに なります。	rac2/modern_rows.rs:85		T5
+Lighting	ライティング	rac2/modern_rows.rs:99		T5
+Works with Camera Static or Smooth and Strafe aiming Raised or Shoulder	カメラが スタティックか スムーズ、 スライド エイムが たかめか ショルダーの とき つかえます	rac2/modern_rows_aim.rs:15		T5
+Reticle aiming	レティクル エイム	rac2/modern_rows_aim.rs:28		T5
+While you strafe, a circle shows the screen centre and the Lancer and Pulse Rifle shoot through it. Off keeps the original aim.	スライドいどう ちゅう、 がめんの まんなかに わが でて、 ランスと パルスライフルは そこを ねらって うちます。 オフは もとの ねらい。	rac2/modern_rows_aim.rs:30		T5
+Snow & sand	ゆきと すな	rac2/modern_rows_crater.rs:11 rac2/modern_rows_snow.rs:11		T5
+Craters	クレーター	rac2/modern_rows_crater.rs:16		T5
+A crater an explosion digs in sand or dirt is real ground: you and the enemies step down into it. Off keeps craters a picture only. Needs Snow & sand on.	ばくはつで すなや つちに できた クレーターは ほんものの じめん: ラチェットも てきも その なかに おりられます。 オフは クレーターを みためだけに します。 「ゆきと すな」が オンの とき つかえます。	rac2/modern_rows_crater.rs:18		T5
+Detail	ディテール	rac2/modern_rows_detail.rs:12		T5
+Detail + Bump	ディテール+バンプ	rac2/modern_rows_detail.rs:13		T5
+Surface detail	ひょうめんの ディテール	rac2/modern_rows_detail.rs:19		T5
+Weapon effects	ぶきの エフェクト	rac2/modern_rows_wfx.rs:16		T5
+New looks for weapon shots, flames and impacts. Original is the game's own look.	ぶきの ショット・ほのお・ヒットに あたらしい みため。 オリジナルは ゲームほんらいの みため。	rac2/modern_rows_wfx.rs:18		T5
+Fine grain and relief on walls and floors. Off is the original look.	かべや ゆかに こまかい きめと おうとつを つけます。 オフは もとの みため。	rac2/modern_rows_detail.rs:21		T5
+The graphics system the game draws with. Vulkan is the default. Try DirectX 12 if the game does not start or stutters.	ゲームが えがく ための グラフィック システム。 ひょうじゅんは Vulkan。 ゲームが はじまらない ときや カクつく ときは DirectX 12を ためしてください。	rac2/modern_rows_display.rs:106		T5
+Needs the Upscaler of its maker. Upscaler is {a} now.	おなじ メーカーの アップスケーラーが ひつようです。 いまの アップスケーラー: {a}	rac2/modern_rows_display.rs:133		T5 template (format! holes)
+Switch the Upscaler to {a}	アップスケーラーを {a}に する	rac2/modern_rows_display.rs:141		T5 template (format! holes)
+Adds generated frames for smoother motion; a little more input lag. Follows the Upscaler (DLSS or FSR). Paused with black bars (Aspect ratio) or a non-Desktop fullscreen Resolution.	つくった コマを くわえて うごきを なめらかに します。 にゅうりょくは すこし おくれます。 アップスケーラー (DLSS か FSR) に したがいます。 くろい おび (アスペクトひ) や デスクトップ いがいの フルスクリーン かいぞうどでは とまります。	rac2/modern_rows_display.rs:151		T5
+Desktop	デスクトップ	rac2/modern_rows_display.rs:16		T5
+Frame Generation	フレーム せいせい	rac2/modern_rows_display.rs:171		T5
+Desktop: in a window, the window keeps the size you give it; in fullscreen, the screen's own size. In a window, another size sets the window to it (a size bigger than the screen's free area acts as Desktop). In fullscreen the game is drawn at that size and scaled to the screen; Frame Generation pauses then.	デスクトップ: ウィンドウでは じぶんで きめた おおきさの まま。 フルスクリーンでは がめんの おおきさ。 ウィンドウで ほかの おおきさを えらぶと ウィンドウが その おおきさに なります (がめんの あいている ばしょより おおきいと デスクトップと おなじ)。 フルスクリーンでは その おおきさで えがいて がめんに あわせます。 そのとき フレーム せいせいは とまります。	rac2/modern_rows_display.rs:26		T5
+Brightness	あかるさ	rac2/modern_rows_display.rs:42		T5
+Lifts or darkens the shadows and mid-tones of the game picture. Black and white stay as they are; the HUD and menus are not changed. 50 is the original picture.	ゲームがめんの かげと ちゅうかんの いろを あかるく または くらく します。 くろと しろは そのまま。 HUDと メニューは かわりません。 50が もとの がめん。	rac2/modern_rows_display.rs:44		T5
+Contrast	コントラスト	rac2/modern_rows_display.rs:58		T5
+Spreads the game picture's tones apart (above 50) or brings them closer to grey (below 50). The HUD and menus are not changed. 50 is the original picture.	ゲームがめんの いろの さを ひろげ (50より うえ)、 または グレーに ちかづけます (50より した)。 HUDと メニューは かわりません。 50が もとの がめん。	rac2/modern_rows_display.rs:60		T5
+Display mode	ひょうじ モード	rac2/modern_rows_display.rs:78		T5
+Fullscreen	フルスクリーン	rac2/modern_rows_display.rs:8		T5
+Windowed	ウィンドウ	rac2/modern_rows_display.rs:8		T5
+Play in a window or on the whole screen.	ウィンドウか がめん いっぱいで プレイします。	rac2/modern_rows_display.rs:80		T5
+Fire	ファイア	rac2/modern_rows_fire.rs:11 rac2/pc_controls.rs:55		T5
+Realistic flames for weapons, effects and burning buildings. Off is the original fire.	ぶきや エフェクト、 もえる たてものに リアルな ほのお。 オフは もとの ほのお。	rac2/modern_rows_fire.rs:13		T5
+Smoke	けむり	rac2/modern_rows_fire.rs:29		T5
+Volumetric smoke from fires and explosions. Off is the original smoke.	ほのおや ばくはつから りったいの けむり。 オフは もとの けむり。	rac2/modern_rows_fire.rs:31		T5
+Uses this texture pack from the next planet on (when Texture packs is On).	つぎの わくせいから この テクスチャパックを つかいます (テクスチャパックが オンの とき)。	rac2/modern_rows_game.rs:104		T5
+No texture pack in the mods folder	modsフォルダに テクスチャパックが ありません	rac2/modern_rows_game.rs:113		T5
+Not available: omniloader.dll is missing	つかえません: omniloader.dll が ありません	rac2/modern_rows_game.rs:122		T5
+Needs a newer omniloader.dll: update it in the launcher	あたらしい omniloader.dll が ひつようです: ランチャーで こうしんしてください	rac2/modern_rows_game.rs:132		T5
+Not ready in this build: the whole flight plays, whatever this says.	この ビルドでは まだ つかえません: せっていに かかわらず ひこうは すべて ながれます。	rac2/modern_rows_game.rs:25		T5
+Fast travel	ファスト トラベル	rac2/modern_rows_game.rs:37		T5
+Cuts the wait at the end of the ship's flight between planets (about 3 to 4 seconds) once the next planet has loaded. Off plays the whole flight.	つぎの わくせいの ロードが おわったら、 わくせいかんの ひこうの さいごの まち (やく 3〜4びょう) を カットします。 オフは ひこうを すべて みせます。	rac2/modern_rows_game.rs:39		T5
+Gameplay	ゲームプレイ	rac2/modern_rows_game.rs:51		T5
+Game	ゲーム	rac2/modern_rows_game.rs:52		T5
+Mods	MOD	rac2/modern_rows_game.rs:53 rac2/modern_rows_game.rs:54		T5
+Load mods	MODを よみこむ	rac2/modern_rows_game.rs:55		T5
+Applies at the next start	つぎの きどうから はんえい	rac2/modern_rows_game.rs:56		T5
+Turns every script mod on or off. The mods below choose which ones run.	すべての スクリプトMODを オン/オフ します。 したの こうもくで うごかす MODを えらびます。	rac2/modern_rows_game.rs:58		T5
+The mod loader (omniloader.dll) was not found next to the game, so script mods cannot run. Install it with the launcher.	MODローダー (omniloader.dll) が ゲームの となりに ないため、 スクリプトMODは うごきません。 ランチャーで インストールしてください。	rac2/modern_rows_game.rs:65		T5
+Runs this script mod from the next start on (when Load mods is On).	つぎの きどうから この スクリプトMODを うごかします (「MODを よみこむ」が オンの とき)。	rac2/modern_rows_game.rs:72		T5
+Texture packs	テクスチャパック	rac2/modern_rows_game.rs:94		T5
+Applies at the next planet	つぎの わくせいで はんえい	rac2/modern_rows_game.rs:95		T5
+Uses the texture packs switched on below, including packs made for PCSX2. Changes show at the next planet.	したで オンに した テクスチャパックを つかいます (PCSX2ようの パックも つかえます)。 へんこうは つぎの わくせいで はんえい されます。	rac2/modern_rows_game.rs:97		T5
+Skips the logos when the game starts.	ゲーム きどうじの ロゴを スキップします。	rac2/modern_rows_hud.rs:100		T5
+HUD position	HUDの いち	rac2/modern_rows_hud.rs:14		T5
+4:3 keeps the HUD where the game has it. Corners moves the top boxes (nanotech, bolts and ammo) to the screen corners on wide screens.	4:3は HUDを もとの いちに。 コーナーは ワイドがめんで うえの ボックス (ナノテック・ボルト・だんやく) を がめんの すみに うごかします。	rac2/modern_rows_hud.rs:16		T5
+Square	スクエア	rac2/modern_rows_hud.rs:29		T5
+Works with HUD Sharp on a 16:9 picture	HUDが シャープで 16:9の がめんの とき つかえます	rac2/modern_rows_hud.rs:33		T5
+HUD shape	HUDの かたち	rac2/modern_rows_hud.rs:46		T5
+Square draws the top HUD boxes in their real shape on a wide picture. PS2 keeps them stretched, as a PS2 on a 16:9 TV shows them.	スクエアは ワイドがめんで うえの HUDボックスを ほんらいの かたちで えがきます。 PS2は 16:9の テレビの PS2と おなじく よこに のびた まま。	rac2/modern_rows_hud.rs:48		T5
+HUD scale	HUDの おおきさ	rac2/modern_rows_hud.rs:64		T5
+Size of the top HUD boxes. 100% is the original size.	うえの HUDボックスの おおきさ。 100%が もとの おおきさ。	rac2/modern_rows_hud.rs:66		T5
+Corners	コーナー	rac2/modern_rows_hud.rs:8		T5
+Button glyphs	ボタンの ひょうじ	rac2/modern_rows_hud.rs:81		T5
+The button pictures shown in prompts and menus. Letters shows A B X Y, the Switch set swaps the letters like a Switch pad.	メッセージや メニューに でる ボタンの え。 もじは A B X Y、 Switchは Switchの パッドの ように もじを いれかえます。	rac2/modern_rows_hud.rs:83		T5
+Letters	もじ	rac2/modern_rows_hud.rs:9		T5
+Letters (Switch)	もじ (Switch)	rac2/modern_rows_hud.rs:9		T5
+Skip intro	オープニングを スキップ	rac2/modern_rows_hud.rs:98		T5
+Start skips cutscenes	STARTで ムービーを スキップ	rac2/modern_rows_input.rs:113		T5
+Pressing Start during a cutscene skips it. Off plays every cutscene to the end.	ムービーちゅうに STARTを おすと スキップします。 オフは すべての ムービーを さいごまで ながします。	rac2/modern_rows_input.rs:115		T5
+Raised	たかめ	rac2/modern_rows_input.rs:131		T5
+Shoulder	ショルダー	rac2/modern_rows_input.rs:131		T5
+Strafe aiming	スライド エイム	rac2/modern_rows_input.rs:135		T5
+Hold the right mouse button to strafe. Raised lifts the camera while you strafe, Shoulder aims over the shoulder, Off keeps the camera as it is, like Ratchet & Clank 2.	マウスの みぎボタンを おしつづけると スライドいどう。 たかめは スライドちゅうに カメラを あげ、 ショルダーは かたごしに ねらい、 オフは カメラを そのままに します (ラチェット&クランク2と おなじ)。	rac2/modern_rows_input.rs:137		T5
+Normal	ふつう	rac2/modern_rows_input.rs:15 rac2/modern_rows_input.rs:18 rac2/modern_rows_input.rs:201		T5
+Reversed	ぎゃく	rac2/modern_rows_input.rs:15 rac2/modern_rows_input.rs:201		T5
+Like camera	カメラと おなじ	rac2/modern_rows_input.rs:17		T5
+Inverted	はんてん	rac2/modern_rows_input.rs:19		T5
+Left / Right	ひだり / みぎ	rac2/modern_rows_input.rs:26 rac2/modern_rows_input.rs:201		T5
+Turns the camera sideways with the right stick. Reversed swaps the direction.	みぎスティックで カメラを よこに まわします。 ぎゃくは むきを いれかえます。	rac2/modern_rows_input.rs:28		T5
+Up / Down	うえ / した	rac2/modern_rows_input.rs:42 rac2/modern_rows_input.rs:201		T5
+Tilts the camera up and down with the right stick. Reversed swaps the direction.	みぎスティックで カメラを うえしたに かたむけます。 ぎゃくは むきを いれかえます。	rac2/modern_rows_input.rs:44		T5
+Mouse up/down	マウス うえ/した	rac2/modern_rows_input.rs:62		T5
+Which way the mouse tilts the camera. Like camera follows the Up / Down option; Normal and Inverted set it for the mouse alone.	マウスで カメラを かたむける むき。 「カメラと おなじ」は 「うえ / した」に したがい、 ふつうと はんてんは マウスだけの せっていです。	rac2/modern_rows_input.rs:64		T5
+Mouse left/right	マウス ひだり/みぎ	rac2/modern_rows_input.rs:78		T5
+Which way the mouse turns the camera sideways. Like camera follows the Left / Right option; Normal and Inverted set it for the mouse alone.	マウスで カメラを よこに まわす むき。 「カメラと おなじ」は 「ひだり / みぎ」に したがい、 ふつうと はんてんは マウスだけの せっていです。	rac2/modern_rows_input.rs:80		T5
+Quick Select mouse	クイックチェンジ マウス	rac2/modern_rows_input.rs:94		T5
+Opens the Quick Select ring with the mouse and picks a weapon by moving the mouse.	マウスで クイックチェンジを ひらき、 マウスを うごかして ぶきを えらびます。	rac2/modern_rows_input.rs:96		T5
+Metal	メタル	rac2/modern_rows_metal.rs:17		T5
+Shiny metal: reflections of the sky and the scene, and sharp highlights. Low to High = sharper floor reflections, slower.	ひかる メタル: そらや けしきの はんしゃと するどい ハイライト。 ロー から ハイは ゆかの はんしゃが くっきりし、 おもく なります。	rac2/modern_rows_metal.rs:19		T5
+Metal reflections	メタルの はんしゃ	rac2/modern_rows_metal.rs:34		T5
+How strongly metal mirrors the sky and the scene. 100% = the full shiny look; lower = more matte; 0% = no reflections. Highlights from lights stay.	メタルが そらや けしきを うつす つよさ。 100%は ピカピカ、 さげると つやけし、 0%は はんしゃ なし。 ライトの ハイライトは のこります。	rac2/modern_rows_metal.rs:36		T5
+Applies while Metal is not Off. Metal is {a} now.	メタルが オフ いがいの とき はたらきます。 いまの メタル: {a}	rac2/modern_rows_metal.rs:61		T5 template (format! holes)
+Switch Metal On	メタルを オンに する	rac2/modern_rows_metal.rs:67		T5
+Knee-deep snow and sand that take footprints and kick up powder. Fire melts snow, rockets leave craters in sand. Off is the original ground.	ひざまでの ゆきと すなに あしあとが つき、 こなが まいあがります。 ほのおは ゆきを とかし、 ロケットは すなに クレーターを のこします。 オフは もとの じめん。	rac2/modern_rows_snow.rs:13		T5
+Native AA (100%)	ネイティブAA (100%)	rac2/modern_rows_upscale.rs:15		T5
+Quality (67%)	クオリティ (67%)	rac2/modern_rows_upscale.rs:16		T5
+Balanced (59%)	バランス (59%)	rac2/modern_rows_upscale.rs:17		T5
+Performance (50%)	パフォーマンス (50%)	rac2/modern_rows_upscale.rs:18		T5
+Ultra performance (33%)	ウルトラ パフォーマンス (33%)	rac2/modern_rows_upscale.rs:19		T5
+Upscaler	アップスケーラー	rac2/modern_rows_upscale.rs:26		T5
+Draws the game smaller, then scales it up to the window: faster and nearly as sharp. With Off, Render scale applies. Upscaling by AMD FidelityFX Super Resolution (FSR) and NVIDIA DLSS.	ゲームを ちいさく えがいてから ウィンドウに ひきのばします: はやくて ほぼ くっきり。 オフでは レンダー スケールが はたらきます。 AMD FidelityFX Super Resolution (FSR) と NVIDIA DLSSに よる アップスケール。	rac2/modern_rows_upscale.rs:29		T5
+Upscale quality	アップスケール クオリティ	rac2/modern_rows_upscale.rs:43		T5
+The size the game is drawn at before the upscaler, in percent of the window. Lower is faster and softer.	アップスケーラーの まえに えがく おおきさ (ウィンドウの %)。 ひくいほど はやく、 ぼやけます。	rac2/modern_rows_upscale.rs:45		T5
+Applies while an upscaler runs. Upscaler is {a} now.	アップスケーラーが うごいている とき はたらきます。 いまの アップスケーラー: {a}	rac2/modern_rows_upscale.rs:67		T5 template (format! holes)
+Switch the Upscaler on	アップスケーラーを オンに する	rac2/modern_rows_upscale.rs:73		T5
+Subtitles	じまく	rac2/modern_rows_video.rs:49		T5
+Shows the dialogue of the story movies as text: the game's own subtitles (the PAL menus hide them; on USA the Options list's Subtitles row).	ストーリー ムービーの セリフを もじで ひょうじします: ゲームじたいの じまく (PALの メニューでは かくれています。 USAでは オプションの じまくの こうもく)。	rac2/modern_rows_video.rs:51		T5
+Ship upgrades	ふねの アップグレード	rac2/modern_shack_page.rs:33		T5
+New	NEW	rac2/modern_shack_page.rs:34 rac2/modern_vendor_page.rs:35		T5
+Swap	いれかえ	rac2/modern_shack_page.rs:35		T5
+Need Raritanium	ラリタニウムが ひつよう	rac2/modern_shack_page.rs:36		T5
+Raritanium	ラリタニウム	rac2/modern_shack_page.rs:37		T5
+Price	ねだん	rac2/modern_shack_page.rs:38 rac2/modern_vendor_page.rs:43		T5
+Buy	かう	rac2/modern_shack_page.rs:39 rac2/modern_vendor_page.rs:53		T5
+Cancel	やめる	rac2/modern_shack_page.rs:40 rac2/modern_vendor_page.rs:54		T5
+Leave	でる	rac2/modern_shack_page.rs:41 rac2/modern_vendor_page.rs:55		T5
+Not enough Raritanium	ラリタニウムが たりない!	rac2/modern_shack_page.rs:42		T5
+Buy {a}?	{a}を かう?	rac2/modern_shack_page.rs:43 rac2/modern_vendor_page.rs:49		T5 template (format! holes)
+Total	ごうけい	rac2/modern_shack_page.rs:44 rac2/modern_vendor_page.rs:52		T5
+Ship part	パーツ	rac2/modern_shack_page.rs:45		T5
+Wings (swaps your current pair)	ウィング (いまの ウィングと こうかん)	rac2/modern_shack_page.rs:46		T5
+Electro Mine Launcher	マイン ランチャー	rac2/modern_shack_page.rs:59		literal in ?
+Fast-Lock Missiles	スピードロック・ミサイル ランチャー	rac2/modern_shack_page.rs:59		literal in ?
+Fusion Laser Cannons	フュージョン・レーザー	rac2/modern_shack_page.rs:59		literal in ?
+Mega Mine Launcher	メガ・マイン ランチャー	rac2/modern_shack_page.rs:59		literal in ?
+Standard Missiles	ミサイル ランチャー	rac2/modern_shack_page.rs:59		literal in ?
+Triple Boost	トリプルターボ・エンジン	rac2/modern_shack_page.rs:59		literal in ?
+Advanced Shielding	アドバンスト・シールド システム	rac2/modern_shack_page.rs:60		literal in ?
+Hyperspace Warp System	ハイパースペース・ワープシステム	rac2/modern_shack_page.rs:60		literal in ?
+Multi-Torpedo Launcher	マルチ・トーピドー ランチャー	rac2/modern_shack_page.rs:60		literal in ?
+Nuclear Detonation Device	ニューク ランチャー	rac2/modern_shack_page.rs:60		literal in ?
+Torpedo Launcher	トーピドー ランチャー	rac2/modern_shack_page.rs:60		literal in ?
+Ultra-Charge Shielding	ウルトラチャージ・シールド システム	rac2/modern_shack_page.rs:60		literal in ?
+Heavy Ordnance Wings	HO・ウィング	rac2/modern_shack_page.rs:62		literal in ?
+Hi-Lift Wings	ハイリフト・ウィング	rac2/modern_shack_page.rs:62		literal in ?
+Standard Wings	スタンダード・ウィング	rac2/modern_shack_page.rs:62		literal in ?
+Gadgetron Vendor	ガラクトロン ショップ	rac2/modern_vendor_page.rs:33		T5
+Weapons and ammo	ぶきと だんやく	rac2/modern_vendor_page.rs:34		T5
+Owned	もっている	rac2/modern_vendor_page.rs:36		T5
+Full	マンタン	rac2/modern_vendor_page.rs:37		T5
+Need bolts	ボルトが ひつよう	rac2/modern_vendor_page.rs:38		T5
+Ammo	だんやく	rac2/modern_vendor_page.rs:39		T5
+Bolt	ボルト	rac2/modern_vendor_page.rs:41		T5
+Fill up {a} ammo	{a}の だんやくを マンタンに	rac2/modern_vendor_page.rs:44		T5 template (format! holes)
+Ammo is full	だんやくは マンタン	rac2/modern_vendor_page.rs:45		T5
+Buy ammo	だんやくを かう	rac2/modern_vendor_page.rs:46		T5
+Buy weapon	ぶきを かう	rac2/modern_vendor_page.rs:47		T5
+Not enough bolts	ボルトが たりない!	rac2/modern_vendor_page.rs:48		T5
+Buy {a} ammo	{a}の だんやくを かう	rac2/modern_vendor_page.rs:50		T5 template (format! holes)
+How many	いくつ	rac2/modern_vendor_page.rs:51		T5
+Buy all ammo	だんやくを ぜんぶ かう	rac2/modern_vendor_page.rs:56		T5
+Refills: {a}	ほじゅう：{a}	rac2/modern_vendor_page.rs:57		T5 template (format! holes)
+each	ずつ	rac2/modern_vendor_page.rs:43		T5 [b21 V: words composed in the pack]
++{num_a} more	ほか {num_a}こ	rac2/modern_vendor_page.rs:59		T5 template (format! holes) [b21 V]
+Keyboard + mouse	キーボード+マウス	rac2/pad_binds.rs:26		T5
+Controller	コントローラ	rac2/pad_binds.rs:27 rac2/pc_stickdz.rs:22		T5
+Which device the rows below show and change. The controller keeps the PS2 layout unless you change it; menus always use the standard layout.	したの こうもくで みる・かえる デバイス。 コントローラは かえないかぎり PS2の はいちの まま。 メニューは いつも ひょうじゅんの はいちです。	rac2/pad_binds.rs:30		T5
+Show	ひょうじ	rac2/pad_binds.rs:36		T5
+View	みる	rac2/pad_binds.rs:37		T5
+Reset controller	コントローラを リセット	rac2/pad_binds.rs:39		T5
+Puts every controller button back to the PS2 layout.	コントローラの ボタンを すべて PS2の はいちに もどします。	rac2/pad_binds.rs:41		T5
+Press a button	ボタンを おしてください	rac2/pad_binds.rs:49		T5
+Keyboard only	キーボード のみ	rac2/pad_binds.rs:50		T5
+Pause must keep one button	ポーズには ボタンが 1つ ひつようです	rac2/pad_binds.rs:52		T5
+Controls	そうさ	rac2/pc_controls.rs:107		T5
+Actions	アクション	rac2/pc_controls.rs:108		T5
+D-pad	ほうこうキー	rac2/pc_controls.rs:109		T5
+Movement	いどう	rac2/pc_controls.rs:110		T5
+Walk / run	あるく / はしる	rac2/modern_help_controls.rs		T5
+Look around	まわりを みる	rac2/modern_help_controls.rs		T5
+First-person aiming	しゅかんで ねらう	rac2/modern_help_controls.rs		T5
+Crouch	しゃがむ	rac2/modern_help_controls.rs		T5
+Strafe	スライドいどう	rac2/modern_help_controls.rs		T5
+Jump / glide	ジャンプ / かっくう	rac2/modern_help_controls.rs		T5
+Fire / use gadget	うつ / ガラメカを つかう	rac2/modern_help_controls.rs		T5
+PC extras	PC ついか	rac2/pc_controls.rs:112		T5
+Reset	リセット	rac2/pc_controls.rs:113		T5
+Press a key/button	キーか ボタンを おしてください	rac2/pc_controls.rs:23		T5
+Pause must keep one key or button	ポーズには キーか ボタンが 1つ ひつようです	rac2/pc_controls.rs:25		T5
+Enter or click: set the first key or mouse button. Left: set the second one. Backspace: clear it. Esc cancels.	Enterか クリック: 1つめの キーか マウスボタンを せってい。 Left: 2つめを せってい。 Backspace: けす。 Escで キャンセル。	rac2/pc_controls.rs:32		T5
+Reset keyboard and mouse	キーボードと マウスを リセット	rac2/pc_controls.rs:38		T5
+Puts every key and mouse button back to the defaults.	すべての キーと マウスボタンを デフォルトに もどします。	rac2/pc_controls.rs:40		T5
+Jump	ジャンプ	rac2/pc_controls.rs:53		T5
+Wrench	レンチ	rac2/pc_controls.rs:54		T5
+Quick Select	クイックチェンジ	rac2/pc_controls.rs:56		T5
+R2 (strafe aim)	R2 (スライド エイム)	rac2/pc_controls.rs:60		T5
+Pause	ポーズ	rac2/pc_controls.rs:63		T5
+D-pad up	ほうこうキー うえ	rac2/pc_controls.rs:65		T5
+D-pad down	ほうこうキー した	rac2/pc_controls.rs:66		T5
+D-pad left	ほうこうキー ひだり	rac2/pc_controls.rs:67		T5
+D-pad right	ほうこうキー みぎ	rac2/pc_controls.rs:68		T5
+Move forward	まえに すすむ	rac2/pc_controls.rs:69		T5
+Move back	うしろに さがる	rac2/pc_controls.rs:70		T5
+Move left	ひだりへ いどう	rac2/pc_controls.rs:71		T5
+Move right	みぎへ いどう	rac2/pc_controls.rs:72		T5
+Camera up	カメラ うえ	rac2/pc_controls.rs:73		T5
+Camera down	カメラ した	rac2/pc_controls.rs:74		T5
+Camera left	カメラ ひだり	rac2/pc_controls.rs:75		T5
+Camera right	カメラ みぎ	rac2/pc_controls.rs:76		T5
+Aim (strafe, R2)	ねらう (スライド、 R2)	rac2/pc_controls.rs:77		T5
+Zoom in (PC)	ズームイン (PC)	rac2/pc_controls.rs:78		T5
+Zoom out (PC)	ズームアウト (PC)	rac2/pc_controls.rs:79		T5
+Ship fire	シップの こうげき	rac2/pc_controls.rs:80		T5
+Developer keys: F4 planet warp, F2 free camera, F3 draw distance, F7 god mode, F6 infinite ammo, F8 10000 more bolts, F10 split view, F11 hide the HUD, F12 labels. Warping can skip story progress: save first.	かいはつしゃ キー: F4 わくせい ワープ、 F2 フリーカメラ、 F3 びょうが きょり、 F7 むてき、 F6 だんやく むげん、 F8 ボルト +10000、 F10 ぶんかつ ひょうじ、 F11 HUDを かくす、 F12 ラベル。 ワープは ストーリーの しんこうを とばす ことが あります: さきに セーブしてください。	rac2/pc_debug_rows.rs:12		T5
+With Debug mode on, this key does it (keyboard). It cannot be changed.	デバッグモードが オンの とき、 この キーで つかえます (キーボード)。 へんこう できません。	rac2/pc_debug_rows.rs:19		T5
+Debug mode	デバッグモード	rac2/pc_debug_rows.rs:34		T5
+Planet warp	わくせい ワープ	rac2/pc_debug_rows.rs:35		T5
+Free camera	フリーカメラ	rac2/pc_debug_rows.rs:36		T5
+God mode	むてき モード	rac2/pc_debug_rows.rs:37		T5
+Infinite ammo	だんやく むげん	rac2/pc_debug_rows.rs:38		T5
+10000 more bolts	ボルト +10000	rac2/pc_debug_rows.rs:39		T5 [b19 X2 fix: Options row of a developer key]
+Debug	デバッグ	rac2/pc_debug_rows.rs:9		row text (English-only t())
+Stick dead zone	スティックの あそび	rac2/pc_stickdz.rs:27		T5
+How far a stick must move before the game notices it. High ignores small drifts of a worn stick.	スティックを どれだけ たおすと はんのう するか。 ハイは へたった スティックの ちいさな ずれを むしします。	rac2/pc_stickdz.rs:29		T5
+{num_a} Raritanium	{num_a} ラリタニウム	rac2/modern_shack_page.rs:245 rac2/modern2_shack.rs:110		template (cost + RARITANIUM word; tour b14 fault F)
+Enter	Enter	rac2/pc_prompts.rs:menu_name		key cap spliced into a retail legend string in guest RAM (keyboard only); keep Latin (keep_latin.txt); JP retail sheet draws ASCII 0x20..0x7e
+Esc	Esc	rac2/pc_prompts.rs:menu_name		same as Enter
+# [b126 RV126_B2 m1] documentation row, not loaded: an all-hole template matched every text and copied it each frame
+#{key}	{key}	rac2/pc_prompts.rs:substitute -> engine input/glyph_text.rs spell (kbm::names::short_name / glyph_text::key_name)		every keyboard key name (W, Space, Shift, Q, E, LMB ...) replacing a 0x10..0x19 glyph byte; key caps stay Latin; no other PC text is written into R&C2 guest RAM
+Refill all ammo	だんやくを ぜんぶ ほじゅう	rac2/modern_rows_game.rs:REFILL		T5
+At a vendor, one button fills the ammo of every weapon.	ショップで ボタン1つで すべての ぶきの だんやくを ほじゅうします。	rac2/modern_rows_game.rs:REFILL		T5
+Not used while an upscaler runs: the Upscaler sets the render size.	アップスケーラー しようちゅうは つかいません。 アップスケーラーが レンダーサイズを きめます。	rac2/modern_dead.rs		T5
+No effect while Fur is Off.	けなみが オフのときは こうかが ありません。	rac2/modern_dead.rs		T5
+Lock-on	ロックオン	rac2/modern_rows_input.rs		T5
+Aim help while strafing. Auto is on with a controller, and off with keyboard and mouse.	ストレイフちゅうの ねらいの てだすけ。 オートは コントローラで オン、 キーボードと マウスでは オフ。	rac2/modern_rows_input.rs		T5
+Lock-on strength	ロックオンの つよさ	rac2/modern_rows_input.rs		T5
+How strongly the aim snaps to enemies while strafing. 100% = full lock-on; lower = you must aim closer to an enemy before it locks; 0% = no lock-on.	ストレイフちゅうに ねらいが てきに すいつく つよさ。 100% = かんぜんな ロックオン、 ひくいほど てきの ちかくを ねらわないと ロックしない、 0% = ロックオン なし。	rac2/modern_rows_input.rs		T5
+Applies while Lock-on is Auto or On. Lock-on is {a} now.	ロックオンが オートか オンのときに ききます。 いまの ロックオン: {a}	rac2/modern_rows_input.rs		T5 template (format! holes)
+Switch Lock-on to Auto	ロックオンを オートにする	rac2/modern_rows_input.rs		T5
+No effect while Strafe aiming is Off.	ストレイフ エイムが オフのときは こうかが ありません。	rac2/modern_dead.rs		T5
+Needs Lighting set to Enhanced.	ライティングを エンハンスドに する ひつようが あります。	rac2/modern_dead.rs		T5
+Lava	ラバ	rac2/modern_rows_lava.rs:16		T5 [b133 FX: added for the Lava row]
+Glowing cracks, embers, smoke and light on rock around lava. Original is the game's own look.	ひかる われめ、 ひのこ、 けむり、 そして ようがんの まわりの いわを てらす ひかり。 オリジナルは ゲームほんらいの みためです。	rac2/modern_rows_lava.rs:18		T5 [b133 FX: added for the Lava row]

@@ -240,7 +240,7 @@ fn real_dump(path: &str) -> Option<Vec<u8>> {
 
 #[test]
 fn real_aranos_dump_has_the_function() {
-	let Some(ram) = real_dump(r"DEVTREE\rac2\runs\ram2000.bin") else {
+	let Some(ram) = real_dump(r"./rac2\runs\ram2000.bin") else {
 		eprintln!("research dump not present: skipped");
 		return;
 	};
@@ -256,7 +256,7 @@ fn real_aranos_dump_has_the_function() {
 fn real_level_dumps_have_exactly_one_function() {
 	let mut seen = 0;
 	for lv in 1..=26 {
-		let Some(ram) = real_dump(&format!(r"DEVTREE\rac2\runs\survey\lv{lv}\ram02400.bin")) else {
+		let Some(ram) = real_dump(&format!(r"./rac2\runs\survey\lv{lv}\ram02400.bin")) else {
 			eprintln!("level {lv}: research dump not present: skipped");
 			continue;
 		};

@@ -6,9 +6,11 @@ use ee_oracle::gs::Job;
 pub fn boot(iso: &str) -> Result<(Machine, std::sync::mpsc::Receiver<Job>), String> {
 	// [PC] `lang=` in pc_options.txt: the console language the cold boot reports (options.rs; no key = the console default).
 	crate::options::cold_language();
+	// [b120 P2] Write-watched RAM for the pending check of the recompiled code (native Windows; ORACLE_STALE_WW=0 = off).
+	ee_oracle::mem::watch::watch_for_stale();
 	let mut m = Machine::cold(iso, "")?;
 	if !ee_oracle::ver::rc2() {
-		return Err(format!("{iso}: not a Ratchet & Clank 2 disc (PAL SCES-51607 or USA SCUS-97268)"));
+		return Err(format!("{iso}: not a Ratchet & Clank 2 disc (PAL SCES-51607, USA SCUS-97268 or JAPAN SCPS-15056)"));
 	}
 	log_disc();
 	// The recompiled retail code (oracle/rc2gen): a set runs only while all its functions match RAM, so the boot and the menus
@@ -29,9 +31,11 @@ pub fn boot(iso: &str) -> Result<(Machine, std::sync::mpsc::Receiver<Job>), Stri
 /// recompiled code and hooks as `boot`, but no cold-boot kernel (the state's RAM holds the game's own).
 pub fn boot_state(iso: &str, dir: &str) -> Result<(Machine, std::sync::mpsc::Receiver<Job>), String> {
 	*ee_oracle::statefile::ISO.lock().unwrap() = Some(iso.to_string());
+	// [b120 P2] As in `boot`.
+	ee_oracle::mem::watch::watch_for_stale();
 	let mut m = Machine::load_resume(dir);
 	if !ee_oracle::ver::rc2() {
-		return Err(format!("{iso}: not a Ratchet & Clank 2 disc (PAL SCES-51607 or USA SCUS-97268)"));
+		return Err(format!("{iso}: not a Ratchet & Clank 2 disc (PAL SCES-51607, USA SCUS-97268 or JAPAN SCPS-15056)"));
 	}
 	crate::register();
 	crate::movie_overlay::hook_front(&mut m); // [b57 Q] as in `boot`
@@ -46,7 +50,7 @@ pub fn boot_state(iso: &str, dir: &str) -> Result<(Machine, std::sync::mpsc::Rec
 /// One line per run: which R&C2 disc runs and its video mode (USA SCUS-97268 = NTSC from its SYSTEM.CNF, PAL = 50 Hz).
 fn log_disc() {
 	let d = ee_oracle::ver::disc();
-	eprintln!("rac2-play: disc {} ({}), {} fields a second", d.serial(), if ee_oracle::ver::rc2_usa() { "USA" } else { "PAL" },
+	eprintln!("rac2-play: disc {} ({}), {} fields a second", d.serial(), if ee_oracle::ver::rc2_jp() { "JAPAN" } else if ee_oracle::ver::rc2_usa() { "USA" } else { "PAL" },
 		if ee_oracle::ver::ntsc() { "59.94" } else { "50" });
 }
 
@@ -55,7 +59,7 @@ fn log_disc() {
 /// driver's tick offset first (`video_mode` reads the old mode).
 fn state_video_mode(m: &mut Machine) {
 	// [b70] the USA disc (SCUS-97268) is always NTSC; the two words are PAL places.
-	let ntsc = crate::disc_usa::usa() || m.rd32(crate::addrs::PAL_FLAG) == 0 || m.rd32(crate::addrs::VIDEO_60) != 0;
+	let ntsc = crate::disc_usa::ntsc_line() || m.rd32(crate::addrs::PAL_FLAG) == 0 || m.rd32(crate::addrs::VIDEO_60) != 0;
 	if ntsc != ee_oracle::ver::ntsc() {
 		m.cpu.snd.video_mode(ntsc);
 		ee_oracle::ver::set_ntsc(ntsc);
@@ -78,8 +82,9 @@ pub fn wide_override() -> bool {
 }
 
 pub fn apply_wide(m: &mut Machine) {
-	if m.rd8(crate::disc_usa::va(crate::addrs::WIDE)) == 0 {
-		m.cpu.mem.wr8(crate::disc_usa::va(crate::addrs::WIDE), 1);
+	let Some(a) = crate::disc_usa::va_known(crate::addrs::WIDE) else { return }; // [J2W] REVIEW_B m1: no JP place, no write
+	if m.rd8(a) == 0 {
+		m.cpu.mem.wr8(a, 1);
 	}
 }
 

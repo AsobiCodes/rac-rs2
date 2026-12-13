@@ -65,3 +65,49 @@ fn buttons_the_stepper_ignores_are_named() {
 	assert_eq!(ignored_bits(&Card { e0: 1, ..card(1, 0x12) }), 0);
 	assert_eq!(ignored_bits(&Card { e0: 1, ..card(4, 0xd) }), 0);
 }
+
+#[test]
+fn the_disc_yes_no_words_lose_their_glyph_byte() {
+	// [J2T] The create box's labels YES_O / NO_T (glyph byte, then the word).
+	assert_eq!(yes_no_of(b"\x11 Yes\0", b"\x12 No\0"), Some(("Yes".into(), "No".into())));
+	assert_eq!(yes_no_of(b"Yes\0", b"\x12 No\0"), None, "no glyph byte: not a label");
+	assert_eq!(yes_no_of(b"\x11\0", b"\x12 No\0"), None, "an empty word");
+}
+
+/// [b129 R m2] The Yes / No back-off waits only while no valid text table exists; a valid table never waits and clears the back-off.
+#[test]
+fn the_yes_no_back_off_never_waits_on_a_valid_table() {
+	let mut retry = 800;
+	assert!(!yn_wait(false, &mut retry) && retry == 799, "no table: back off");
+	let mut retry = 0;
+	assert!(yn_wait(false, &mut retry), "back-off over: look again");
+	let mut retry = 800;
+	assert!(yn_wait(true, &mut retry) && retry == 0, "valid table: read now, back-off cleared");
+}
+
+#[test]
+fn only_the_japanese_disc_takes_the_disc_words() {
+	let disc = ("\u{306f}\u{3044}".to_string(), "\u{3044}\u{3044}\u{3048}".to_string());
+	assert_eq!(yes_no_for(true, Some(&disc), 0), disc.clone());
+	// PAL / USA: the PC words in the menu language, as before (English, German).
+	assert_eq!(yes_no_for(false, Some(&disc), 0), ("Yes".to_string(), "No".to_string()));
+	assert_eq!(yes_no_for(false, None, 2), (modern_pages::word(&modern_pages::YES, 2).to_string(), modern_pages::word(&modern_pages::NO, 2).to_string()));
+	// JP before the words were read: the PC words.
+	assert_eq!(yes_no_for(true, None, 0), ("Yes".to_string(), "No".to_string()));
+}
+
+#[test]
+fn the_overwrite_and_quit_boxes_use_the_given_words_and_leads() {
+	let disc = ("\u{306f}\u{3044}".to_string(), "\u{3044}\u{3044}\u{3048}".to_string());
+	let q = crate::modern_load::Question { lines: vec!["x".into()], yes_no: true };
+	let d = crate::modern_load_page::dialog_with(&q, disc.clone());
+	assert_eq!(d.buttons.iter().map(|b| (b.symbol, b.text.clone())).collect::<Vec<_>>(), vec![(Symbol::Circle, disc.0.clone()), (Symbol::Triangle, disc.1.clone())]);
+	// JP Quit box: Circle lead (`confirm_shown` on a Circle-confirm disc) with the disc's words.
+	let d = crate::modern_optlist_quit::dialog_with(Some("q"), 0, Symbol::Circle, disc.clone());
+	assert_eq!(d.buttons.iter().map(|b| (b.symbol, b.text.clone())).collect::<Vec<_>>(), vec![(Symbol::Circle, disc.0), (Symbol::Triangle, disc.1)]);
+	// PAL (the process-wide Circle switch is never set in tests): the overwrite box keeps Circle Yes, the Quit box Cross Yes, PC words.
+	let d = crate::modern_load_page::dialog(&q, 0);
+	assert_eq!(d.buttons.iter().map(|b| (b.symbol, b.text.as_str())).collect::<Vec<_>>(), vec![(Symbol::Circle, "Yes"), (Symbol::Triangle, "No")]);
+	let d = crate::modern_optlist_quit::dialog(Some("q"), 0);
+	assert_eq!(d.buttons.iter().map(|b| (b.symbol, b.text.as_str())).collect::<Vec<_>>(), vec![(Symbol::Cross, "Yes"), (Symbol::Triangle, "No")]);
+}

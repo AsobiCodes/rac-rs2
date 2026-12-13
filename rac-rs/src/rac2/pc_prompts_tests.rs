@@ -77,7 +77,7 @@ fn the_spec_matches_every_level_copy_and_nothing_else() {
 	assert!(!r.matches(&m, 0x335180));
 	// The research dumps when present: exactly one copy per level (runs/tl/mhash.py did the same over 26 dumps).
 	for lv in [2, 6, 11, 25] {
-		let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/runs/survey/lv{lv}/ram02400.bin")) else { continue };
+		let Ok(ram) = std::fs::read(format!("./rac2/runs/survey/lv{lv}/ram02400.bin")) else { continue };
 		let mut m = Mem::new();
 		let n = ram.len().min(m.ram.len());
 		m.ram[..n].copy_from_slice(&ram[..n]);

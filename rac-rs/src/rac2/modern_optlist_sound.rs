@@ -2,7 +2,7 @@
 //! two volume bars and the stereo / mono row). Pure side: the retail words it reads and the rows it builds; the game-thread read is
 //! `modern_optlist.rs` `read_sound`, the draw is `modern_optlist_page.rs` / `host/screens_optlist.rs`. Retail keeps running underneath
 //! and keeps its own cursor and values: the player's pad passes bit for bit (Left / Right change the bar, Up / Down move the cursor,
-//! Cross toggles stereo / mono, Triangle backs out), the page only draws.
+//! Cross toggles stereo / mono, Triangle backs out). Mouse bar and row requests use the same buttons (`modern_sound_mouse.rs`).
 //!
 //! Facts [C, RAM of a find-out run on fg1 0001 with the Sound page up, 2026-11-12, `scratch_rc2_b42/b46/w4/runs/sound`, and the
 //! level-0 code at 0x4380b8 (the page's update, called through the item 0x1ab3a8 callbacks 0x34ebc8 / 0x30f8b8)]:
@@ -51,8 +51,13 @@ pub fn read(ram: &[u8], manager: u32) -> Option<(u32, u32, bool, usize)> {
 	if manager == 0 {
 		return None;
 	}
-	let (sfx, music, st) = (rd(ram, crate::disc_usa::va(SFX)), rd(ram, crate::disc_usa::va(MUSIC)), rd(ram, crate::disc_usa::va(STEREO)));
 	let cursor = rd(ram, manager.wrapping_add(crate::modern_screen::mgr_off(OBJ_OFF) + CURSOR_OFF)); // [b71 M] USA 0x3da78 [C RAM shape]
+	read_at(ram, cursor)
+}
+
+/// The alternate title shares the saved sound settings, but owns its cursor.
+pub(crate) fn read_at(ram: &[u8], cursor: u32) -> Option<(u32, u32, bool, usize)> {
+	let (sfx, music, st) = (rd(ram, crate::disc_usa::va(SFX)), rd(ram, crate::disc_usa::va(MUSIC)), rd(ram, crate::disc_usa::va(STEREO)));
 	(sfx <= VOLUME_MAX && music <= VOLUME_MAX && st <= 1 && cursor < 3).then_some((sfx, music, st == 1, cursor as usize))
 }
 

@@ -76,6 +76,9 @@ pub fn slot_centre(i: usize) -> (f32, f32) {
 pub fn shell(f: &Facts, look: Look) -> PageScreen {
 	let sf = ScreenFacts { kind: Kind::Pause, cur: 2, rows: f.tabs.clone(), site: f.site.clone(), bolts: f.bolts };
 	let mut s = modern_pages::pause(&sf, look);
+	if let Some(sh) = s.shell.as_mut() {
+		sh.no_tab_keys = true; // [b127] L1 / R1 turn the ring here: no LB / RB tab keys beside the tabs
+	}
 	let eq = equip_word(f, look.lang);
 	s.hints = vec![Hint { kind: HintKind::Change, text: eq }, Hint { kind: modern_pages::back_kind(look.device), text: modern_pages::word(&modern_pages::BACK, look.lang).to_string() }]; // [b46 U6]
 	s

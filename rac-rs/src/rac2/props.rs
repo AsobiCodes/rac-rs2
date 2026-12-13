@@ -166,8 +166,10 @@ fn log_waiting(key: u32, t: u64) {
 /// The engine classes drawn for a moby of class `key` with part mask `mask` (`Moby::mask`): the base class unless the moby is a
 /// piece (bit 15), then the part of every set bit.
 pub fn draw_ids(key: u32, mask: u16) -> impl Iterator<Item = u32> {
-	let base = (mask & 0x8000 == 0).then(|| class_id(key));
-	base.into_iter().chain((0..15u32).filter(move |k| mask >> k & 1 != 0).map(move |k| part_id(key, k)))
+	rac_formats::rc2::mobies::draw_units(mask).map(move |bit| match bit {
+		None => class_id(key),
+		Some(k) => part_id(key, k),
+	})
 }
 
 /// Texture key group of the textures read from GS memory (`texture_key` groups 0..4 are the level's and the sky's).
@@ -212,8 +214,13 @@ pub struct Classes {
 	/// [b51 G2] Classes whose vertices moved with the same faces, keys and vertex count (the game rewrites them in RAM every few
 	/// fields): only their slots' vertices are written again (`sync`, `Gpu::reshape_props`), no rebuild of every slot.
 	reshape: Vec<u32>,
+	/// [b130 P4] Classes rebuilt from another mesh (other faces, keys or vertex count) that have slots: only their slots are made
+	/// again (`sync`, `Gpu::replace_props`), no rebuild of every slot (the 10..13 ms first-shot frame on Aranos).
+	replace: Vec<u32>,
 	/// [b50 V7] The drawn classes' GS textures asked for again + the stale-texture self-check (tex_guard.rs).
 	guard: crate::tex_guard::Guard,
+	/// [b124 R] The last redraw's skinned poses by slot; new ones made on the worker pool (pose_skin.rs).
+	skins: crate::pose_skin::PoseSkins,
 }
 
 /// Each field's draw input for the engine: one prop per slot, the skinned vertices by slot, per slot the moby's bounding sphere
@@ -231,17 +238,16 @@ pub struct Frame {
 	pub tint_ends: Vec<u32>,
 }
 
-/// The colour override of a moby (`Moby::tint`: +0x78 when +0x34 & 0x10) on its class: (rgb, first vertex, end vertex). [C] The boot code's copy lands in the
-/// colour array of the second-to-last packet of the LOD (README); a class under 2 packets has none, so no tint.
-/// The end is the mesh end (`u32::MAX`), i.e. packets high-2 AND high-1 take the colour: [C picture, batch 20] F1 draws the whole hacking grid (state 0096) red,
-/// and a tint limited to packet high-2 (review S1, `[second_last_start, last_start)`) left it grey. Review S1's other point (a class under 2 packets paints the
-/// whole mesh) stays fixed. OPEN [?]: whether the last packet really keeps its baked colour in classes where F1 differs (edge specks in 0096).
-/// [I] Only classes with at most one joint take it (0xafc, the arcs, has 0 joints and is tinted in its packet 4 of 6 only); Clank (19 joints) is not tinted in F1.
+/// The colour override of a moby (`Moby::tint`: +0x78 when +0x34 & 0x10) on its class: (rgb, first vertex, end vertex).
+/// [C, b129 L] Retail draws the packets whose vertex table header u16 +0xe is non-zero (`MobyClass::tint_start` / `tint_end`,
+/// a tail of the high LOD) in the flat +0x78 colour (byte 3 = draw alpha), whatever the joint or packet count: the emulated
+/// picture of Aranos 0357 field 266 has the hero's packet 62 in 8c8c8c, the held weapon class 0xc05's packet 20 in its pulsing
+/// +0x78 (c72d06 = the word one field before) and its lens class 0x4b4 (one packet, no joint) in ff511a, Ratchet's suit class
+/// 0x259 packet 21 in 37853f (rac2/notes_tint.md). Before build 129 a rule "the last packet, one joint at most, two packets at
+/// least" ([I], from the hacking grid / sphere minigame pictures) dropped the weapon lens and every animated class.
 fn class_tint(tint: Option<u32>, c: &MobyClass) -> Option<([f32; 3], usize, u32)> {
-	let w = tint.filter(|w| c.joints <= 1 && c.last_start > c.second_last_start)?;
-	// [I, batch 22] Tried: packet high-2 only, and high-2 to the mesh end; the sphere minigame (0xb28) then shows a tinted wedge F1 does not have, so the
-	// colour reaches the LAST packet only (its dot and side lights are blue in F1, the rest keeps the baked colours).
-	Some((tail_rgb(w), c.last_start, u32::MAX))
+	let w = tint.filter(|_| c.tint_end > c.tint_start)?;
+	Some((tail_rgb(w), c.tint_start, c.tint_end as u32))
 }
 
 /// Registers the mip chain of GS texture `t0` (key `tk`, level 0 `l0`) with the engine: level 0 and the levels 1..MXL texreq read
@@ -411,8 +417,13 @@ impl Classes {
 				if !self.retex.contains(&id) {
 					self.retex.push(id);
 				}
-			} else {
-				changed |= !same && self.by_class.contains_key(&id);
+			} else if !same && self.by_class.contains_key(&id) {
+				// [b130 P4] Another mesh: its slots are replaced in place (`sync`); RAC2_PROPS_REPLACE=0 = the full rebuild as before.
+				if !replace_on() {
+					changed = true;
+				} else if !self.replace.contains(&id) {
+					self.replace.push(id);
+				}
 			}
 		}
 		self.tex.entry(WHITE_KEY).or_insert_with(|| Texture { w: 1, h: 1, rgba: vec![[255; 4]] });
@@ -548,15 +559,21 @@ impl Classes {
 		let new = self.grow(scene);
 		let retex = std::mem::take(&mut self.retex);
 		let reshape = std::mem::take(&mut self.reshape); // [b51 G2]
+		let replace = std::mem::take(&mut self.replace); // [b130 P4]
 		crate::host::framelog::sub(8);
-		if self.stale || !new.is_empty() || !retex.is_empty() {
-			let which = if self.stale { self.slots.clone() } else { [new.as_slice(), retex.as_slice()].concat() };
+		if self.stale || !new.is_empty() || !retex.is_empty() || !replace.is_empty() {
+			let which = if self.stale { self.slots.clone() } else { [new.as_slice(), retex.as_slice(), replace.as_slice()].concat() };
 			let keys = self.face_keys(&which);
 			gpu.add_texture_slots(&keys, &self.tex);
 		}
 		crate::host::framelog::sub(9);
 		// Classes with only new texture keys: their slots are laid out again before any append (the append reads the class faces).
 		if !self.stale && !retex.is_empty() && !gpu.retexture_props(&retex, &self.meshes) {
+			self.stale = true;
+		}
+		// [b130 P4] Classes with another mesh: their slots get the new vertices and the layout is made again (before any append,
+		// which reads the class faces); refused (no room, a fallback class, ...) = the full rebuild below.
+		if !self.stale && !replace.is_empty() && !gpu.replace_props(&replace, &self.meshes) {
 			self.stale = true;
 		}
 		if !self.stale && !new.is_empty() {
@@ -611,7 +628,8 @@ impl Classes {
 
 	/// This field's props: each drawn moby in a slot of its class, the other slots hidden. A moby the game left out (`Moby::cut`)
 	/// takes a slot only when `restore` shows it (side restore) or casts it (Culling Off: the engine then draws it in the main pass).
-	pub fn frame(&self, scene: &Scene, restore: &crate::moby_cull::Restore) -> Frame {
+	pub fn frame(&mut self, scene: &Scene, restore: &crate::moby_cull::Restore) -> Frame {
+		let mut jobs: Vec<crate::pose_skin::Job> = Vec::new();
 		let mut props: Vec<Prop> = self.slots.iter().map(|&c| hidden(c)).collect();
 		let (mut centres, mut radii) = (vec![[0.0; 3]; props.len()], vec![None; props.len()]);
 		let (mut fx_posed, mut late) = (HashMap::new(), Vec::new());
@@ -634,15 +652,10 @@ impl Classes {
 				if let Some((rgb, start, end)) = class_tint(m.tint, c) {
 					(tints[si], tint_ends[si]) = (Some((rgb, start)), end);
 				}
+				// [b124 R] The pose (`anim::skin` + `skin_metal` = `skin_all`) is made below, kept from the last redraw or on the pool.
 				if let Some(p) = &m.pose {
 					if !c.skin.is_empty() {
-						let (mut ps, mut ns) = rac_formats::anim::skin(c, p);
-						if !c.metal.is_empty() {
-							let (mp, mn) = rac_formats::anim::skin_metal(c, p);
-							ps.extend(mp);
-							ns.extend(mn);
-						}
-						fx_posed.insert(si, std::sync::Arc::new((ps, ns)));
+						jobs.push((si, c.clone(), p.clone()));
 					}
 				}
 				if m.late {
@@ -650,6 +663,7 @@ impl Classes {
 				}
 			}
 		}
+		self.skins.skin(jobs, &mut fx_posed);
 		Frame { props, fx_posed, centres, radii, late, tints, tint_ends }
 	}
 }
@@ -698,6 +712,13 @@ fn placed(m: &Moby, c: &MobyClass, id: u32) -> Prop {
 /// [b70 X] The moby's draw alpha (+0x23) and additive flag (+0x34 & 0x200) as the engine's retail prop kind (R&C1's props_sync.rs
 /// `set_retail_draw` / `set_retail_additive`): a see-through moby (the explosion domes) goes through the blended moby passes, an
 /// additive one through moby_add.rs. The colour override stays R&C2's own (`class_tint`), so `ovr` is None.
+/// [b130 P4] A class rebuilt from another mesh replaces its slots in place (`Gpu::replace_props`); RAC2_PROPS_REPLACE=0 = every slot
+/// rebuilt (`regrow_props`), as before build 130 (same-exe A/B; the picture is the same either way).
+fn replace_on() -> bool {
+	static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+	*ON.get_or_init(|| std::env::var("RAC2_PROPS_REPLACE").map_or(true, |v| v.trim() != "0"))
+}
+
 /// [b71 K] A solid moby (+0x23 == 0x80, not additive) stays `Kind::Scenery` as before build 70: every engine reader of the kind for
 /// R&C2 (`moby_alpha`, `is_additive`, `retail_drawn` in tail_order) gives the same answer for it, and `is_retail` / `retail_tint`
 /// are read by R&C1's host only, so Retail buys an opaque moby nothing. See-through, over-bright (> 0x80) and additive ones keep
@@ -746,6 +767,31 @@ mod tests {
 		let mut d = b.clone();
 		d.positions.push([1.0; 3]);
 		assert!(!same_layout(&a, &d));
+	}
+
+	/// [b130 P4] A slotted class rebuilt from another mesh (more vertices and faces) goes to `replace` (the in-place swap of its
+	/// slots in `sync`), not to the full rebuild; the same RAM copy again changes nothing; a class without slots goes nowhere.
+	#[test]
+	fn another_mesh_replaces_only_its_own_slots() {
+		let ram = |n: usize, nf: usize| -> crate::scene::RamClass {
+			let mut mesh = rac_formats::mesh::Mesh::new(String::new());
+			mesh.positions = (0..n).map(|i| [i as f32, 1.0, 0.0]).collect();
+			mesh.faces = (0..nf).map(|i| (FLAT_SLOT, [i as u32, i as u32 + 1, i as u32 + 2])).collect();
+			let c = MobyClass { mesh, scale: 1.0, skin: Vec::new(), normals: Vec::new(), flat: Vec::new(), bsphere: [0.0; 4], colour_start: 0, joints: 0, tint_start: 0, tint_end: 0, glow: 0, collision: None, metal: Vec::new(), kind: 0, shadow_prims: Vec::new() };
+			Arc::new((c, Vec::new()))
+		};
+		let mut c = Classes::default();
+		let (old, new, other) = (ram(3, 1), ram(6, 4), ram(4, 2));
+		assert!(!c.take_ram_classes(&[(0x10, old)]));
+		c.slots = vec![0x10, 0x10];
+		c.by_class.insert(0x10, vec![0, 1]);
+		assert!(!c.take_ram_classes(&[(0x10, new.clone()), (0x20, other)]));
+		assert_eq!(c.replace, vec![0x10]);
+		assert!(c.reshape.is_empty() && c.retex.is_empty() && !c.stale);
+		assert_eq!(c.meshes[&0x10].positions.len(), 6);
+		c.replace.clear();
+		assert!(!c.take_ram_classes(&[(0x10, new)]));
+		assert!(c.replace.is_empty());
 	}
 
 	fn ids(key: u32, mask: u16) -> Vec<u32> {
@@ -853,26 +899,24 @@ mod tests {
 		let mut mesh = Mesh::new("t".into());
 		mesh.positions = vec![[0.0; 3]; 3];
 		mesh.faces = vec![(FLAT_SLOT, [0, 1, 2]); faces];
-		MobyClass { mesh, scale: 1.0, skin: Vec::new(), normals: Vec::new(), flat: Vec::new(), bsphere: [0.0; 4], colour_start: 0, joints: 1, second_last_start: 0, last_start: 0, glow: 0, collision: None, metal: Vec::new(), kind: 0, shadow_prims: Vec::new() }
+		MobyClass { mesh, scale: 1.0, skin: Vec::new(), normals: Vec::new(), flat: Vec::new(), bsphere: [0.0; 4], colour_start: 0, joints: 1, tint_start: 0, tint_end: 0, glow: 0, collision: None, metal: Vec::new(), kind: 0, shadow_prims: Vec::new() }
 	}
 
-	/// The colour override starts at the last packet and runs to the mesh end (hacking grid red, sphere minigame dot blue as in F1); a
-	/// class under 2 packets or with more than one joint gets none.
+	/// [b129 L] The colour override covers the class's tinted packets (`tint_start..tint_end`) for any joint or packet count; a
+	/// class without tinted packets or a moby without the flag gets none.
 	#[test]
-	fn class_tint_starts_at_the_last_packet() {
+	fn class_tint_covers_the_tinted_packets() {
 		let mut c = class(1);
-		(c.second_last_start, c.last_start) = (8, 12);
+		(c.tint_start, c.tint_end) = (8, 12);
 		let w = 0xfe00_0080;
-		assert_eq!(class_tint(Some(w), &c), Some(([1.0, 0.0, 0.0], 12, u32::MAX)), "the last packet to the mesh end");
-		c.joints = 0;
-		assert_eq!(class_tint(Some(w), &c), Some(([1.0, 0.0, 0.0], 12, u32::MAX)));
-		c.joints = 1;
-		assert_eq!(class_tint(None, &c), None);
+		assert_eq!(class_tint(Some(w), &c), Some(([1.0, 0.0, 0.0], 8, 12)), "the tinted packets only");
 		c.joints = 19;
-		assert_eq!(class_tint(Some(w), &c), None);
-		// One packet (high < 2): mobies.rs leaves both starts 0.
-		(c.joints, c.second_last_start, c.last_start) = (1, 0, 0);
-		assert_eq!(class_tint(Some(w), &c), None);
+		assert_eq!(class_tint(Some(w), &c), Some(([1.0, 0.0, 0.0], 8, 12)), "an animated class (the held weapon 0xc05, 10 joints)");
+		(c.joints, c.tint_start, c.tint_end) = (0, 0, 58);
+		assert_eq!(class_tint(Some(0x801a_51ff), &c), Some(([255.0 / 128.0, 81.0 / 128.0, 26.0 / 128.0], 0, 58)), "one packet (the lens 0x4b4)");
+		assert_eq!(class_tint(None, &c), None, "no flag +0x34 & 0x10");
+		(c.tint_start, c.tint_end) = (0, 0);
+		assert_eq!(class_tint(Some(w), &c), None, "no tinted packet");
 	}
 
 	fn moby(key: u32, mask: u16, addr: u32) -> Moby {

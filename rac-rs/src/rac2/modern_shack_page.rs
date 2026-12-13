@@ -191,7 +191,7 @@ fn lead(out: &mut Vec<Prim>, f: &Facts, sym: Symbol, x: f32, cy: f32, m: &dyn Te
 		rrect(out, rect, 6.0, CAP_BG, Some((1.0, CAP_BORDER)));
 		text(out, rect.cx(), rect.cy(), FontRole::SemiBold, 13.0, TEXT, Align::Center, 0.0, 0.0, &key_name(sym));
 	} else {
-		out.push(Prim::Glyph { rect, kind: f.glyphs.glyph(sym), colour: symbol_colour(sym) });
+		out.push(Prim::Glyph { rect, kind: f.glyphs.glyph(rac_engine::ui::input::confirm_shown(sym)), colour: symbol_colour(rac_engine::ui::input::confirm_shown(sym)) });
 	}
 	w
 }
@@ -285,21 +285,7 @@ fn detail(b: &mut Built, f: &Facts, m: &dyn TextMeasure) {
 
 /// Greedy word wrap of `s` to `room` px (`width` measures a run).
 pub fn wrap(s: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
-	let mut out: Vec<String> = Vec::new();
-	let mut cur = String::new();
-	for w in s.split_whitespace() {
-		let t = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
-		if !cur.is_empty() && width(&t) > room {
-			out.push(std::mem::take(&mut cur));
-			cur = w.to_string();
-		} else {
-			cur = t;
-		}
-	}
-	if !cur.is_empty() {
-		out.push(cur);
-	}
-	out
+	rac_engine::ui::kit::text::wrap_with(s, room, width) // Japanese descriptions break between characters
 }
 
 fn hints(b: &mut Built, f: &Facts, m: &dyn TextMeasure) {

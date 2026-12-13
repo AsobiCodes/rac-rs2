@@ -1,5 +1,5 @@
 //! [b58 R] Reticle aiming: the point under the circle at the screen centre (port of R&C1's `retail/aim.rs` aim point, R&C2 addresses;
-//! notes `DEVTREE\rac2\notes_aim.md`). One ray per field along the render camera's forward axis (`Addrs::basis` column 2, the eye at
+//! notes `./rac2\notes_aim.md`). One ray per field along the render camera's forward axis (`Addrs::basis` column 2, the eye at
 //! +0x30 / 1024: the picture the player sees, so the circle and the ray agree), started at the point of that ray level with the hero
 //! (nothing between the camera and him blocks it), cast with retail's own segment test (`modcam_probe::RetailProbe`, undone bit for
 //! bit) in pieces of `CHUNK` m up to `RANGE` m; the contact (terrain or a moby) is the aim point, else the point `RANGE` out.
@@ -153,7 +153,7 @@ impl LevelAddrs {
 		}
 		// [b76 A, as package T's scene Resolver gate] USA with the boot scope: no level image is in yet (level 8: the word is 8 from
 		// field ~1000, the overlay only at 1621), so a render-state-shaped block is a stale one (b76\a\usa_trip2: camera 1b9240).
-		if crate::disc_usa::usa() && crate::disc_usa::scope() == crate::disc_usa::SCOPE_BOOT {
+		if crate::disc_usa::moved() && crate::disc_usa::scope() == crate::disc_usa::SCOPE_BOOT {
 			return (None, reset);
 		}
 		let dead = self.addrs.is_some_and(|a| !live(ram, &a));

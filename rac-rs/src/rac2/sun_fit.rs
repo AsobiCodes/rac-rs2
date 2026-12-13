@@ -12,6 +12,10 @@
 //! A painted sun shows as one azimuth where both are clearly positive (and the mirror clearly negative); no such azimuth = the
 //! level paints no sun.
 
+/// [b131 PFA] The sun each level's sky paints (sky shells panorama).
+#[path = "sky_sun_fit.rs"]
+mod sky_sun_fit;
+
 use rac_formats::level::Texture;
 use rac_formats::mesh::Mesh;
 use std::collections::HashMap;

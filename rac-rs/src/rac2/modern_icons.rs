@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests {
 	fn iso() -> Option<String> {
-		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "E:/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
+		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "./Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
 		std::path::Path::new(&p).exists().then_some(p)
 	}
 

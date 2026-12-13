@@ -33,6 +33,13 @@ use std::sync::Mutex;
 #[path = "modern_optlist_set.rs"]
 pub mod set; // [b74 O2] the rows that change their setting in place (was b73 S `subs`, the USA Subtitles row alone)
 
+#[path = "modern_linked.rs"]
+pub(crate) mod linked;
+#[path = "modern_alternate.rs"]
+mod alternate;
+#[path = "modern_sound_mouse.rs"]
+mod sound_mouse;
+
 pub const OPTIONS_PAGE: u32 = 8;
 pub const LIST_OFF: u32 = 0x3c210;
 pub const ROW_SIZE: u32 = 0x14;
@@ -184,7 +191,8 @@ impl Nav {
 		if self.focus.is_some() {
 			if let Some(t) = step {
 				self.go(rows, cur, t, &mut o);
-			} else if new & BIT[CROSS] != 0 {
+			} else if new & crate::modern_screen::confirm_mask() != 0 {
+				// [J2W] REVIEW_B M2: JP Circle acts on a focused PC row as Cross does
 				match rows[m] {
 					Row::Pc(Pc::Quit) => self.ask = true,
 					Row::Pc(p) => o.act = Some(p),
@@ -205,7 +213,7 @@ impl Nav {
 	/// (`last` = the pad it got: the end of a walk, a key step that landed; REVIEW_A m2) is kept too, without acting. Call before
 	/// `keys`. Pure.
 	pub fn set_cross(&mut self, inplace: bool, b: u16, new: u16, last: u16) -> bool {
-		let x = BIT[CROSS];
+		let x = crate::modern_screen::confirm_mask(); // [J2W] REVIEW_B M2: JP Circle flips an in-place row too
 		if !inplace || self.focus.is_some() || self.ask {
 			return false;
 		}
@@ -225,6 +233,8 @@ impl Nav {
 pub enum Req {
 	/// Hover (`false`) or click (`true`) on row m of the layout.
 	Row(usize, bool),
+	/// A target on a Sound page's actual slider track.
+	Volume(usize, u32),
 	Back,
 	Answer(bool),
 }
@@ -237,7 +247,7 @@ pub fn apply(nav: &mut Nav, walk: &mut Walk, rows: &[Row], r: Req) -> (Option<Pc
 			nav.ask = yes;
 			return (None, yes);
 		}
-		Req::Answer(_) => {}
+		Req::Answer(_) | Req::Volume(..) => {}
 		Req::Back if nav.ask => nav.ask = false,
 		Req::Back => {
 			nav.focus = None;
@@ -269,7 +279,10 @@ pub fn apply(nav: &mut Nav, walk: &mut Walk, rows: &[Row], r: Req) -> (Option<Pc
 /// What the modern list shows this field.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Facts {
+	pub record: u32,
 	pub kind: Kind,
+	/// An alternate title ring uses the kit's title layout with just its live buttons.
+	pub title_menu: bool,
 	pub rows: Vec<Row>,
 	/// Retail's row texts (index = retail row).
 	pub retail: Vec<String>,
@@ -315,6 +328,8 @@ pub fn row_ids(ram: &[u8], table: u32) -> Option<Vec<u32>> {
 }
 
 struct Game {
+	alternate: u32,
+	sound: Option<sound_mouse::Controller>,
 	texts: Option<Texts>,
 	retry: u32,
 	nav: Nav,
@@ -327,7 +342,7 @@ struct Game {
 // key step from a PC row onto a retail row sent nothing and the highlight snapped back to retail's own row (Sound).
 impl Default for Game {
 	fn default() -> Game {
-		Game { texts: None, retry: 0, nav: Nav::default(), walk: list_walk(), prev: 0, last: 0 }
+		Game { alternate: 0, sound: None, texts: None, retry: 0, nav: Nav::default(), walk: list_walk(), prev: 0, last: 0 }
 	}
 }
 
@@ -337,7 +352,36 @@ fn list_walk() -> Walk {
 
 static GAME: Mutex<Option<Game>> = Mutex::new(None);
 static FACTS: Mutex<Option<Facts>> = Mutex::new(None);
-static REQ: Mutex<Vec<Req>> = Mutex::new(Vec::new());
+/// Commands from one displayed page. A late drag or second click can
+/// arrive while the game is already on that page's parent or child.
+struct Requests {
+	record: u32,
+	queue: Vec<Req>,
+}
+
+impl Requests {
+	fn push(&mut self, record: u32, r: Req) {
+		if self.record != record {
+			self.record = record;
+			self.queue.clear();
+		}
+		if matches!(r, Req::Volume(..)) && matches!(self.queue.last(), Some(Req::Volume(..))) {
+			self.queue.pop(); // take only the last drag position between fields
+		}
+		if self.queue.len() < 8 {
+			self.queue.push(r);
+		}
+	}
+
+	fn take(&mut self, record: u32) -> Vec<Req> {
+		if self.record != record {
+			self.queue.clear();
+		}
+		std::mem::take(&mut self.queue)
+	}
+}
+
+static REQ: Mutex<Requests> = Mutex::new(Requests { record: 0, queue: Vec::new() });
 static READY_PAUSE: AtomicBool = AtomicBool::new(false);
 static READY_TITLE: AtomicBool = AtomicBool::new(false);
 
@@ -356,11 +400,8 @@ pub fn facts() -> Option<Facts> {
 }
 
 /// Window thread: a hover, click, back or answer for the next field.
-pub fn request(r: Req) {
-	let mut q = lock(&REQ);
-	if q.len() < 8 {
-		q.push(r);
-	}
+pub fn request(record: u32, r: Req) {
+	lock(&REQ).push(record, r);
 }
 
 fn texts(ram: &[u8], g: &mut Game) -> Option<Texts> {
@@ -400,6 +441,20 @@ fn list_of(ram: &[u8], s: &modern_open::Snap, kind: Kind) -> Option<(u32, u32)> 
 /// The list of this field (rows, retail's cursor, texts) or None when no modern Options list is up.
 fn read(ram: &[u8], g: &mut Game) -> Option<(Facts, usize)> {
 	let s = modern_open::snap_now(ram)?;
+	// Standalone widgets can change without ever leaving this reader. A
+	// queued click on one of them must not confirm a row on its successor.
+	let key = if alternate::candidate(ram, &s) { s.page } else { 0 };
+	if g.alternate != key {
+		g.alternate = key;
+		g.sound = None;
+		g.walk = list_walk();
+		g.nav = Nav::default();
+		lock(&REQ).queue.clear();
+	}
+	if key != 0 {
+		if !READY_TITLE.load(Ordering::Relaxed) || !modern_open::modern() { return None }
+		return alternate::read(ram, &s, texts(ram, g)?);
+	}
 	if s.page_id == sound::PAGE {
 		return read_sound(ram, g, &s);
 	}
@@ -430,10 +485,10 @@ fn read(ram: &[u8], g: &mut Game) -> Option<(Facts, usize)> {
 	let tabs = if kind == Kind::Pause { PAUSE_IDS.iter().map(|&id| t.get(ram, id).filter(|x| !x.is_empty())).collect::<Option<Vec<_>>>()? } else { Vec::new() };
 	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| t.get(ram, id)).unwrap_or_default();
 	let rows = layout(&ids, kind);
-	let sets = set::shown(ram, &t, &ids, &retail, kind, crate::disc_usa::usa()); // [b74 O2]
+	let sets = set::shown(ram, &t, &ids, &retail, kind, crate::disc_usa::ntsc_line()); // [b74 O2] [J2T] JP lists Subtitles as USA, no Language row
 	// [b47 X3] retail's Quit Game box (Pause: the list's Quit Game row, Cross)
 	let boxed = (kind == Kind::Pause && crate::pc_input::find_mode(ram).is_some_and(|m| quit::up(ram, m))).then(|| t.get(ram, quit::BODY_ID).unwrap_or_default());
-	Some((Facts { kind, rows, retail, sel: 0, ask: false, caption, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, sound: None, boxed, sets }, cur))
+	Some((Facts { record: s.page, kind, title_menu: false, rows, retail, sel: 0, ask: false, caption, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, sound: None, boxed, sets }, cur))
 }
 
 /// [b46 W4] The Sound page of the pause Options list (record id 0x20 under the Options record under the pause root), read from the
@@ -454,40 +509,36 @@ fn read_sound(ram: &[u8], g: &mut Game, s: &modern_open::Snap) -> Option<(Facts,
 	let tabs = PAUSE_IDS.iter().map(|&id| t.get(ram, id).filter(|x| !x.is_empty())).collect::<Option<Vec<_>>>()?;
 	let site = site_id(rd(ram, crate::disc_usa::va(LEVEL))).and_then(|id| t.get(ram, id)).unwrap_or_default();
 	let caption = t.get(ram, sound::CAPTION).unwrap_or_default();
-	let f = Facts { kind, caption, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, sel: cursor, sound: Some(sound::Sound { sfx, music, stereo, cursor, text }), ..Default::default() };
+	let f = Facts { record: s.page, kind, caption, tabs, site, bolts: rd(ram, crate::disc_usa::va(BOLTS)) as i32, sel: cursor, sound: Some(sound::Sound { sfx, music, stereo, cursor, text }), ..Default::default() };
 	Some((f, cursor))
 }
 
-/// [b46 W4] One field on the Sound page: the pad passes bit for bit; only a Back asked by the mouse (right click, the Back hint) or a
-/// tab click is sent, as a Triangle pulse (retail's own back button). Nothing else is ever sent to the game from this page.
-fn sound_field(g: &mut Game, b: u16) -> u16 {
-	let was_busy = g.walk.busy(); // [b47 R1] before the window's presses: a button held last field is no new edge
-	for r in std::mem::take(&mut *lock(&REQ)) {
-		if r == Req::Back {
-			g.walk.press(BIT[TRIANGLE]);
-		}
+/// Sound shares the retail pad path on both menus. Only the pause version has tabs.
+fn sound_field(g: &mut Game, b: u16, pause: bool, record: u32, values: &sound::Sound) -> u16 {
+	// [b126 Q2d] rac-rs2#28: L1 / R1 switch tabs (pause only), a pad's Circle backs out as Triangle (retail reads no Circle here).
+	let b = crate::modern_screen::circle_back(if pause { crate::modern_tabs::bumpers(TAB, b) } else { b });
+	let mut requests = lock(&REQ).take(record);
+	if g.sound.is_none() {
+		g.walk = list_walk();
+		requests.clear(); // the previous field still showed the parent list
 	}
-	if crate::modern_tabs::want_back(TAB) {
-		g.walk.press(BIT[TRIANGLE]);
+	if pause && crate::modern_tabs::want_back_on(TAB, record) {
+		requests.push(Req::Back);
 	}
-	let mut out = b;
-	if g.walk.busy() {
-		let w = if !was_busy && g.last & MENU_BTNS != 0 { 0 } else { g.walk.step(0, 3, true) };
-		out = (out & !MENU_BTNS) | w;
-	}
+	let out = g.sound.get_or_insert_with(Default::default).step(values, b, g.last, &requests);
 	g.last = out;
 	out
 }
 
 /// [b47 X3] One field with retail's Quit Game box up: the pad passes bit for bit (Cross = Yes, Triangle = No are the game's own);
 /// an answer asked by the window (button click, Enter / Esc, right click) is sent as that button's pulse.
-fn box_field(g: &mut Game, b: u16) -> u16 {
+fn box_field(g: &mut Game, b: u16, record: u32) -> u16 {
 	let was_busy = g.walk.busy(); // [b47 R1] as the list path: before the presses
-	for r in std::mem::take(&mut *lock(&REQ)) {
+	for r in lock(&REQ).take(record) {
 		match r {
 			Req::Answer(yes) => g.walk.press(BIT[if yes { CROSS } else { TRIANGLE }]),
 			Req::Back => g.walk.press(BIT[TRIANGLE]),
-			Req::Row(..) => {}
+			Req::Row(..) | Req::Volume(..) => {}
 		}
 	}
 	let mut out = b;
@@ -521,35 +572,47 @@ pub fn field_acts(ram: &[u8], sets: &mut [set::Shown], acts: &[Pc], hits: &[Row]
 pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let mut gg = lock(&GAME);
 	let g = gg.get_or_insert_with(Game::default);
+	crate::modern_tabs::note_pad(b); // [b126 Q2d] first in the modern filter chain: the field's L1 / R1 edges
 	let new = b & !g.prev;
 	g.prev = b;
 	if rac_engine::ui::is_open() {
 		// The PC page is up over the list: the focus is kept for the way back (R&C1 returns to the row).
 		*lock(&FACTS) = None;
-		lock(&REQ).clear();
+		lock(&REQ).queue.clear();
+		g.sound = None;
 		g.last = b;
 		return (b, s);
 	}
 	let Some((mut f, cur)) = read(ram, g) else {
 		*lock(&FACTS) = None;
-		lock(&REQ).clear();
+		lock(&REQ).queue.clear();
+		g.sound = None;
 		(g.nav, g.walk, g.last) = (Nav::default(), list_walk(), b);
 		return (b, s);
 	};
-	if f.sound.is_some() {
-		let out = sound_field(g, b);
+	if let Some(values) = &f.sound {
+		let out = sound_field(g, b, f.kind == Kind::Pause, f.record, values);
 		*lock(&FACTS) = Some(f);
 		return (out, s);
 	}
+	if g.sound.take().is_some() { lock(&REQ).queue.clear(); }
 	if f.boxed.is_some() {
-		let out = box_field(g, b); // [b47 X3]
+		let out = box_field(g, b, f.record); // [b47 X3]
 		*lock(&FACTS) = Some(f);
 		return (out, s);
 	}
+	// [b126 Q2d] rac-rs2#28: L1 / R1 switch the pause tabs; a pad's Circle backs out as Triangle (retail reads only Triangle here),
+	// not while the PC quit question is up (Circle = Yes there).
+	let (b, new) = if g.nav.ask {
+		(b, new)
+	} else {
+		let b = if f.kind == Kind::Pause { crate::modern_tabs::bumpers(TAB, b) } else { b };
+		(scr::circle_back(b), scr::circle_back(new))
+	};
 	let (mut acts, mut yes) = (Vec::new(), false); // [b75 O] O-n4: every PC row chosen this field, in order
 	let ins = set::retail_rows(&f.sets); // [b74 O2] the retail rows whose Cross is the host's
 	let mut hits: Vec<Row> = Vec::new();
-	for r in std::mem::take(&mut *lock(&REQ)) {
+	for r in lock(&REQ).take(f.record) {
 		let (r, hit) = set::click(r, &f.rows, &ins, g.nav.ask);
 		hits.extend(hit);
 		let (a, y) = apply(&mut g.nav, &mut g.walk, &f.rows, r);
@@ -557,7 +620,7 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 		yes |= y;
 	}
 	// A tab clicked on the tab bar (modern_tabs.rs): back to the root first.
-	if f.kind == Kind::Pause && crate::modern_tabs::want_back(TAB) {
+	if f.kind == Kind::Pause && crate::modern_tabs::want_back_on(TAB, f.record) {
 		g.nav = Nav::default();
 		g.walk.press(BIT[TRIANGLE]);
 	}

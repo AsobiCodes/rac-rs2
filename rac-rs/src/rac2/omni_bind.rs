@@ -104,8 +104,10 @@ pub static UNBOUND: [&str; 1] = ["call_game"]; // [b59 O] raycast (omni_cast.rs)
 
 /// [b71 H] As R&C1 (`rac1/omni_bind.rs usa`): the disc that runs, so the loader tells mods "ntsc" on the USA disc and a mod's `games`
 /// list means the same in both games (a mod made for `["pal"]` only does not load on USA).
+/// [J2E3] The JP disc (SCPS-15056) is of USA's build line: mods are told "ntsc2" there too, and the program reader is the USA one
+/// (`disc_usa::scope_of` reads JP's own signature table).
 fn usa() -> bool {
-	crate::disc_usa::usa()
+	crate::disc_usa::moved()
 }
 
 fn va(pal: u32) -> u32 {
@@ -200,17 +202,45 @@ fn usa_boot(pal: u32) -> Option<u32> {
 pub const RELOC: &str = include_str!("omni_bind/rac2_reloc.txt");
 /// The USA disc's specs: its code is built with other constants, so it has its own text.
 pub const RELOC_USA: &str = include_str!("omni_bind/rac2_reloc_usa.txt");
+/// [OR2b] The JP disc's own specs for the points whose USA spec does not match JP's code (level.load, armor_vendor.buy: other
+/// immediates; vendor.draw_list: one inserted word; nanotech_ball.update: the true function length), read AFTER the USA text.
+pub const RELOC_JP: &str = include_str!("omni_bind/rac2_reloc_jp.txt");
+
+/// [OR2b] The JP game's spec text: USA's, then JP's (the engine's `parse_specs` keeps the later block of an id).
+fn jp_reloc() -> &'static str {
+	static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+	T.get_or_init(|| format!("{RELOC_USA}\n{RELOC_JP}"))
+}
 
 fn usa_game() -> Game {
+	moved_game(&USA_REFUSE, RELOC_USA)
+}
+
+/// [J2E3] The record of USA's build line on the disc that runs (USA, or JP through `disc_usa::lookup`'s JP tables): the RAM words and the
+/// binding's "ntsc" column moved, the mods `refuse` names refused. Hook point specs: `reloc` (USA's text; JP: `jp_reloc`); a point binds only
+/// where the code at its place matches the spec under its masks, and the loader logs every point it bound.
+fn moved_game(refuse: &[(&str, &str)], reloc: &'static str) -> Game {
 	let w = |pal: u32| usa_boot(pal).unwrap_or(pal);
-	let binding: &'static str = Box::leak(usa_binding(BINDING, usa_boot).unwrap_or_else(|_| BINDING.to_string()).into_boxed_str());
-	Game { binding, reloc: RELOC_USA, level_word: w(BASE.level_word), hero_cell: w(BASE.hero_cell), hero_state: w(BASE.hero_state), ..BASE }
+	let binding: &'static str = Box::leak(moved_binding(BINDING, usa_boot, refuse).unwrap_or_else(|_| BINDING.to_string()).into_boxed_str());
+	Game { binding, reloc, level_word: w(BASE.level_word), hero_cell: w(BASE.hero_cell), hero_state: w(BASE.hero_state), ..BASE }
+}
+
+/// [J2E3] The JP disc: USA's record with JP's addresses (built once, as `RAC2_USA`).
+static RAC2_JP: std::sync::OnceLock<Game> = std::sync::OnceLock::new();
+
+fn jp_game() -> Game {
+	moved_game(&JP_REFUSE, jp_reloc())
 }
 
 /// [b71 H] The binding for the USA disc: "ntsc" joins `discs`, and every base / field address outside the window (`omni::window`) gets
 /// `map(pal)` as its "ntsc" value; an address the map does not know loses its "ntsc" value (the field "does not exist on this disc", never
 /// a wrong word). Hook symbols, structs and the moby section (window cells) stay as they are.
 pub fn usa_binding(text: &str, map: impl Fn(u32) -> Option<u32>) -> Result<String, String> {
+	moved_binding(text, map, &USA_REFUSE)
+}
+
+/// `usa_binding` with the disc's own refusals (`USA_REFUSE`, `JP_REFUSE`).
+pub fn moved_binding(text: &str, map: impl Fn(u32) -> Option<u32>, refuse: &[(&str, &str)]) -> Result<String, String> {
 	use rac_engine::omni::json::Json;
 	let fix = |a: &mut Json| {
 		let Json::Obj(v) = a else { return };
@@ -227,7 +257,7 @@ pub fn usa_binding(text: &str, map: impl Fn(u32) -> Option<u32>) -> Result<Strin
 		match (k.as_str(), v) {
 			("discs", Json::Arr(d)) if !d.iter().any(|x| x.str() == Some("ntsc")) => d.push(Json::Str("ntsc".into())),
 			("refuse_mods", Json::Obj(r)) => {
-				for (id, why) in USA_REFUSE {
+				for &(id, why) in refuse {
 					if !r.iter().any(|(k, _)| k == id) {
 						r.push((id.to_string(), Json::Str(why.to_string())));
 					}
@@ -247,13 +277,15 @@ pub fn usa_binding(text: &str, map: impl Fn(u32) -> Option<u32>) -> Result<Strin
 	Ok(j.to_text())
 }
 
-/// [b102 fo] Mods the USA disc refuses (PAL runs them): their `rac2.level.load` hook runs retail Level_Load nested, and on the USA disc a
-/// level set up that way read a pointer from string data (guest fault read16 0x41343958 at pc 0x32e404, campaign C5, 3 of 3; with the
-/// hook's spec unmatched the same run is fine). Cause not pinned (three tries): refused with a reason until it is.
-pub const USA_REFUSE: [(&str, &str); 2] = [
-	("difficulty", "is not supported on the USA disc of this port yet (its level-load hook can crash a level load there; the PAL disc runs it)"),
-	("ng-plus-plus", "is not supported on the USA disc of this port yet (its level-load hook can crash a level load there; the PAL disc runs it)"),
-];
+/// [b102 fo] Mods the USA disc refuses beyond the binding's own list: none since JP batch 16. difficulty / ng-plus-plus were refused
+/// here (USA and JP faulted in a level load: read16 0x41343958, campaign C5 3 of 3), but PAL faulted the same way from a cold boot: the
+/// loader kept native thunk targets per thread, so the `original` of their `rac2.level.load` hook skipped Level_Load on the game thread
+/// (decomp/notes/jp_v102.md). The loader fix (omniloader `native\shapes.rs` slot owner) runs them on PAL, USA and JP.
+pub const USA_REFUSE: [(&str, &str); 0] = [];
+
+/// [J2E3] Mods the JP disc refuses beyond the binding's own list: none since JP batch 16 (see `USA_REFUSE`); the JP specs bind them
+/// through `RELOC_JP` + the JP function list's rows (rc2/handoff_OR2b.md).
+pub const JP_REFUSE: [(&str, &str); 0] = [];
 
 fn hex(s: &str) -> Option<u32> {
 	u32::from_str_radix(s.trim().trim_start_matches("0x").trim_start_matches("0X"), 16).ok()
@@ -261,7 +293,13 @@ fn hex(s: &str) -> Option<u32> {
 
 /// The record of the disc that runs.
 pub fn game() -> &'static Game {
-	if crate::disc_usa::usa() { RAC2_USA.get_or_init(usa_game) } else { &RAC2 }
+	if crate::disc_usa::jp() {
+		RAC2_JP.get_or_init(jp_game)
+	} else if crate::disc_usa::usa() {
+		RAC2_USA.get_or_init(usa_game)
+	} else {
+		&RAC2
+	}
 }
 
 #[cfg(test)]
@@ -347,6 +385,107 @@ mod tests {
 		assert_eq!(q(false, Some(-2), Some(0), 0x262570), Err(Miss::Unmapped));
 	}
 
+	/// [J2E3] The JP disc's sections (`jp L`, USA level-0 numbering): the mods' globals in the USA executable's numbering (they are told
+	/// "ntsc2") land on JP's copies (values from scratch_jp/rc2/tools/chk_jp_data_map.py); the round trip holds; PAL / USA answers are the
+	/// ones `relocate_answers_for_the_program_in_ram` checks (a bool caller is a PAL / USA caller).
+	#[test]
+	fn jp_relocate_answers() {
+		use rac_engine::omni::data_map::{DataMap, MapDisc};
+		use rac_engine::omni::native_host::{relocate_for, Miss};
+		let m = DataMap::parse(super::BASE.data_map).unwrap();
+		assert_eq!(m.disc_sections().filter(|d| d.0 == MapDisc::Jp).count(), 28, "jp -1..26");
+		assert!(m.sections().all(|(_, l)| (-1..27).contains(&l)), "sections() keeps to PAL / USA");
+		let end = super::BASE.exe_data_end;
+		let same = |a: u32| a;
+		let q = |from, loaded, a| relocate_for(&m, end, 27, MapDisc::Jp, from, loaded, &same, a);
+		// xbox-icons' bank (USA 0x1b1584), difficulty's game state (USA 0x1a8bb0), xbox-icons' table (USA 0x1b96c0)
+		assert_eq!((q(None, Some(-1), 0x1b1584), q(None, Some(0), 0x1b1584), q(None, Some(1), 0x1b1584)), (Ok(0x1b1504), Ok(0x1b18c4), Ok(0x1b1f84)));
+		assert_eq!((q(None, Some(-1), 0x1a8bb0), q(None, Some(0), 0x1a8bb0), q(None, Some(1), 0x1a8bb0)), (Ok(0x1a8bb0), Ok(0x1a8f00), Ok(0x1a8f40)));
+		assert_eq!((q(None, Some(-1), 0x1b96c0), q(None, Some(0), 0x1b96c0)), (Ok(0x1b9640), Ok(0x1bd940)));
+		assert_eq!(q(Some(-1), Some(1), 0x1b1584), Ok(0x1b1f84), "relocate_level_data(-1, ..) = the executable's numbering");
+		assert_eq!(q(None, None, 0x1b1584), Err(Miss::NoProgram));
+		for level in 0..27 {
+			for a in [0x1a8bb0u32, 0x1b1584, 0x1b96c0] {
+				let reference = m.reverse(MapDisc::Usa, -1, a).expect("a USA boot global has a level-0 number");
+				let there = m.lookup(MapDisc::Jp, level, reference).unwrap_or_else(|| panic!("0x{a:x} jp level {level}"));
+				assert_eq!(q(None, Some(level), a), Ok(there), "0x{a:x} jp level {level}");
+				assert_eq!(m.reverse(MapDisc::Jp, level, there), Some(reference), "round trip 0x{a:x} jp level {level}");
+			}
+		}
+		// [b16 M2] difficulty's weapon table (USA level 0 0x2624F0, relocate_level_data(0, ..)): answered on every JP level, back through the
+		// round trip; JP level 0 = 0x2664f0 [C segments_jp.tsv: PAL 0x262570 + 0x3f80], the value the JP fault's stack held (tour_b15 modDiff).
+		for level in 0..27 {
+			let there = q(Some(0), Some(level), 0x2624f0).unwrap_or_else(|e| panic!("weapon table jp level {level}: {e:?}"));
+			assert_eq!(m.reverse(MapDisc::Jp, level, there), Some(0x2624f0), "weapon table round trip jp level {level}");
+			let usa = relocate_for(&m, end, 27, MapDisc::Usa, Some(0), Some(level), &same, 0x2624f0);
+			assert!(usa.is_ok(), "weapon table usa level {level}: {usa:?}");
+		}
+		assert_eq!(q(Some(0), Some(0), 0x2624f0), Ok(0x2664f0));
+		assert_eq!(relocate_for(&m, end, 27, MapDisc::Usa, Some(0), Some(0), &same, 0x2624f0), Ok(0x2624f0), "USA level 0 is the numbering");
+	}
+
+	/// [J2E3] The JP record: USA's specs then JP's, JP's words (the level word 0x1a79f8), "ntsc" in the discs, difficulty /
+	/// ng-plus-plus not refused (JP batch 16: on USA neither), the shared refusals kept, the program reader on JP's signatures.
+	#[test]
+	fn jp_record_and_refusals() {
+		crate::disc_usa::tests::as_jp(|| {
+			let g = super::jp_game();
+			assert_eq!(g.reloc, super::jp_reloc());
+			assert!(g.reloc.starts_with(super::RELOC_USA) && g.reloc.ends_with(super::RELOC_JP));
+			assert_eq!(g.level_word, 0x1a79f8);
+			assert!(super::usa(), "mods are told the NTSC name on JP");
+			assert!(g.binding.contains("\"ntsc\""));
+			let j = rac_engine::omni::json::parse(g.binding).unwrap();
+			let r = j.get("refuse_mods").unwrap();
+			for id in ["difficulty", "ng-plus-plus"] {
+				assert!(r.get(id).is_none(), "{id} runs on JP");
+			}
+			assert!(r.get("multiplayer").is_some() && r.get("keyboard-mouse").is_some());
+			rac_engine::omni::binding::Binding::parse(g.binding).expect("the JP binding parses");
+			assert_eq!(super::program_in_ram(&[0u8; 16]), None, "no JP image in a short RAM");
+		});
+		let u = rac_engine::omni::json::parse(super::usa_game().binding).unwrap();
+		assert!(u.get("refuse_mods").unwrap().get("difficulty").is_none(), "USA runs it too");
+	}
+
+	/// [OR2b] The JP spec text parses whole and its blocks override USA's for the same id (`parse_specs` keeps the later block: shown on a
+	/// two-block text first); ids JP does not name keep the USA spec.
+	#[test]
+	fn jp_specs_override_usa() {
+		use rac_engine::omni::hooks::parse_specs;
+		let two = "hook a.b\nreloc first entry 0x100 len 0x8\nmhash 0x1\nhook a.b\nreloc second entry 0x200 len 0xc\nmhash 0x2\n";
+		let s = parse_specs(two);
+		assert_eq!((s["a.b"].name.as_str(), s["a.b"].len, s["a.b"].mhash), ("second", 0xc, 2), "the later block wins");
+		let jp = parse_specs(super::RELOC_JP);
+		assert_eq!(jp.len(), super::RELOC_JP.lines().filter(|l| l.starts_with("hook ")).count(), "every JP spec parses");
+		let all = parse_specs(super::jp_reloc());
+		let usa = parse_specs(super::RELOC_USA);
+		for (id, name, len) in [
+			("rac2.level.load", "rac2_level_load_jp", 0xd3c),
+			("rac2.armor_vendor.buy", "rac2_armor_vendor_buy_jp", 0x200),
+			("rac2.moby.nanotech_ball.update", "rac2_nanotech_ball_jp", 0xff0),
+			("rac2.vendor.draw_list", "rac2_vendor_draw_list_jp", 0x600),
+			// [OR3] per-level moby updates: JP data offsets moved / the true length (rc2/tools/mkspec_omni_jp3.py)
+			("rac2.moby.box_breaker_pickup.update", "rac2_box_breaker_pickup_jp", 0x610),
+			("rac2.moby.charge_boots_rider.update", "rac2_charge_boots_rider_jp", 0x6b4),
+			("rac2.moby.dynamo_pickup.update", "rac2_dynamo_pickup_jp", 0x27c),
+			("rac2.moby.glider_pickup.update", "rac2_glider_pickup_jp", 0x1d8),
+			("rac2.moby.hypnomatic_maker.update", "rac2_hypnomatic_maker_jp", 0x938),
+			("rac2.moby.levitator_seller.update", "rac2_levitator_seller_jp", 0x83c),
+			("rac2.moby.race_controller.update", "rac2_race_controller_jp", 0x1418),
+			("rac2.moby.swingshot_area.update", "rac2_swingshot_area_jp", 0x7dc),
+			("rac2.moby.thermanator_seller.update", "rac2_thermanator_seller_jp", 0xb20),
+			("rac2.moby.tractor_beam_seller.update", "rac2_tractor_beam_seller_jp", 0x950),
+		] {
+			let r = &all[id];
+			assert_eq!((r.name.as_str(), r.len), (name, len), "{id}");
+			assert_ne!(r.mhash, usa[id].mhash, "{id}: not the USA spec");
+		}
+		assert_eq!(all.len(), usa.len(), "JP adds no id of its own");
+		assert_eq!(all["rac2.weapon.take_ammo"].name, "rac2_take_ammo_usa", "an id JP does not name keeps USA's spec");
+		assert_eq!(all["rac2.omni.weapon.scene_start"].name, "rac2_weapon_scene_start_usa", "scene_start: USA's spec binds JP (rows only)");
+	}
+
 	/// [b86 O] The program-in-RAM reader on bank states (skipped without them): the code wins over the level word (a trip writes the word
 	/// first), an empty image is none; USA: no signature = none.
 	#[test]
@@ -355,13 +494,13 @@ mod tests {
 		assert_eq!(super::usa_program(&vec![0u8; 0x40_0000]), None);
 		assert_eq!(super::pal_program(&[0u8; 16]), None, "a short image");
 		for (state, level) in [("0040", 1), ("0320", 7), ("0120", 26)] {
-			let Ok(mut ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
+			let Ok(mut ram) = std::fs::read(format!("./rac2/states/fg1/{state}/eeMemory.bin")) else { return };
 			assert_eq!(super::pal_program(&ram), Some(level), "state {state}");
 			let w = (ee_oracle::rc2::LEVEL & 0x1ff_fffc) as usize;
 			ram[w..w + 4].copy_from_slice(&((level + 1) % 27).to_le_bytes()); // the word of the next level
 			assert_eq!(super::pal_program(&ram), Some(level), "state {state}: the word does not decide");
 		}
-		for (dump, want) in [("DEVTREE/scratch_rc2_hf/hf1/fo2/dumps_no/ram00790.bin", -1), ("DEVTREE/scratch_rc2_hf/hf1/fo2/dumps_quitc/ram03600.bin", -1)] {
+		for (dump, want) in [("./scratch_rc2_hf/hf1/fo2/dumps_no/ram00790.bin", -1), ("./scratch_rc2_hf/hf1/fo2/dumps_quitc/ram03600.bin", -1)] {
 			let Ok(ram) = std::fs::read(dump) else { continue };
 			assert_eq!(super::pal_program(&ram), Some(want), "{dump}");
 		}
@@ -522,22 +661,21 @@ mod tests {
 		assert!(r.get("multiplayer").and_then(|x| x.str()).is_some() && r.get("keyboard-mouse").and_then(|x| x.str()).is_some());
 	}
 
-	/// [b102 fo] The USA binding refuses difficulty and ng-plus-plus with a reason; PAL keeps running them; the shared refusals stay.
+	/// [b16] The USA binding runs difficulty and ng-plus-plus as PAL does (refused before the loader fix); the shared refusals stay.
 	#[test]
-	fn usa_refuses_the_level_load_mods() {
+	fn usa_runs_the_level_load_mods() {
 		let usa = rac_engine::omni::json::parse(super::usa_game().binding).unwrap();
 		let pal = rac_engine::omni::json::parse(BINDING).unwrap();
 		let (ru, rp) = (usa.get("refuse_mods").unwrap(), pal.get("refuse_mods").unwrap());
-		for (id, _) in super::USA_REFUSE {
-			assert!(ru.get(id).and_then(|x| x.str()).is_some_and(|w| w.contains("USA")), "{id} refused on USA");
-			assert!(rp.get(id).is_none(), "{id} runs on PAL");
+		for id in ["difficulty", "ng-plus-plus"] {
+			assert!(ru.get(id).is_none() && rp.get(id).is_none(), "{id} runs on USA and PAL");
 		}
 		for id in ["multiplayer", "keyboard-mouse"] {
 			assert_eq!(ru.get(id).and_then(|x| x.str()), rp.get(id).and_then(|x| x.str()), "{id}: the shared refusal stays");
 		}
-		// The loader's own parse of the USA text sees them too (engine binding.rs `refuse_mods`).
+		// The loader's own parse of the USA text has no refusal for them (engine binding.rs `refuse_mods`).
 		let n2 = rac_engine::omni::layout::ntsc2_as_ntsc(super::usa_game().binding).unwrap();
-		assert!(n2.contains("\"ng-plus-plus\"") && n2.contains("\"difficulty\""));
+		assert!(!n2.contains("\"ng-plus-plus\"") && !n2.contains("\"difficulty\""));
 	}
 
 	#[test]
@@ -585,7 +723,7 @@ mod tests {
 	fn the_camera_projects_the_hero_on_the_bank() {
 		use rac_engine::omni::draw_w2s::project;
 		for state in ["0012", "0310"] {
-			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
+			let Ok(ram) = std::fs::read(format!("./rac2/states/fg1/{state}/eeMemory.bin")) else { return };
 			let (eye, fwd, up, scalar) = camera_of(&ram).expect("a camera");
 			let h = crate::omni_dyn::hero(&ram).unwrap();
 			let p = [0, 4, 8].map(|k| f32::from_bits(rd32(&ram, h as usize + 0x10 + k).unwrap()));

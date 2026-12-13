@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// After the machine is booted, before its first field (R&C1: `Retail::load`): hands over R&C2's part and starts the loader.
 pub fn init(c: &mut Cpu) {
+	// [J2E3] JP (SCPS-15056) runs mods as USA: the record `omni_bind::game()` (JP addresses, USA specs), the native mods' data map in the
+	// `jp L` sections of rac2_data.txt (USA level-0 numbering, mods are told "ntsc2")
+	rac_engine::omni::game_ext::set_data_disc(data_disc);
 	rac_engine::omni::game_ext::set_readers(crate::omni_bind::READERS);
 	rac_engine::omni::game_ext::set_unbound(&crate::omni_bind::UNBOUND); // [b57 A] before the host table is built
 	rac_engine::omni::game_ext::set_dyn_window(crate::omni_dyn::map); // [b58 O]
@@ -28,6 +31,18 @@ pub fn init(c: &mut Cpu) {
 	ee_oracle::ver::on_rebuild(rebuilt);
 	rebuild_if_hooked(c);
 	MODS_RUNNING.store(rac_engine::omni::live_settings::any_loaded(), Ordering::Relaxed); // [b104 FO RV4b-F2] no list built
+}
+
+/// [J2E3] The data-map sections of the disc that runs.
+fn data_disc() -> rac_engine::omni::data_map::MapDisc {
+	use rac_engine::omni::data_map::MapDisc;
+	if crate::disc_usa::jp() {
+		MapDisc::Jp
+	} else if crate::disc_usa::usa() {
+		MapDisc::Usa
+	} else {
+		MapDisc::Pal
+	}
 }
 
 fn rebuilt(_ram: &[u8]) {

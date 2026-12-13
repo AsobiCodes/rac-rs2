@@ -16,6 +16,7 @@ rac-formats = { path = "../formats" }
 rac-engine = { path = "../engine" }
 bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 pollster = "1.0.1"
+rayon = "1.12.0"
 wgpu = "30.0.1"
 winit = "0.30.13"
 ee-oracle = { path = "../../../oracle" }

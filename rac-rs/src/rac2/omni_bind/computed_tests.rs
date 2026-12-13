@@ -86,7 +86,7 @@ fn the_in_hand_words_map_to_the_usa_words_d3_read() {
 #[test]
 fn on_the_bank_the_table_is_found_and_the_answer_is_sane() {
 	for state in ["0011", "0028", "0310"] {
-		let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
+		let Ok(ram) = std::fs::read(format!("./rac2/states/fg1/{state}/eeMemory.bin")) else { return };
 		let t = crate::modern_grid::find_items(&ram).unwrap_or(0);
 		assert!(t != 0 && t % 4 == 0, "state {state}: table {t:#x}");
 		let held = rd(&ram, HELD).unwrap();

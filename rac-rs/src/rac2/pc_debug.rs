@@ -13,8 +13,8 @@
 //! - F8 +10000 bolts (0x1a7a80, once per press; capped at 9999999 [I]: R&C1's HUD limit; R&C2's counter showed 6 digits).
 //! All addresses [C] rac2/notes_gamefacts.md (fixed boot data in every level). The window thread records the presses; the game
 //! thread applies them between two fields (`pre_field`). The title shows the state ("GOD ON", "AMMO ON") and the last event for
-//! 3 s. Test: RAC2_DEBUGKEYS_FEED=`FIELD:LETTERS;...` presses at that game field (g = F7, a = F6, b = F8; also with Debug mode off
-//! is ignored) plus `hN` (health = N after that field's top-up) for a proof run; each top-up is logged.
+//! 3 s. Test: RAC2_DEBUGKEYS_FEED=`FIELD:LETTERS;...` presses at that game field (g = F7, a = F6, r = Shift+F6, b = F8; needs the debug keys on (RAC_DEBUG_KEYS=1, `debug=on`
+//! or RAC_DEV_TOOLS=1): with Debug mode off the feed does nothing, no log line) plus `hN` (health = N after that field's top-up) for a proof run; each top-up is logged.
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -28,12 +28,12 @@ const BOLT_ADD: i32 = 10_000;
 const BOLT_CAP: i32 = 9_999_999;
 const NOTE_FOR: Duration = Duration::from_secs(3);
 
-const P_GOD: u32 = 1;
-const P_AMMO: u32 = 2;
+use rac_engine::debug_assist::{self, GOD as P_GOD, AMMO as P_AMMO, BOTH};
 const P_BOLTS: u32 = 4;
 static PENDING: AtomicU32 = AtomicU32::new(0);
 
 struct St {
+	saved: Option<u32>,
 	god: bool,
 	ammo: Option<[u32; SLOTS]>,
 	note: Option<(String, Instant)>,
@@ -45,7 +45,7 @@ struct St {
 	retry: u32,
 }
 
-static ST: Mutex<St> = Mutex::new(St { god: false, ammo: None, note: None, feed: None, lvl: 0, items: None, retry: 0 });
+static ST: Mutex<St> = Mutex::new(St { saved: None, god: false, ammo: None, note: None, feed: None, lvl: 0, items: None, retry: 0 });
 
 /// Window: a key press; true = taken (Debug mode on and one of F3 / F6 / F7 / F8: F3 draw distance A/B (pc_devtools.rs), F6 ammo,
 /// F7 god, F8 bolts). F4 (planet list) is pc_devtools.rs `list_key`, ahead of every handler.
@@ -55,7 +55,7 @@ pub fn key(k: winit::keyboard::KeyCode) -> bool {
 		return false;
 	}
 	let p = match k {
-		K::F6 => P_AMMO,
+		K::F6 => debug_assist::f6(),
 		K::F7 => P_GOD,
 		K::F8 => P_BOLTS,
 		K::F3 => {
@@ -93,6 +93,7 @@ fn feed_at(s: &mut St, field: u64) -> (u32, Option<u32>) {
 	let (mut p, mut h) = (0, None);
 	for (_, letters) in feed.iter().filter(|e| e.0 == field) {
 		p |= letters.chars().map(|c| match c {
+			'r' => BOTH,
 			'g' => P_GOD,
 			'a' => P_AMMO,
 			'b' => P_BOLTS,
@@ -117,6 +118,9 @@ pub fn pre_field(m: &mut ee_oracle::Machine, field: u64) {
 	let (fed, poke) = feed_at(&mut s, field);
 	let p = PENDING.swap(0, Ordering::Relaxed) | fed;
 	let log = s.feed.as_ref().is_some_and(|f| !f.is_empty());
+	let (god, ammo) = (s.god, s.ammo.is_some());
+	let combo = p & BOTH != 0;
+	let p = debug_assist::edges(&mut s.saved, god, ammo, p);
 	if p & P_GOD != 0 {
 		s.god = !s.god;
 		s.note = Some((format!("GOD {}", if s.god { "ON" } else { "OFF" }), Instant::now()));
@@ -133,6 +137,11 @@ pub fn pre_field(m: &mut ee_oracle::Machine, field: u64) {
 			(true, true) => "AMMO ON (FULL)".into(),
 			(true, false) => "AMMO ON (NEVER LESS: MAX TABLE NOT FOUND)".into(),
 		}, Instant::now()));
+	}
+	if combo {
+		let msg = if s.saved.is_some() { "GOD + AMMO ON" } else { "DEBUG SETTINGS RESTORED" };
+		eprintln!("debug keys: field {field}: {msg}");
+		s.note = Some((msg.into(), Instant::now()));
 	}
 	if p & P_BOLTS != 0 {
 		let b = (m.rd32(crate::disc_usa::va(BOLTS)) as i32).saturating_add(BOLT_ADD).min(BOLT_CAP);
@@ -262,6 +271,7 @@ fn warp(m: &mut ee_oracle::Machine, s: &mut St, field: u64) {
 pub fn menu_off() {
 	PENDING.store(0, Ordering::Relaxed);
 	let Ok(mut s) = ST.lock() else { return };
+	s.saved = None;
 	s.god = false;
 	s.ammo = None;
 	s.note = None;
@@ -304,7 +314,8 @@ mod tests {
 
 	#[test]
 	fn the_feed_parses_presses_and_pokes() {
-		let mut s = super::St { god: false, ammo: None, note: None, lvl: 0, items: None, retry: 0, feed: Some(vec![(5, "gab".into()), (9, "h2".into())]) };
+		let mut s = super::St { saved: None, god: false, ammo: None, note: None, lvl: 0, items: None, retry: 0, feed: Some(vec![(5, "gab".into()), (9, "h2".into()), (10, "r".into())]) };
+		assert_eq!(super::feed_at(&mut s, 10), (super::BOTH, None));
 		assert_eq!(super::feed_at(&mut s, 5), (7, None));
 		assert_eq!(super::feed_at(&mut s, 9), (0, Some(2)));
 		assert_eq!(super::feed_at(&mut s, 6), (0, None));

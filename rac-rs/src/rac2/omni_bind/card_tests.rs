@@ -121,7 +121,7 @@ fn the_words_are_read_from_ram_with_the_slot_as_a_signed_half() {
 /// Real RAM of runs where they are on this PC (skipped elsewhere): the title, the intro after New Game, a USA load.
 #[test]
 fn real_dumps() {
-	let pal = |f: &str| std::fs::read(format!("DEVTREE/scratch_rc2_hf/hf1/fo2/dumps_no/{f}")).ok();
+	let pal = |f: &str| std::fs::read(format!("./scratch_rc2_hf/hf1/fo2/dumps_no/{f}")).ok();
 	if let (Some(title), Some(intro)) = (pal("ram00540.bin"), pal("ram00900.bin")) {
 		let t = words_of(&title, |a| a, 0x1a7a78, None);
 		assert_eq!((t.state, t.cmd, t.level), (2, -1, -1));
@@ -130,7 +130,7 @@ fn real_dumps() {
 		assert_eq!(i.level, 0);
 		assert!(!front_of(&i));
 	}
-	if let Ok(usa) = std::fs::read("DEVTREE/scratch_rc2_b42/b71/m/d_ld_usa/ram00760.bin") {
+	if let Ok(usa) = std::fs::read("./scratch_rc2_b42/b71/m/d_ld_usa/ram00760.bin") {
 		let u = words_of(&usa, |a| a - 0x80, 0x1a79f8, None);
 		assert_eq!((u.state, u.cmd, u.cur, u.level), (0xe, -1, 0, 0));
 		assert!(front_of(&u), "the USA load has written level 0 while it runs");

@@ -7,10 +7,9 @@
 //! plus R&C1's PC words for the stat labels and hints.
 use crate::modern_grid_page::{fill, text, uv_of};
 use crate::modern_load::{Facts, Mode, Question, OPTIONS_TAB};
-use crate::modern_pages::{self, Look, BACK, NO, QUIT, SELECT, YES};
+use crate::modern_pages::{self, Look, QUIT};
 use crate::modern_screen::{Facts as ScreenFacts, Kind};
 use rac_engine::ui::keycaps::{self, Cap};
-use rac_engine::ui::kit::data::{Hint, HintKind};
 use rac_engine::ui::kit::page::{Dialog, DialogButton, MenuButton, PageRow, PageScreen, Panel, Stat, HINT_Y};
 use rac_engine::ui::prim::{Align, FontRole, Prim, Rect, Rgba, Symbol};
 use rac_engine::ui::theme::*;
@@ -26,7 +25,6 @@ pub const SAVED: T5 = ["Saved", "Sauvegard\u{e9}", "Gespeichert", "Guardado", "S
 pub const PICTURE: [f32; 4] = [173.0, 113.0, 305.0, 99.0];
 const TV_ASPECT: f32 = 4.0 / 3.0;
 const OV_W: f32 = 512.0;
-const OV_H: f32 = 448.0;
 const GAP: f32 = 16.0;
 /// The tallest the picture gets, and the room kept above the hint bar.
 const PIC_H: f32 = 150.0;
@@ -57,10 +55,15 @@ fn cards(f: &Facts, sel: usize, lang: usize) -> Vec<PageRow> {
 }
 
 /// Retail's message box as the kit's dialog: the game's lines; a question gets Circle = Yes (Enter) and Triangle = No (Esc), as
-/// R&C1's Overwrite page; "Saving ..." no buttons.
+/// R&C1's Overwrite page; "Saving ..." no buttons. [J2T] The words: the disc's own on the Japanese disc (`modern_card_box::yes_no_words`).
 pub fn dialog(q: &Question, lang: usize) -> Dialog {
-	let b = |symbol, cap, t: &T5| DialogButton { symbol, key: keycaps::name(cap).to_string(), text: word(t, lang).to_string() };
-	let buttons = if q.yes_no { vec![b(Symbol::Circle, Cap::Enter, &YES), b(Symbol::Triangle, Cap::Esc, &NO)] } else { Vec::new() };
+	dialog_with(q, crate::modern_card_box::yes_no_words(lang))
+}
+
+/// `dialog` with the Yes / No words given (pure).
+pub fn dialog_with(q: &Question, (yes, no): (String, String)) -> Dialog {
+	let b = |symbol, cap, text: String| DialogButton { symbol, key: keycaps::name(cap).to_string(), text };
+	let buttons = if q.yes_no { vec![b(Symbol::Circle, Cap::Enter, yes), b(Symbol::Triangle, Cap::Esc, no)] } else { Vec::new() };
 	Dialog { lines: q.lines.clone(), buttons }
 }
 
@@ -68,8 +71,11 @@ pub fn dialog(q: &Question, lang: usize) -> Dialog {
 pub fn build(f: &Facts, sel: usize, look: Look) -> Built {
 	let extra = f.no_save.as_ref().map(|t| PageRow { label: t.clone(), ..Default::default() });
 	let panel = Panel::Cards { caption: f.caption.clone(), side: String::new(), cards: cards(f, sel, look.lang), extra: extra.clone() };
-	let hints = vec![Hint { kind: HintKind::Change, text: word(&SELECT, look.lang).to_string() }, Hint { kind: crate::modern_pages::back_kind(look.device), text: word(&BACK, look.lang).to_string() }]; // [b46 U6]
-	let screen = if f.title {
+	let hints = slot_hints::hints(f, look, rac_engine::ui::input::circle_confirms()); // [JP slot fix] Select = Cross on every disc
+	let screen = if f.standalone() {
+		// Record 34 has neither a title parent nor pause tabs.
+		PageScreen { panel, hints, device: look.device, glyphs: look.glyphs, ..Default::default() }
+	} else if f.title {
 		// The title root's buttons with the page's entry selected and inert (R&C1 title.rs `build`: New Game for Save, Load).
 		let entry = if f.mode == Mode::Save { 0 } else { 1 };
 		let mut menu: Vec<MenuButton> = f.rows.iter().enumerate().map(|(i, t)| MenuButton { text: t.clone(), selected: i == entry, live: false }).collect();
@@ -90,7 +96,7 @@ pub fn build(f: &Facts, sel: usize, look: Look) -> Built {
 /// Where the picture goes under the cards panel `panel` (design space): left-aligned with the panel, as tall as the room above the
 /// hint bar allows (at most `PIC_H`), with the crop's aspect on a 4:3 TV.
 pub fn hole(panel: Rect) -> Rect {
-	let aspect = (PICTURE[2] * TV_ASPECT) / (PICTURE[3] * OV_W / OV_H);
+	let aspect = (PICTURE[2] * TV_ASPECT) / (PICTURE[3] * OV_W / crate::modern_grid_page::ov_rows());
 	let top = panel.bottom() + GAP;
 	// [b102 C1] Modern 2.0 draws its hint row higher (page2::HINT_Y 656): the picture ran under "Select / Back" at every aspect
 	let hint_y = if rac_engine::ui::skin::v2() { rac_engine::ui::kit::page2::HINT_Y } else { HINT_Y };
@@ -171,6 +177,8 @@ pub fn with_picture(prims: Vec<Prim>, pic: Option<&(Rect, Vec<Prim>)>) -> Vec<Pr
 	out
 }
 
+#[path = "modern_load_hints.rs"]
+pub mod slot_hints;
 #[path = "modern2_load.rs"]
 mod v2;
 #[cfg(test)]

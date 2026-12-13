@@ -7,9 +7,12 @@
 //! Facts [C] (rac2/notes_vendor_map.md 1.2, 1.3, 5.4; RAM dumps runs/vendmap/r0125 of bank state 0125, lane scr probe):
 //! - Game mode word 0x1a8f80 (level 1: 0x1a8fc0) = 5 while a shop is up (levels 2,3,4,6,11,12 Gadgetron; 24 = the ship shop).
 //! - Per level (`WORDS`, only level 2 known): current row, stage (0 browse, 2 the quantity / "Purchase?" prompt), quantity on the
-//!   prompt, the row list (0x18-byte rows {slot, kind 1 = ammo, text id [?: not the name, 0xc05 is a card message], 0xcdb, 0, 0},
-//!   ended by a zero row) and the item record table (0xe0 bytes per record: +0x8 u16 name text id (26 Blitz Gun 0xa7a, 22 Chopper
-//!   0xa78, lane scr dump r0125), +0x80 weapon price, +0x88 u16 bolts per round, +0x8e u16 max ammo).
+//!   prompt, the row list (0x18-byte rows {slot, kind 1 = ammo, text id [?: not the name, 0xc05 is a card message], 0xcdb, free,
+//!   mega}; its count word at rows + 0x600, `COUNT_OFF`) and the item record table (0xe0 bytes per record: +0x4 tier byte, +0x8 u16
+//!   name text id (26 Blitz Gun 0xa7a, 22 Chopper 0xa78, lane scr dump r0125), +0x4a / +0x4c u16 next / previous record of the
+//!   weapon's chain, +0x80 weapon price, +0x88 u16 bolts per round, +0x8e u16 max ammo).
+//! - [b126 Q3c, rac-rs2#30] Challenge Mode (New Game+) lists a MEGA row (+0x14 != 0) for an owned weapon: retail names and prices
+//!   it from the weapon's chain record (`chain_rec`), not from the slot map's current record; a row with +0x10 != 0 is free.
 //! - Globals: slot -> record byte map 0x1395e8 (slot 30 -> 60 after the Lancer's upgrade), ammo held 0x139708 + 4 x slot, bolts
 //!   0x1a7a80, level 0x1a7a78.
 //! Every level's cur / stage / qty / rows / table words come from `modern_vendor_find` (the level's copy of the quantity prompt, by
@@ -30,8 +33,26 @@ pub const AMMO: u32 = 0x139708;
 pub const ROW_STRIDE: u32 = 0x18;
 pub const ROW_MARK: u32 = 0xcdb;
 pub const REC_SIZE: u32 = 0xe0;
-/// Rows read at most (the level-12 list has 18 [C bank 0555]).
+/// Rows the mod vendor reader `pc_vendor_hover::mod_view` walks at most (its own 0x10-byte list; not this shop's list).
 pub const MAX_ROWS: usize = 24;
+/// [b126 Q3c] The row count word: vendor block + 0x740 = rows + 0x600 (retail's list builder FUN_002f7578 clears it with
+/// `sw zero, 0x740(a2)`: PAL 0x2f7658, USA 0x2f7568, JP 0x2fa988 [C boot ELFs, b126/Q3/c/cmp_vendor.py]; it equals the zero-ended
+/// row count in all 10 bank vendor states [C b126/Q3/b/scan_vcount.py]). Room for 0x600 / 0x18 = 64 rows (`LIST_CAP`); a New Game+
+/// list (a Mega row and an ammo row per owned weapon) runs past 24 rows, where the old reader cut it.
+pub const COUNT_OFF: u32 = 0x600;
+pub const LIST_CAP: usize = 64;
+/// Row words [C retail weapon price FUN_002f7480, the same offsets on PAL / USA / JP]: +0x10 != 0 = a free weapon row (price 0);
+/// +0x14 != 0 = the Mega offer of an owned weapon (Challenge Mode, builder FUN_002f7578).
+const ROW_FREE: u32 = 0x10;
+const ROW_MEGA: u32 = 0x14;
+/// Record words of the weapon chain [C retail chain walk FUN_00289188]: tier byte, next record, previous record.
+const REC_TIER: u32 = 0x4;
+const REC_NEXT: u32 = 0x4a;
+const REC_PREV: u32 = 0x4c;
+/// Steps the chain walk takes at most each way, and the records it accepts (garbage RAM must not loop or leave the table; retail's
+/// chains are at most 6 records long and the highest id is 118 [C rac2/notes_weapon_levels.md]).
+const CHAIN_STEPS: u32 = 16;
+const CHAIN_IDS: i32 = 0x100;
 /// The table check: record 22 (the Chopper) costs 5000 bolts on every level [C data, boot ELF record].
 const CHECK_ITEM: u32 = 22;
 const CHECK_PRICE: u32 = 5000;
@@ -128,14 +149,66 @@ pub fn read(ram: &[u8], name: &dyn Fn(u32) -> Option<String>) -> Option<Shop> {
 	read_with(ram, &crate::modern_vendor_find::words(ram, level)?, name)
 }
 
-/// `read` with known words. The list ends at a zero row; the weapon rows carry 0xcdb at +0xc, the ammo rows of weapons found
-/// elsewhere (items 12, 14, 17, 18 after them [C bank 0260 0473 0555]) carry 0 or 0xe1 there, so +0xc is not checked.
+/// The tier a weapon's Mega record has in its chain: 1 for the Bomb Glove, Visibomb, Decoy Glove, Tesla Claw and item 0x35, else 2
+/// [C retail FUN_002f7480's switch: the same five cases in the PAL / USA / JP jump tables, b126/Q3/c/jt.py].
+pub fn mega_tier(slot: u32) -> u32 {
+	if matches!(slot, 0xc | 0xe | 0x11 | 0x12 | 0x35) { 1 } else { 2 }
+}
+
+/// Retail's chain walk FUN_00289188 [C]: from record `slot` back to the chain's head by +0x4c, then up to `n` records forward by
+/// +0x4a (stopping at a zero link); the record counts only if its tier byte is `n`. None = retail's "no record" (price 0).
+pub fn chain_rec(ram: &[u8], table: u32, slot: u32, n: u32) -> Option<u32> {
+	let link = |id: i32, off: u32| rd16(ram, table.wrapping_add((id as u32).wrapping_mul(REC_SIZE)).wrapping_add(off)) as u16 as i16 as i32;
+	let ok = |id: i32| (0..CHAIN_IDS).contains(&id);
+	let mut id = slot as i32;
+	let mut steps = 0;
+	while ok(id) && link(id, REC_PREV) != 0 {
+		id = link(id, REC_PREV);
+		steps += 1;
+		if steps > CHAIN_STEPS {
+			return None;
+		}
+	}
+	let mut i = 0;
+	while ok(id) && i < n.min(CHAIN_STEPS) {
+		let s = link(id, REC_NEXT);
+		if s == 0 {
+			break;
+		}
+		(id, i) = (s, i + 1);
+	}
+	(ok(id) && rd8(ram, table + id as u32 * REC_SIZE + REC_TIER) == n).then_some(id as u32)
+}
+
+/// The record a row is named, priced and capped from, and its price: ammo = the slot map's record, bolts per round; a Mega row = the
+/// chain record of `mega_tier` (none: the slot map's record at price 0, as retail's price); a free row = price 0.
+fn row_rec(ram: &[u8], w: &Words, a: u32, slot: u32, ammo: bool) -> (u32, u32) {
+	let rec = w.table + rd8(ram, crate::disc_usa::va(SLOT_MAP) + slot) * REC_SIZE;
+	if ammo {
+		return (rec, rd16(ram, rec + 0x88));
+	}
+	if rd(ram, a + ROW_MEGA) != 0 {
+		return match chain_rec(ram, w.table, slot, mega_tier(slot)) {
+			Some(id) => (w.table + id * REC_SIZE, rd(ram, w.table + id * REC_SIZE + 0x80)),
+			None => (rec, 0),
+		};
+	}
+	(rec, if rd(ram, a + ROW_FREE) != 0 { 0 } else { rd(ram, rec + 0x80) })
+}
+
+/// `read` with known words. The list holds the count word's rows (`COUNT_OFF`; 0 or more than `LIST_CAP` = no shop) and ends early
+/// at a zero row; the weapon rows carry 0xcdb at +0xc, the ammo rows of weapons found elsewhere (items 12, 14, 17, 18 after them
+/// [C bank 0260 0473 0555]) carry 0 or 0xe1 there, so +0xc is not checked.
 pub fn read_with(ram: &[u8], w: &Words, name: &dyn Fn(u32) -> Option<String>) -> Option<Shop> {
 	if rd(ram, w.table + CHECK_ITEM * REC_SIZE + 0x80) != CHECK_PRICE {
 		return None;
 	}
+	let n = rd(ram, w.rows + COUNT_OFF) as usize;
+	if n == 0 || n > LIST_CAP {
+		return None;
+	}
 	let mut rows = Vec::new();
-	for k in 0..MAX_ROWS as u32 {
+	for k in 0..n as u32 {
 		let a = w.rows + k * ROW_STRIDE;
 		let slot = rd(ram, a);
 		if slot == 0 {
@@ -145,8 +218,7 @@ pub fn read_with(ram: &[u8], w: &Words, name: &dyn Fn(u32) -> Option<String>) ->
 			return None;
 		}
 		let ammo = rd(ram, a + 4) == 1;
-		let rec = w.table + rd8(ram, crate::disc_usa::va(SLOT_MAP) + slot) * REC_SIZE;
-		let price = if ammo { rd16(ram, rec + 0x88) } else { rd(ram, rec + 0x80) };
+		let (rec, price) = row_rec(ram, w, a, slot, ammo);
 		let name = name(rd16(ram, rec + 8)).unwrap_or_default();
 		rows.push(Row { slot, ammo, name, price, owned: rd(ram, crate::disc_usa::va(AMMO) + 4 * slot), max: rd16(ram, rec + 0x8e) });
 	}
@@ -343,6 +415,12 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	} else {
 		None
 	};
+	if !rac_engine::ui::is_open() { // [b130 W m3] an engine UI over a tripped page does not end the trip: the flag keeps its last value
+		crate::watchdog::screen(crate::watchdog::Host::Vendor, shop.is_some());
+	} else {
+		crate::watchdog::covered(crate::watchdog::Host::Vendor); // [b131 E2 n1]
+	}
+	let shop = if crate::watchdog::host_tripped(crate::watchdog::Host::Vendor) { None } else { shop };
 	let Some(shop) = shop else {
 		*lock(&SHOP) = None;
 		*lock(&ASK) = None;
@@ -371,12 +449,22 @@ fn drive(g: &mut Game, mut shop: Shop, b: u16, words: Option<&Words>) -> (u16, S
 		ask = None;
 	}
 	let live = !shop.prompt() && !hand::pending() && !g.pulse.busy();
-	let k = nav(&mut g.nav, live, shop.cur, out, new);
+	// [b127 P3] "Refill all ammo" Off = retail: no focus on the row, no Square start, Square stays the game's, no BuyAll request.
+	let refill_on = crate::modern_vendor_buyall::enabled();
+	let k = if refill_on {
+		nav(&mut g.nav, live, shop.cur, out, new)
+	} else {
+		g.nav = Nav::default();
+		crate::modern_vendor_buyall::Keys { pad: out, ask: None, start: false }
+	};
 	out = k.pad;
-	if (new & SQUARE_B != 0 && !shop.prompt()) || k.start {
+	if refill_on && ((new & SQUARE_B != 0 && !shop.prompt()) || k.start) {
 		ask = Some(Ask::BuyAll);
 	} else if k.ask.is_some() {
 		ask = k.ask;
+	}
+	if !refill_on && matches!(ask, Some(Ask::BuyAll | Ask::AllFocus(_))) {
+		ask = None; // a click on a row the page no longer draws
 	}
 	match ask {
 		Some(Ask::BuyAll) => {
@@ -399,7 +487,7 @@ fn drive(g: &mut Game, mut shop: Shop, b: u16, words: Option<&Words>) -> (u16, S
 		}
 		None => {}
 	}
-	if !shop.prompt() {
+	if refill_on && !shop.prompt() {
 		out &= !SQUARE_B;
 	}
 	if hand::pending() {

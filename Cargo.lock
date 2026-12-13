@@ -2722,6 +2722,7 @@ dependencies = [
  "pollster",
  "rac-engine",
  "rac-formats",
+ "rayon",
  "wgpu",
  "winit",
 ]

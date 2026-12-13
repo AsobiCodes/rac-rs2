@@ -75,6 +75,9 @@ fn apply(o: &PcOptions, old: Option<&PcOptions>) {
 	crate::modern_rows_fire::init(o);
 	crate::modern_rows_snow::init(o); // [PC] Snow & sand (rac2/modern_rows_snow.rs)
 	crate::modern_rows_detail::init(o); // [b104 BM-2] Surface detail (rac2/modern_rows_detail.rs)
+	rac_engine::achievements::popup::init(o); // [b133 T] achpopup=
+	crate::modern_rows_lava::init(o); // [b133 LV2] Lava (rac2/modern_rows_lava.rs)
+	crate::modern_rows_wfx::init(o);// [b126 O] Weapon effects (rac2/modern_rows_wfx.rs)
 	// Underwater look (launcher key `underwater`, no menu row, as R&C1): rac2/under.rs feeds the camera flag.
 	rac_engine::viewer::under_choice::init(o);
 	// [b45 P2] Brightness / Contrast follow the file (engine picture_adjust); Resolution and Frame Generation are read once at the start
@@ -267,6 +270,7 @@ pub fn reset_sizes() -> bool {
 	let r = change(|o| {
 		o.extra_set("renderscale", None);
 		rac_engine::viewer::aspect_box::set_from_ui(o, 0);
+		rac_engine::viewer::upscale_choice::set_kind(o, 0); // [b127 PA] as R&C1: a lasting error also puts the Upscaler Off
 	});
 	if let Err(e) = r {
 		eprintln!("rac2: PC options: cannot save the size reset: {e}");
@@ -299,6 +303,10 @@ pub fn cold_language() {
 /// AUDIO.WAD / SCENE*.WAD hold one language [I from the file sizes, b70 handoff_U2.md]), so a remembered `lang=` (or COLD_LANG)
 /// is not used there and the console reports English; the file keeps the remembered language for the PAL disc. PAL: nothing.
 pub fn disc_language() {
+	if crate::disc_usa::jp() {
+		ee_oracle::cold::set_language(0); // [J2D] JP: the console reports Japanese (OSD 0) [I]; no remembered language
+		return;
+	}
 	if !crate::disc_usa::usa() {
 		return;
 	}
@@ -310,7 +318,7 @@ pub fn disc_language() {
 
 /// [b72 V] The language of the PC words (menus, controls page): English on the USA disc (its texts are English only), else `lang=`.
 pub fn ui_lang() -> Option<Lang> {
-	ui_lang_for(crate::disc_usa::usa(), get().lang)
+	ui_lang_for(crate::disc_usa::ntsc_line(), get().lang) // [J2D] JP: PC words English
 }
 
 fn ui_lang_for(usa: bool, file: Option<Lang>) -> Option<Lang> {
@@ -325,23 +333,67 @@ static SEEN_WORD: Mutex<u32> = Mutex::new(u32::MAX);
 /// remembered or Setup language makes that write equal the file (no write), and an unset one is English = the word's 0.
 pub const LANG_WATCH_FROM: u64 = 4;
 
+/// The card's load states (0xd -> 0xe, rac2/notes_card.md; `omni_bind::card::is_loading`).
+pub fn card_loading(state: u32) -> bool {
+	crate::omni_bind::card::is_loading(state)
+}
+
 /// Game thread, every field from `LANG_WATCH_FROM` (host/game.rs): the game's language byte (`addrs::LANG`). A change after the
 /// first look (the player picked a language on the title's Options page, FUN_002d6730 case 9) is remembered in the file as
-/// `lang=`, so the next cold boot starts in it (parity row 57).
-pub fn watch_language(word: u32, field: u64) {
-	if crate::disc_usa::usa() {
-		return; // [b72 V] English only: nothing to remember
+/// `lang=`, so the next cold boot starts in it (parity row 57). [b126 L2, ledger R63] The language byte is part of a save record
+/// (options block 0x1a7c18..0x1a7c40), so a card load copies the save's language over it: a change while a load runs (`busy` = the card
+/// state is 0xd / 0xe now or was in the field before) is never the player's choice and is not remembered. Returns the byte to write
+/// back into RAM when the file holds a `lang=` and the word differs from it (after a load, and at the first look = a quick load / state
+/// start): the player's language wins over the save's. No `lang=`: retail (the save's language stays).
+pub fn watch_language(word: u32, field: u64, busy: bool) -> Option<u8> {
+	if crate::disc_usa::ntsc_line() {
+		return None; // [b72 V] English only: nothing to remember ([J2D] JP: one language)
 	}
-	let prev = std::mem::replace(&mut *SEEN_WORD.lock().unwrap_or_else(|e| e.into_inner()), word);
+	let file = get().lang;
+	let mut seen = SEEN_WORD.lock().unwrap_or_else(|e| e.into_inner());
+	let prev = *seen;
 	if prev == u32::MAX {
 		eprintln!("rac2: language word {word} at field {field} (first look)");
 	}
-	if let Some(l) = remembered_change(prev, word, get().lang) {
+	let (remember, back) = language_step(prev, word, file, busy, std::env::var_os("COLD_LANG").is_some());
+	*seen = back.map_or(word, |b| b as u32);
+	drop(seen);
+	if let Some(b) = back {
+		eprintln!("rac2: PC options: language word {word} -> {b} (the file's language wins over a save's)");
+	}
+	if let Some(l) = remember {
 		eprintln!("rac2: PC options: language {} remembered", l.code());
 		if let Err(e) = change(|o| o.lang = Some(l)) {
 			eprintln!("rac2: PC options: cannot write the language: {e}");
 		}
 	}
+	back
+}
+
+/// The card state was a load in the field before (`lang_field`).
+static LOAD_PREV: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Game thread, every field from `LANG_WATCH_FROM` (host/game.rs): reads the language byte and the card state, runs `watch_language`
+/// and writes its answer back into RAM (recorded for replays).
+pub fn lang_field(m: &mut ee_oracle::Machine, field: u64) {
+	use std::sync::atomic::Ordering::Relaxed;
+	let now = card_loading(m.rd32(crate::disc_usa::va(crate::omni_bind::card::STATE)));
+	let busy = now || LOAD_PREV.swap(now, Relaxed);
+	let a = crate::disc_usa::va(crate::addrs::LANG);
+	if let Some(b) = watch_language(m.rd8(a) as u32, field, busy) {
+		m.cpu.mem.wr8(a, b);
+		crate::pc_rec::note_write(crate::pc_rec::Stage::After, a, &[b]);
+	}
+}
+
+/// One field of the watch: (language to remember, byte to write back). `forced`: COLD_LANG forces the console language (tests and
+/// tools): the file is not the truth then, no write-back.
+fn language_step(prev: u32, now: u32, file: Option<Lang>, busy: bool, forced: bool) -> (Option<Lang>, Option<u8>) {
+	let back = file.filter(|l| l.word() != now && !forced).map(|l| l.word() as u8);
+	if prev == u32::MAX || busy {
+		return (None, back);
+	}
+	(remembered_change(prev, now, file), None)
 }
 
 /// The language to write when the word went `prev` -> `now` (`file` = what the file holds): only a real change of a valid word.

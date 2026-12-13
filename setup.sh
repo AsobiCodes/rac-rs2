@@ -9,7 +9,7 @@
 #
 # Steps, in order:
 #   (a)  the tools: download and unpack Rust, Python and the C linker (once; skipped when they are there)
-#   (b)  check that the .iso is Ratchet & Clank 2 PAL/EU (SCES-51607) or Going Commando USA v2.00 (SCUS-97268)
+#   (b)  check that the .iso is Ratchet & Clank 2 PAL/EU (SCES-51607), Going Commando USA v2.00 (SCUS-97268) or Japan v1.00 (SCPS-15056)
 #   (c)  generate the game code from the disc with tools/recgen_iso.py (boot + 27 levels), into oracle/rc2gen
 #   (c2) translate the VU0 programs of the disc (prog0, prog9hi) and write empty stand-ins for the unused VU files (tools/rc2_stubs.py)
 #   (d)  build the game with cargo (release) into ./build
@@ -961,8 +961,9 @@ if [ -z "$iso" ]; then
             '      ./setup.sh --iso "<path to your disc>.iso"' \
             '' \
             '  The supported discs are Ratchet & Clank 2 PAL / Europe v1.00' \
-            '  (serial SCES-51607, En/Fr/De/Es/It) and Going Commando USA v2.00' \
-            '  (serial SCUS-97268). Other regions and versions are not supported yet.' >&2
+            '  (serial SCES-51607, En/Fr/De/Es/It), Going Commando USA v2.00' \
+            '  (serial SCUS-97268) and Japan v1.00 (serial SCPS-15056).' \
+            '  Other regions and versions are not supported yet.' >&2
         exit 1
     fi
     if [ "$n_found" -eq 1 ]; then
@@ -1047,7 +1048,7 @@ gen_flags='--no-comments --compact --shared-slow --outline-mem --direct-mem --sk
 # ---------------------------------------------------------------- (b) disc image
 Step '(b) disc image'
 
-# The two supported discs, v1.00 of each. They differ in size; the SHA-1 then proves the copy.
+# The supported discs: PAL v1.00, USA v2.00, Japan v1.00. They differ in size; the SHA-1 then proves the copy.
 disc_size=0
 disc_sha1=''
 disc_name=''
@@ -1065,8 +1066,13 @@ case $len in
         disc_sha1=EEBA0FFF2118B14CBF838E6638EF7AF3E72C0C31
         disc_name='USA v2.00 (SCUS-97268)'
         disc_serial=SCUS-97268 ;;
+    3683680256)
+        disc_size=3683680256
+        disc_sha1=84608B7EE5F6AB57EF0598984CEE674487F4AC7E
+        disc_name='Japan v1.00 (SCPS-15056)'
+        disc_serial=SCPS-15056 ;;
     *)
-        Fail "wrong size: $len bytes. Expected 3548545024 (Ratchet & Clank 2 PAL/EU v1.00, SCES-51607, En/Fr/De/Es/It) or 3824615424 (Ratchet & Clank: Going Commando, USA v2.00, SCUS-97268). Other regions and versions are not supported." ;;
+        Fail "wrong size: $len bytes. Expected 3548545024 (Ratchet & Clank 2 PAL/EU v1.00, SCES-51607, En/Fr/De/Es/It) or 3824615424 (Ratchet & Clank: Going Commando, USA v2.00, SCUS-97268) or 3683680256 (Ratchet & Clank 2, Japan v1.00, SCPS-15056). Other regions and versions are not supported." ;;
 esac
 printf '  %s (%d bytes)\n' "$iso" "$len"
 printf '  disc: Ratchet & Clank 2 %s (by size)\n' "$disc_name"
@@ -1141,6 +1147,7 @@ stamp=$gen/done_rc2.txt
 gen_files='tools/recgen_iso.py tools/share_iso.py tools/fn_bounds_rc2.tsv oracle/src/rc2/stubs.txt oracle/src/rc2/cold_hooks.txt'      # [v0.2.0] cold_hooks.txt is read by recgen too
 # [v0.2.0] the USA disc has its own function list and boot hooks; the PAL list above stays as it was
 if [ "$disc_serial" = SCUS-97268 ]; then gen_files="$gen_files tools/fn_bounds_rc2_usa.tsv oracle/src/rc2/cold_hooks_usa.txt"; fi
+if [ "$disc_serial" = SCPS-15056 ]; then gen_files="$gen_files tools/fn_bounds_rc2_jp.tsv oracle/src/rc2/cold_hooks_jp.txt"; fi      # [JP]
 gen_hash=$(Stamp $gen_files)
 want="$sha1 $disc_size flags=$(join_words ' ' $gen_flags) gen=$gen_hash"
 # A stamp that is empty means something upstream failed to compute. Two empty stamps would
@@ -1391,8 +1398,8 @@ printf '%s\n' "$build_version" >"$gen/built_version.txt"
 # The Linux counterpart of setup.ps1 Install-Bundled: bundled/libomniloader.so goes next to the game (build/release, where
 # the game looks for it), bundled/mods/<id> go into mods/. A loader or a mod with a known version that is the same or newer
 # stays, an older one is replaced; an installed one whose version cannot be known is replaced too, the old one kept
-# (loader: libomniloader.so.prev, mod: mod_backups/). A bundled version that cannot be read changes nothing. mods/active.txt and
-# mods/settings.json (which mods are on, and their settings) are never touched. Bundled mods start switched off.
+# (loader: libomniloader.so.prev, mod: mod_backups/). A bundled version that cannot be read changes nothing. Only active.txt may migrate a selected legacy Mastery entry with a backup.
+# mods/settings.json is never touched. Bundled mods start switched off.
 # One rule for the loader, the same as setup.ps1 (Install-BundledLoader) and the launcher's loader update:
 #   known version = MAJOR.MINOR.PATCH[-pre] AND a sidecar <file>.json with a sha256 equal to the file's (a missing sidecar, a
 #   sidecar of another file or an unreadable version = unknown). 1 not installed: install. 2 same SHA-256: nothing (the bundled
@@ -1658,6 +1665,7 @@ InstallBundled() {
 
 Step '(d2) mod loader and bundled mods'
 InstallBundled
+python3 -I tools/migrate_mastery.py "$root" || printf "%s\n" "Check Arsenal Mastery selection in Mods."
 
 # ---------------------------------------------------------------- (e) play
 Step '(e) play.cfg'

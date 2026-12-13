@@ -20,9 +20,11 @@
 //! 0316): [b60 R] the Options row Reticle aiming (default On; `modern_rows_aim`), `RAC2_AIM=0` / `1` overrides it. It acts only with the Modern camera and Aiming = Raised (Strafe aiming) while RMB / R2 is held.
 //! Covered (`COVERED_ITEMS`): the Lancer (bolt class 0xbfe, spawn Aranos 0x3e6400, `b58\R\runs\p3_lancer`), the Heavy Lancer (its
 //! second bolt spawn, class 0xc89, Aranos 0x423e08, `b59\R\runs\hl_P1` vs build 57's `hl_Pb57`) and the Pulse Rifle (through
-//! `aim_hero`'s vector, `b59\R\runs\pr_P1` vs `pr_Pb58`). Every other weapon keeps retail's aim and shows no circle (handoff_R.md
-//! "STAGE 2": Seeker, Blitz, Minirocket and Gravity Bomb seen not following). The Gravity Bomb thrower hook (Aranos 0x3f2840) is NOT
-//! registered: the window changed nothing in the game.
+//! `aim_hero`'s vector, `b59\R\runs\pr_P1` vs `pr_Pb58`). [b139 AM] The Blitz Gun (26), the Minirocket Tube (27) and the Gravity Bomb
+//! (42) are covered too, through the hero frame rows (`aim_frame`, `aim_hero::tilt_frame`): the Blitz volley and the Gravity Bomb arc are
+//! built from the rows 0x18a5d0.. and follow the reticle pitch (pictures `b139\AM\s_bz.jpg` / `s_gb.jpg`); the Minirocket copies the vector
+//! 0x18a600 but homes on a target inside its search cone (notes_aim.md "Build 139 AM2"). Seeker and the rest keep retail's aim. The Gravity
+//! Bomb thrower hook (Aranos 0x3f2840) is NOT registered: the window changed nothing in the game (the rows do).
 
 use crate::aim_point;
 use crate::modcam_pose::V3;
@@ -43,7 +45,8 @@ pub const ITEM: u32 = 0x18c184;
 /// `b59\R\runs\hl_P1` vs `hl_Pb57`). Out, seen NOT following: 24 Seeker Gun (climbs to the circle's height, passes beside it, homes),
 /// 26 Blitz Gun (pictures as build 58's), 27 Minirocket Tube (as build 58's), 42 Gravity Bomb (retail's landing marker, as build 58's).
 /// Out, never run: 22 Chopper, 28 Plasma Coil, 29 Lava Gun, 37 Bouncer, 44 RYNO II.
-pub const COVERED_ITEMS: [u32; 2] = [23, 30];
+/// [b139 AM] + 26 Blitz Gun, 27 Minirocket Tube, 42 Gravity Bomb: their direction comes from the hero frame rows (`aim_frame`).
+pub const COVERED_ITEMS: [u32; 6] = [23, 24, 26, 27, 30, 42];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -173,7 +176,8 @@ pub fn after_field(ram: &[u8]) {
 	// anything (`aim_line::WEAPONS`)
 	let on = active() && crate::aim_hero::bound_recently(field);
 	let at = match crate::aim_line::ring_of(crate::aim_hero::slot(ram)) {
-		crate::aim_line::Ring::Centre => on.then_some([0.0, 0.0]),
+		// [b127 P4] a Lock-on target: the circle on it (red), else the centre
+		crate::aim_line::Ring::Centre => on.then(|| lock_ring(field, ram).unwrap_or([0.0, 0.0])),
 		crate::aim_line::Ring::Line => crate::aim_line::current(field, ram).filter(|_| on),
 		crate::aim_line::Ring::Off => None,
 	};
@@ -181,6 +185,14 @@ pub fn after_field(ram: &[u8]) {
 		OFFSET.store(u64::from(o[0].to_bits()) | u64::from(o[1].to_bits()) << 32, Ordering::Relaxed);
 	}
 	SHOW.store(at.is_some(), Ordering::Relaxed);
+	crate::aim_lock::set_red(at.is_some() && on && crate::aim_line::ring_of(crate::aim_hero::slot(ram)) == crate::aim_line::Ring::Centre && lock_ring(field, ram).is_some());
+}
+
+/// [b127 P4] The circle's offset on the Lock-on target of this field (or the one before), projected with the camera the field ended with.
+fn lock_ring(field: u32, ram: &[u8]) -> Option<[f32; 2]> {
+	let p = crate::aim_lock::locked_point(field)?;
+	let (eye, fwd, up, scalar) = crate::omni_bind::camera_of(ram)?;
+	crate::aim_line::offset(eye, fwd, up, scalar * rac_engine::viewer::PROJ_Y_RATIO, p)
 }
 
 pub fn show() -> bool {
@@ -250,14 +262,16 @@ fn window(c: &mut Cpu, kind: Kind) -> bool {
 			}
 		}
 	};
-	let Some(aim) = aim_point::point(c, field) else { return false };
+	let Some(aim) = crate::aim_lock::point(c, field) else { return false }; // [b127 P4] the lock target while Lock-on acts
 	let Some(v) = aim_vector(kind, from, aim) else { return false };
 	let addrs = [crate::disc_usa::va(AIM_VEC), crate::disc_usa::va(AIM_VEC) + 4, crate::disc_usa::va(AIM_VEC) + 8, crate::disc_usa::va(AUTO_AIM)];
 	let old = addrs.map(|a| rd(&mut *c, a));
 	let mut new = [v[0].to_bits(), v[1].to_bits(), v[2].to_bits(), old[3]];
 	if kind == Kind::Straight {
 		new[3] = 0;
-		c.s(6, 0);
+		let t = crate::aim_lock::target(field);
+		let t = if t != 0 && crate::aim_lock::lockable(&c.mem.ram, t).is_some() { t } else { 0 }; // [b128 M] RV127_B n4: still lockable at the spawn
+		c.s(6, u64::from(t)); // [b127 P4] retail's own lock argument (0 = none, as before)
 	}
 	for (a, w) in addrs.iter().zip(new) {
 		c.mem.wr32(*a, w);

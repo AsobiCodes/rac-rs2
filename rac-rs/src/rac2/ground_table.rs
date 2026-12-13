@@ -118,4 +118,170 @@ mod tests {
 		}
 		assert_eq!(kind_of(ROWS, 0x4a6262076cd0a790), Some(GroundKind::Sand));
 	}
+
+	/// [b132 PFD] Per unlisted texture, the area (m2) of its up faces whose centre lies 0..0.10 m above a listed face (`listed(tex)`):
+	/// overlays the PS2 draws over listed ground (Snivelak's path decal t12 over the mud t0), which the crater surface does not see.
+	fn overlays(terrain: &[rac_formats::mesh::Mesh], listed: impl Fn(u32) -> bool) -> Vec<(u32, f64)> {
+		let up = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+			let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+			let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+			let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+			(n[2].abs() > 0.7 * len).then_some(len as f64 / 2.0)
+		};
+		let cell = |x: f32, y: f32| ((x / 2.0).floor() as i32, (y / 2.0).floor() as i32);
+		let mut grid: std::collections::HashMap<(i32, i32), Vec<[[f32; 3]; 3]>> = Default::default();
+		let mut others: Vec<(u32, [[f32; 3]; 3], f64)> = Vec::new();
+		for m in terrain {
+			for &(key, f) in &m.faces {
+				let [Some(a), Some(b), Some(c)] = f.map(|i| m.positions.get(i as usize).copied()) else { continue };
+				let Some(area) = up(a, b, c) else { continue };
+				if listed(key & 0xff) {
+					let (lo, hi) = (cell(a[0].min(b[0]).min(c[0]), a[1].min(b[1]).min(c[1])), cell(a[0].max(b[0]).max(c[0]), a[1].max(b[1]).max(c[1])));
+					if (hi.0 - lo.0) * (hi.1 - lo.1) > 400 {
+						continue;
+					}
+					for x in lo.0..=hi.0 {
+						for y in lo.1..=hi.1 {
+							grid.entry((x, y)).or_default().push([a, b, c]);
+						}
+					}
+				} else {
+					others.push((key & 0xff, [a, b, c], area));
+				}
+			}
+		}
+		let mut out: std::collections::BTreeMap<u32, f64> = Default::default();
+		for (t, [a, b, c], area) in others {
+			let q: [f32; 3] = std::array::from_fn(|j| (a[j] + b[j] + c[j]) / 3.0);
+			let over = grid.get(&cell(q[0], q[1])).is_some_and(|v| {
+				v.iter().any(|[a, b, c]| {
+					let det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+					if det.abs() < 1e-9 {
+						return false;
+					}
+					let l0 = ((b[1] - c[1]) * (q[0] - c[0]) + (c[0] - b[0]) * (q[1] - c[1])) / det;
+					let l1 = ((c[1] - a[1]) * (q[0] - c[0]) + (a[0] - c[0]) * (q[1] - c[1])) / det;
+					let z = l0 * a[2] + l1 * b[2] + (1.0 - l0 - l1) * c[2];
+					l0 >= 0.0 && l1 >= 0.0 && l0 + l1 <= 1.0 && q[2] - z >= 0.0 && q[2] - z <= 0.10
+				})
+			});
+			if over {
+				*out.entry(t).or_default() += area;
+			}
+		}
+		out.into_iter().collect()
+	}
+
+	/// [b131 PFC] Census (RAC2_GROUND_CENSUS=<dir>, `cargo test ground_census -- --nocapture`): per level of the disc, every core-terrain
+	/// texture with its identity, its up-facing area (m2), its mean colour and the kind this table gives it, to `<dir>/levelN.tsv`
+	/// and a contact sheet `<dir>/levelN.ppm` (8 tiles per row, the largest unlisted ground-like areas). Asserts nothing.
+	#[test]
+	fn ground_census() {
+		let Ok(dir) = std::env::var("RAC2_GROUND_CENSUS") else { return };
+		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "./Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
+		for id in 0..27usize {
+			let Ok(l) = rac_formats::rc2::level::load_level(&p, id) else { continue };
+			let (Ok(terrain), Ok(textures)) = (rac_formats::rc2::level::terrain_meshes(&l), l.all_textures()) else { continue };
+			let mut area: std::collections::BTreeMap<u32, (f64, f64)> = Default::default();
+			// [b132 PFD] RAC2_GROUND_NEAR=L:x,y,z;..: per texture the up-facing face centre nearest that point (where to look for it).
+			let near: Option<[f32; 3]> = std::env::var("RAC2_GROUND_NEAR").ok().and_then(|v| {
+				v.split(';').find_map(|e| {
+					let (l, p) = e.split_once(':')?;
+					let q: Vec<f32> = p.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+					(l.trim().parse::<usize>().ok()? == id && q.len() == 3).then(|| [q[0], q[1], q[2]])
+				})
+			});
+			let mut best: std::collections::BTreeMap<u32, (f32, [f32; 3])> = Default::default();
+			let mut over: Vec<(u32, f32)> = Vec::new();
+			for m in &terrain {
+				for &(key, f) in &m.faces {
+					let [Some(a), Some(b), Some(c)] = f.map(|i| m.positions.get(i as usize).copied()) else { continue };
+					let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+					let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+					let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt() as f64;
+					let e = area.entry(key & 0xff).or_default();
+					e.0 += len / 2.0;
+					if (n[2].abs() as f64) > 0.7 * len {
+						e.1 += len / 2.0;
+						if let Some(q) = near {
+							// Every face over / under the point (xy inside the triangle): its texture and height there (layered ground).
+							let det = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+							if det.abs() > 1e-9 {
+								let l0 = ((b[1] - c[1]) * (q[0] - c[0]) + (c[0] - b[0]) * (q[1] - c[1])) / det;
+								let l1 = ((c[1] - a[1]) * (q[0] - c[0]) + (a[0] - c[0]) * (q[1] - c[1])) / det;
+								if l0 >= 0.0 && l1 >= 0.0 && l0 + l1 <= 1.0 {
+									over.push((key & 0xff, l0 * a[2] + l1 * b[2] + (1.0 - l0 - l1) * c[2]));
+								}
+							}
+							let c: [f32; 3] = std::array::from_fn(|j| (a[j] + b[j] + c[j]) / 3.0);
+							let d = (0..3).map(|j| (c[j] - q[j]) * (c[j] - q[j])).sum::<f32>().sqrt();
+							let e = best.entry(key & 0xff).or_insert((f32::INFINITY, c));
+							if d < e.0 {
+								*e = (d, c);
+							}
+						}
+					}
+				}
+			}
+			let mut rows: Vec<(u32, f64, f64, u64, [f32; 3], Option<rac_engine::ground_rows::GroundKind>, usize)> = Vec::new();
+			for (t, (all, up)) in &area {
+				let Some(tx) = textures.get(t).filter(|x| !x.rgba.is_empty()) else { continue };
+				let h = rac_engine::viewer::metal_texture_hash(tx);
+				let n = tx.rgba.len() as f32;
+				let m = std::array::from_fn(|j| tx.rgba.iter().map(|q| q[j] as f32).sum::<f32>() / n);
+				rows.push((*t, *all, *up, h, m, rac_engine::ground_rows::kind_of(ROWS, h), tx.w));
+			}
+			rows.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap());
+			let mut tsv = String::from("tex	area_all	area_up	hash	r	g	b	kind	w
+");
+			for r in &rows {
+				tsv += &format!("{}	{:.0}	{:.0}	{:#018x}	{:.0}	{:.0}	{:.0}	{:?}	{}
+", r.0, r.1, r.2, r.3, r.4[0], r.4[1], r.4[2], r.5, r.6);
+			}
+			let _ = std::fs::write(format!("{dir}/level{id}.tsv"), tsv);
+			// [b132 PFD] Overlays: unlisted up faces lying 0..0.10 m over a listed face (a decal / path drawn on the ground).
+			let mut ov = String::new();
+			for (t, a) in overlays(&terrain, |t| rows.iter().find(|r| r.0 == t).and_then(|r| r.5).is_some()) {
+				let r = rows.iter().find(|r| r.0 == t);
+				ov += &format!("{id}	{t}	{:#018x}	{a:.0}
+", r.map_or(0, |r| r.3));
+			}
+			let _ = std::fs::write(format!("{dir}/overlay{id}.tsv"), ov);
+			if near.is_some() {
+				let mut t = String::from("tex	hash	kind	dist	x	y	z
+");
+				for r in &rows {
+					if let Some((d, c)) = best.get(&r.0) {
+						t += &format!("{}	{:#018x}	{:?}	{:.1}	{:.1}	{:.1}	{:.1}
+", r.0, r.3, r.5, d, c[0], c[1], c[2]);
+					}
+				}
+				for (k, z) in &over {
+					t += &format!("over	{k}	z	{z:.2}
+");
+				}
+				let _ = std::fs::write(format!("{dir}/near{id}.tsv"), t);
+			}
+			let shown: Vec<_> = rows.iter().filter(|r| r.2 > 20.0).take(64).collect();
+			let (w, h) = (8 * 128, shown.len().div_ceil(8).max(1) * 128);
+			let mut img = vec![0u8; w * h * 3];
+			for (n, r) in shown.iter().enumerate() {
+				let t = &textures[&r.0];
+				for y in 0..128 {
+					for x in 0..128 {
+						let px = t.rgba[(y * t.h / 128) * t.w + x * t.w / 128];
+						let o = ((n / 8 * 128 + y) * w + n % 8 * 128 + x) * 3;
+						img[o..o + 3].copy_from_slice(&px[..3]);
+					}
+				}
+			}
+			let mut f = format!("P6
+{w} {h}
+255
+").into_bytes();
+			f.extend(img);
+			let _ = std::fs::write(format!("{dir}/level{id}.ppm"), f);
+			println!("LEVEL {id}: {} textures, {} on the sheet", rows.len(), shown.len());
+		}
+	}
 }

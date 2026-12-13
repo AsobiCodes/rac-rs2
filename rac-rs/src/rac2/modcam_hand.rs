@@ -1,12 +1,16 @@
 //! The Modern camera's hook into R&C2's follow camera (lane scratch_rc2_cam, stage B1, 2026-10-31).
 //!
 //! Retail's follow camera is one class update (class table index 0, `+0xc` = 0x42b8d0), called ONLY through the table (`jalr` in the select
-//! function, a0 = the current camera record) [C handoff_stageB.md]. Its span is 48 words (0xc0 bytes from 0x42b8d8) that every one of the 26
-//! level overlays holds once, linked at another address and with 10 fields relocated (7 `jal` targets, 3 16-bit immediates; the
-//! hand binds at 0x42b8d8, after the 2-word prologue at 0x42b8d0, and the 0xc0-byte span to 0x42b998 includes the 0x42b990 stub):
-//! `SPEC` is that template (tools: `mkspec.py`, checked against all 26 RAM dumps, lv6 0x47cfc0 and lv11 0x48dd10 included).
+//! function, a0 = the current camera record) [C handoff_stageB.md]. Its body is 46 words (0xb8 bytes from 0x42b8d8 to its `jr ra`,
+//! delay slot and padding `nop`) that every level overlay holds once, linked at another address and with up to 12 fields that differ between copies (7 `jal`
+//! targets, 5 16-bit immediates of `addiu` / `swc1` / `lw`; the hand binds at 0x42b8d8, after the 2-word prologue at 0x42b8d0): `SPEC` is that template (tools:
+//! `mkspec.py`, checked against all 27 level RAM dumps, lv6 0x47cfc0 and lv11 0x48dd10 included; b20 H: len 0xc0 -> 0xb8, `b20\H\bindall.py`).
 //! A relocatable hand (`ee_oracle::rec::register_reloc_hand`, the pattern of R&C1's prompts_box.rs) is installed by
-//! `Table::build` at every recompiled copy whose code equals the template with those fields masked (the span must be 0xc0).
+//! `Table::build` at every recompiled copy whose code equals the template with those fields masked. The compiled span differs per
+//! disc list: PAL / USA list the update together with the 2-word stub `jr ra; nop` behind it (0x42b990: span 0xc0 = 0xb8 + 8, bound
+//! by the R&C2 extension rule `rec::reloc_span_fits`, at most `RELOC_EXT_MAX` = 0x20 beyond the spec), the JP list (batch 19, splits
+//! only) lists the stub as its own function (span 0xb8, exact). The hand never reaches the stub: it calls the update at the entry
+//! and the update returns through its own `jr ra`.
 //!
 //! The hand WRAPS retail: it runs retail's update first (`c.call(entry)`; the re-entry guard `IN` makes that nested dispatch fall
 //! through to the recompiled body), then asks the pure camera (`modcam_pose::Cam`) for the Modern pose and writes it into the
@@ -37,9 +41,13 @@ use ee_oracle::hs_reloc::{Reloc, RelocHand};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// The follow class update of Aranos from its prologue (0x42b8d8, 0xc0 bytes; the class table points 8 bytes earlier, at `lui v0; lw v0` which the recompiler left out of the function, so the hand binds at the recompiled entry 0x42b8d8 = what the interpreter reaches after those two words; every compiled copy's span is exactly 0xc0 [C rc2gen r2lN]) with the fields that differ between the 26 copies masked: `jal` targets
-/// (0x3ffffff) at 0x50, 0x6c, 0x7c, 0x84, 0x8c, 0x94, 0x9c, `lui`/`addiu` immediates (0xffff) at 0x10, 0x30, 0x5c.
-const SPEC: &str = "reloc follow entry 0x42b8d8 len 0xc0\nmhash 0x2c05cb81fb31cb0d\nmask 0x8 0xffff\nmask 0x28 0xffff\nmask 0x30 0xffff\nmask 0x44 0xffff\nmask 0x48 0x3ffffff\nmask 0x54 0xffff\nmask 0x64 0x3ffffff\nmask 0x74 0x3ffffff\nmask 0x7c 0x3ffffff\nmask 0x84 0x3ffffff\nmask 0x8c 0x3ffffff\nmask 0x94 0x3ffffff\n";
+/// The follow class update of Aranos from its prologue (0x42b8d8, 0xb8 bytes = up to its `jr ra`, delay slot and padding `nop`; the
+/// class table points 8 bytes earlier, at `lui v0; lw v0` which the recompiler left out of the function, so the hand binds at the
+/// recompiled entry 0x42b8d8 = what the interpreter reaches after those two words; compiled span 0xc0 on PAL / USA (the stub behind
+/// it included), 0xb8 on JP [C b20\H\BIND.md]) with the fields that differ between the copies masked: `jal` targets (0x3ffffff) at
+/// 0x48, 0x64, 0x74, 0x7c, 0x84, 0x8c, 0x94, 16-bit immediates (0xffff: `addiu` at 0x8, 0x44 `swc1`, 0x54 `lw`, ...) at 0x8, 0x28, 0x30, 0x44, 0x54 ([b70 U2] widened for
+/// both discs). b20 H: the old len 0xc0 (mhash 0x2c05cb81fb31cb0d) also hashed the stub, so it could not bind JP's 0xb8 span.
+const SPEC: &str = "reloc follow entry 0x42b8d8 len 0xb8\nmhash 0x7a1177d99601294d\nmask 0x8 0xffff\nmask 0x28 0xffff\nmask 0x30 0xffff\nmask 0x44 0xffff\nmask 0x48 0x3ffffff\nmask 0x54 0xffff\nmask 0x64 0x3ffffff\nmask 0x74 0x3ffffff\nmask 0x7c 0x3ffffff\nmask 0x84 0x3ffffff\nmask 0x8c 0x3ffffff\nmask 0x94 0x3ffffff\n";
 
 /// Instructions the hand adds to the count (a normal hand: the wrapped retail update counts its own).
 const EST: u64 = 200;
@@ -372,20 +380,24 @@ impl State {
 
 	/// [b75 M] The late mouse look's wall planes for this field (`late_look::walls_of`), from the hand's own probe right after its
 	/// wall test, only when the drive is on (a Modern pose written, live, no blend back, flat orbit frame) and RAC2_LATE_LOOK is not 0
-	/// (then no extra probe runs). Returns the time the four tests took (us; 0 = none ran).
+	/// (then no extra probe runs). Returns the time the tests took (us; 0 = none ran; [b131 C5] ten since the reach in yaw; [b132 L] 4..10: `late_look::want_of`).
 	/// [b76 M, review b75 A M-m1] Only once a mouse count was seen this session (`modcam_ui::mouse_seen`): a pad-only player pays
 	/// nothing; until then the drive says the tests were skipped and no late turn is added (`late_of` = None: the first flick's redraws before the
 	/// next field, which already runs them: the flag is set before the counts reach a field).
 	fn late_walls(&mut self, f: &In, wrote: bool, p: &mut dyn Probe) -> f32 {
 		let on = crate::late_look::switch() && wrote && !f.retail_drives && self.cam.live() && !self.cam.blending() && f.up == [0.0, 0.0, 1.0];
 		let Some(at) = self.cam.boom_at().filter(|_| on) else { return 0.0 };
+		// [b132 L] This field's mouse turn: the reach samples only on its side and as far as the counts in flight can carry the eye.
+		let turn = crate::late_look::turn_now(f.field, at.1, f.input.look[0] != 0);
 		if !crate::modcam_ui::mouse_seen() {
 			self.late_frame.skipped = true;
 			return 0.0;
 		}
 		let t = std::time::Instant::now();
-		self.late_walls = crate::late_look::walls_of(p, at);
-		self.late_frame = crate::late_look::WallFrame { piv: Some(at.0), smooth: f.smooth, skipped: false };
+		// [b131 C5] + the reach in yaw (six more tests of the same probe; the middle = this field's `safe`, `Cam::trace()[1]`).
+		let (walls, reach) = crate::late_look::tests_in(p, at, self.cam.trace()[1], f.smooth, crate::late_look::want_of(turn));
+		self.late_walls = walls;
+		self.late_frame = crate::late_look::WallFrame { piv: Some(at.0), smooth: f.smooth, skipped: false, reach };
 		t.elapsed().as_secs_f32() * 1e6
 	}
 
@@ -541,10 +553,25 @@ mod tests {
 	#[test]
 	fn the_spec_is_the_follow_update_and_matches_a_real_level() {
 		let r = reloc();
-		assert_eq!((r.entry, r.len, r.mhash), (0x42b8d8, 0xc0, 0x2c05cb81fb31cb0d)); // [b70 U2] masks widened for both discs (b70/u2/relocs_out.txt)
+		assert_eq!((r.entry, r.len, r.mhash), (0x42b8d8, 0xb8, 0x7a1177d99601294d)); // [b70 U2] masks widened for both discs; [b20 H] len 0xb8
+		// [b20 H] Both compiled spans bind a registered R&C2 hand: PAL / USA 0xc0 (update + stub), JP 0xb8 (stub split off).
+		for span in [0xb8, 0xc0] {
+			assert!(ee_oracle::rec::reloc_span_fits(span, r.len, false, true), "span {span:#x}");
+		}
+		assert!(!ee_oracle::rec::reloc_span_fits(0xb4, r.len, false, true));
+		// The JP level 9 code image of the research (when present): the template matches its copy at 0x439b48 (b20\H\BIND.md).
+		match std::fs::read("./scratch_jp/b16/G/code/jp_l9.bin") {
+			Ok(img) => {
+				let mut m = Mem::new();
+				let n = img.len().min(m.ram.len() - 0x10_0000);
+				m.ram[0x10_0000..0x10_0000 + n].copy_from_slice(&img[..n]);
+				assert!(r.matches(&m, 0x439b48), "the JP copy of the follow update");
+			}
+			Err(_) => eprintln!("research image ./scratch_jp/b16/G/code/jp_l9.bin not present: JP part skipped"),
+		}
 		// The Aranos RAM dump of the research (when present): the template matches its copy of the update at 0x42b8d8.
-		let Ok(ram) = std::fs::read("DEVTREE/rac2/runs/ram2000.bin") else {
-			eprintln!("research dump DEVTREE/rac2/runs/ram2000.bin not present: skipped");
+		let Ok(ram) = std::fs::read("./rac2/runs/ram2000.bin") else {
+			eprintln!("research dump ./rac2/runs/ram2000.bin not present: skipped");
 			return;
 		};
 		let mut m = Mem::new();

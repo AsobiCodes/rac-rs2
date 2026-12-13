@@ -21,14 +21,13 @@ mod items2;
 /// The retail Items-page 3D preview in the 512 x 448 overlay picture (measured on the classic page, level 9, window 1600 x 900: x 776..1476, y 124..444).
 pub const HERO: [f32; 4] = [250.0, 63.0, 218.0, 158.0];
 const OV_W: f32 = 512.0;
-const OV_H: f32 = 448.0;
 const PAD: f32 = 20.0;
 /// Tab index of Items in the pause root.
 const TAB: usize = 3;
 
 /// The hole for a picture of game aspect `aspect` (the overlay fills the picture rect).
 pub fn hole_for(aspect: f32) -> Rect {
-	contain(VIEWPORT, HERO[2] * aspect, HERO[3] * OV_W / OV_H)
+	contain(VIEWPORT, HERO[2] * aspect, HERO[3] * OV_W / crate::modern_grid_page::ov_rows())
 }
 
 /// The pause shell with the Items tab selected; the hint bar has Back only.

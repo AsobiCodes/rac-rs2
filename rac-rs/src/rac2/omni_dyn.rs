@@ -144,7 +144,7 @@ mod tests {
 	#[test]
 	fn on_the_bank_states_the_hero_and_the_table_agree() {
 		for (state, class) in [("0012", 0u16), ("0310", 0), ("0144", 0x57)] {
-			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
+			let Ok(ram) = std::fs::read(format!("./rac2/states/fg1/{state}/eeMemory.bin")) else { return };
 			let h = hero(&ram).expect("a hero");
 			assert_eq!(u16::from_le_bytes([ram[h as usize + 0xaa], ram[h as usize + 0xab]]), class, "state {state}");
 			let cells = pool_cells(&ram).expect("a table");
@@ -163,7 +163,7 @@ mod tests {
 		use rac_engine::omni::{cabi::OmniMobyQuery, mobys};
 		let def = rac_engine::omni::binding::Binding::parse(crate::omni_bind::BINDING).unwrap().mobys.unwrap();
 		for state in ["0012", "0310"] {
-			let Ok(ram) = std::fs::read(format!("DEVTREE/rac2/states/fg1/{state}/eeMemory.bin")) else { return };
+			let Ok(ram) = std::fs::read(format!("./rac2/states/fg1/{state}/eeMemory.bin")) else { return };
 			let tr = |a: u32, l: u32| map(&ram, a - rac_engine::omni::window::OVERLAY_WINDOW, l);
 			let mut q = OmniMobyQuery { n_classes: 1, max: 8, ..Default::default() };
 			q.classes[0] = 0;

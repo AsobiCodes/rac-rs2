@@ -128,7 +128,8 @@ pub struct Moby {
 	pub light: ([u8; 3], u32),
 	/// The colour override: moby +0x78 (R = low byte, 0x80 = 1.0, byte 3 = draw alpha) while flag +0x34 & 0x10 is set [C: Aranos-class hacking
 	/// minigame grid lines (classes 0xafa / 0xafc, state 0096): the game pulses +0x78 = 0xfe0000XX and the emulated picture's vertex colours are (XX, 0, 0)].
-	/// Drawn in this colour instead of the lit one: only the class's second-to-last packet, one-joint classes ([C] README format facts, `props::class_tint`); not R&C1's colour_start rule.
+	/// Drawn in this colour instead of the lit one: only the class's packets whose vertex table header u16 +0xe is non-zero, any
+	/// joint count ([C, b129 L] `MobyClass::tint_start`, `props::class_tint`, rac2/notes_tint.md); not R&C1's colour_start rule.
 	pub tint: Option<u32>,
 	/// [b70 X] The draw alpha +0x23 (0x80 = solid). Retail's moby draw (R&C1's kernel; Todano 0x31db04 / 0x31dbf4) skips a moby under 8 and
 	/// draws it with header alpha fade * +0x23 >> 7 through the blended moby pass (ALPHA 0x8044, TEST 0x5360b): the explosion domes
@@ -147,6 +148,8 @@ pub struct Moby {
 /// What the engine draws of one field.
 #[derive(Clone, Default)]
 pub struct Scene {
+	/// Position of Joba's moving arena centre, including when outside the camera.
+	pub(crate) arena_centre: Option<[f32; 3]>,
 	/// The fields run when it was read (the window's frame smoothing tells the fields apart by it; 0 = not set).
 	pub field: u64,
 	pub view: Option<View>,
@@ -244,7 +247,7 @@ impl Resolver {
 		// in): no render state. The shape scan finds a stale block there and walks a garbage moby table [C: b75 sweep usa_l08: level
 		// word 8 from field ~1000, camera 1b9240 / moby table 1ae024 until the scope change at 1621, 6700 bogus "RAM class" lines,
 		// fields 1000..1500 47 s against PAL's 9 s; the real state 1be280 after it]. PAL: no scope, unchanged.
-		if crate::disc_usa::usa() && crate::disc_usa::scope() == crate::disc_usa::SCOPE_BOOT {
+		if crate::disc_usa::moved() && crate::disc_usa::scope() == crate::disc_usa::SCOPE_BOOT {
 			self.addrs = None;
 			return None;
 		}
@@ -270,15 +273,18 @@ impl Resolver {
 	/// The parts of the class at `hdr` whose bits are set in `mask`, each decoded as a class of its own under `part_id` (the same
 	/// rules as `ram_class`: once, again when the header changes or a TEX0 base is still 0).
 	fn ram_parts(&mut self, m: &ee_oracle::Machine, hdr: u32, key: u32, mask: u16) {
-		let parts = rac_formats::rc2::mobies::parts(&m.cpu.mem.ram[..32 << 20], hdr as usize);
-		for p in &parts {
-			if mask >> p.bit & 1 != 0 {
-				self.ram_unit(m, hdr, key, part_id(key, p.bit), Some(*p));
+		use rac_formats::rc2::mobies::{PartTable, draw_units};
+		let table = PartTable::read(&m.cpu.mem.ram[..32 << 20], hdr as usize);
+		let mut missing = 0u16;
+		for bit in draw_units(mask).flatten() {
+			if let Some(part) = table.and_then(|t| t.get(bit)) {
+				self.ram_unit(m, hdr, key, part_id(key, bit), Some(part.near));
+			} else {
+				missing |= 1 << bit;
 			}
 		}
-		// [b49 U2b] A part this class does not have (any more): the class at a reused buffer (the held weapon) was another weapon's,
-		// and that weapon's part kept drawing under the same part id.
-		for bit in (0..15u32).filter(|&b| mask >> b & 1 != 0 && !parts.iter().any(|p| p.bit == b)) {
+		// After loading the live pieces, clear stale slots when a buffer is reused.
+		for bit in draw_units(missing).flatten() {
 			self.blank_unit(part_id(key, bit));
 		}
 	}
@@ -517,6 +523,7 @@ impl Scene {
 		let (mut a, end) = (r32(m, addrs.moby) & 0x01ff_ffff, r32(m, addrs.moby + 8) & 0x01ff_ffff);
 		let own_end = r32(m, addrs.moby + 4) & 0x01ff_ffff;
 		let mut mobies = Vec::with_capacity(res.last_mobies);
+		let mut arena_centre = None;
 		let mut spawned = std::mem::take(&mut res.spawned);
 		spawned.clear();
 		let mut movers = Vec::with_capacity(res.last_movers);
@@ -537,6 +544,10 @@ impl Scene {
 		let (shadow_owners, shadows): (Vec<u32>, Vec<_>) = sh.map(|s| crate::shadows::read_indexed(m, s.records)).unwrap_or_default().into_iter().map(|(i, rc)| (casters.get(i).copied().unwrap_or(0), rc)).unzip();
 		if base != 0 && a < end && end - a < 0x40_0000 {
 			while a < end {
+				// Read before culling. The floor can fill the frame with the centre behind us.
+				if level == 11 && arena_centre.is_none() && r16(m, a + 0xaa) == 0xe5d && m.rd8(a + 0x20) < 0xfd {
+					arena_centre = Some(rv3(m, a + 0x10));
+				}
 				if let Some(x) = moby_at(m, res, a, base, a >= own_end || known.as_ref().is_some_and(|k| !k.contains(&r32(m, a + 0x24).wrapping_sub(base))), &pick) {
 					let drawn = x.cut.is_none();
 					if a >= own_end && drawn {
@@ -553,7 +564,7 @@ impl Scene {
 		let hero_group = hero_group(hero, &spawned);
 		(res.last_mobies, res.last_movers) = (mobies.len(), movers.len());
 		(res.spawned, res.casters) = (spawned, casters);
-		Scene { view: Some(view), level, chunk, mobies, ram_classes: res.ram_list.clone(), chrome: res.chrome, shadows, shadow_owners, field: 0, hero_group, under: crate::under::flag(&m.cpu.mem.ram, level), fog_live: crate::under::fog_lagged(&m.cpu.mem.ram, level), movers, ship_fight: r32(m, crate::disc_usa::va(0x18c134)) == 49 && r32(m, crate::disc_usa::va(0x18c13c)) == 9, paused: false, tie_mats: res.tie_mats.read(&m.cpu.mem.ram, level), tie_hide: res.tie_hide.read(&m.cpu.mem.ram, level) }
+		Scene { arena_centre, view: Some(view), level, chunk, mobies, ram_classes: res.ram_list.clone(), chrome: res.chrome, shadows, shadow_owners, field: 0, hero_group, under: crate::under::flag(&m.cpu.mem.ram, level), fog_live: crate::under::fog_lagged(&m.cpu.mem.ram, level), movers, ship_fight: r32(m, crate::disc_usa::va(0x18c134)) == 49 && r32(m, crate::disc_usa::va(0x18c13c)) == 9, paused: false, tie_mats: res.tie_mats.read(&m.cpu.mem.ram, level), tie_hide: res.tie_hide.read(&m.cpu.mem.ram, level) }
 	}
 }
 

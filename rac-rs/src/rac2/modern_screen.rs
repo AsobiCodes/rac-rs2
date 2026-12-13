@@ -40,7 +40,7 @@ pub const MGR_MOVED_FROM: u32 = 0x39b90;
 /// the root cursor 0x3960c is unmoved [C RAM b71/m/mgrcmp.py, fields 3100..3600]. PAL: `pal` unchanged.
 #[inline]
 pub fn mgr_off(pal: u32) -> u32 {
-	if crate::disc_usa::usa() && pal >= MGR_MOVED_FROM { pal - 0xb0 } else { pal }
+	if crate::disc_usa::ntsc_line() && pal >= MGR_MOVED_FROM { pal - 0xb0 } else { pal } // [J2T] JP = USA's object
 }
 
 /// [b71 M] A word that should hold a menu manager pointer: on USA a value that is no RAM pointer counts as 0 (at the title USA's
@@ -52,7 +52,7 @@ pub fn mgr_off(pal: u32) -> u32 {
 /// kseg0 8, kseg1 0xa).
 #[inline]
 pub fn mgr_word(m: u32) -> u32 {
-	if crate::disc_usa::usa() && !is_ram_ptr(m) { 0 } else { m }
+	if crate::disc_usa::ntsc_line() && !is_ram_ptr(m) { 0 } else { m } // [J2T] JP: "m0:\\" (0x5c3a306d) at the title
 }
 
 /// [b71 M3] Pure: `m` is a pointer into the EE's 32 MB of RAM above the kernel (see `mgr_word`).
@@ -142,11 +142,24 @@ pub fn gate(page_id: u32, parent: u32, manager: u32, title_state: u32) -> Option
 	(title_state == 4).then_some(Kind::Title)
 }
 
+// Level 6 PAL 386f78 also dispatches a five-planet chooser (mode 8) with
+// id 2 and no parent. Its sibling has only Oozla. Both have a ring of
+// type-84 widgets with a type-3 planet label. Init can disable it (type
+// zero). Both stay out of pause even then. modern_alternate reads the ring.
+pub(crate) fn planet_chooser(ram: &[u8], page: u32) -> bool {
+	if !is_ram_ptr(page) || rd(ram, page + 0xe4) != 2 || rd(ram, page + 0xe0) != 0 { return false }
+	let first = rd(ram, page + 0xec);
+	if !is_ram_ptr(first) || rd(ram, first + 0x30) != 0x84 { return false }
+	let label = rd(ram, first + 0x34);
+	let row = rd(ram, label);
+	is_ram_ptr(label) && matches!(row >> 16, 0 | 3) && row & 0xffff == tid(0xb46)
+}
+
 /// [PC] Whether the pause root is the current page in `ram` (read only; either menu style). The game shows it from the field it
 /// re-points its camera at [C: fg1 0357 RAM dumps, Esc at 300: page 2 / parent 0 from field 302 to 330, the camera's re-point at
 /// 302, the GS's frozen run from 304]: host/freeze.rs holds the world from that field on.
 pub fn pause_up(ram: &[u8]) -> bool {
-	modern_open::snap_now(ram).is_some_and(|s| matches!(gate(s.page_id, rd(ram, s.page + 0xe0), manager(ram, &s), rd(ram, title_state_addr(ram))), Some(Kind::Pause)))
+	modern_open::snap_now(ram).is_some_and(|s| !planet_chooser(ram, s.page) && matches!(gate(s.page_id, rd(ram, s.page + 0xe0), manager(ram, &s), rd(ram, title_state_addr(ram))), Some(Kind::Pause)))
 }
 
 /// [b71 C] Where the title state word / the title's G is in `ram`: the USA copy of the front end after Quit Game moves it by -0x4000
@@ -161,7 +174,11 @@ fn rd(ram: &[u8], a: u32) -> u32 {
 }
 
 /// A game string as the PC font shows it (`rac_formats::font_bytes`; control bytes and button glyphs dropped), trimmed.
+/// [J2T] JP: the kana sheet's bytes through `modern_text_jp::decode` (Japanese text, pad pictures as inline chips).
 pub fn decode(bytes: &[u8]) -> String {
+	if crate::disc_usa::jp() {
+		return text_jp::decode(bytes);
+	}
 	let s: String = bytes.iter().take_while(|&&b| b != 0).filter_map(|&b| if (0x20..0x7f).contains(&b) { Some(b as char) } else { rac_formats::font_bytes::font_char(b) }).collect();
 	s.trim().to_string()
 }
@@ -355,6 +372,8 @@ struct Game {
 	seq: u32,
 	/// [PC] nav lane: the pad this filter returned last field (the edge rule of `filter`).
 	last: u16,
+	/// [b126 Q2b] The achievements list was open last field (its close hands the highlight back to the extra tab).
+	list_open: bool,
 }
 
 /// The pulses that bring the game's cursor to a row (and pick it): two fields pressed, two released, so every press is a new edge.
@@ -430,8 +449,24 @@ impl Drive {
 	}
 }
 
-/// [b58 M4] The extra Achievements tab (modern_ach.rs `page`, the entry after the game's seven rows) holds the selection.
-static EXTRA_SEL: AtomicBool = AtomicBool::new(false);
+use rac_engine::ui::kit::pause_tabs::{self, Extra};
+use std::sync::atomic::AtomicUsize;
+static EXTRA_SEL: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+fn store_extra(t: Option<Extra>) {
+	EXTRA_SEL.store(t.map_or(usize::MAX, |t| t.index(0)), Ordering::Relaxed);
+}
+
+pub fn extra_selected() -> Option<Extra> {
+	Extra::at(EXTRA_SEL.load(Ordering::Relaxed), 0)
+}
+
+fn open_extra(t: Extra) {
+	match t {
+		Extra::Pc => modern_open::request_tab("display", false),
+		Extra::Achievements => crate::ach::open(),
+	}
+}
 
 /// [b59 M1] Buttons the extra tab's moves ate: kept from the game until they are released (a held arrow is no new press).
 static EATEN: AtomicU16 = AtomicU16::new(0);
@@ -442,33 +477,19 @@ pub fn eat_held(eaten: u16, mask: u16, b: u16) -> (u16, u16) {
 	(e, b & !e)
 }
 
-/// True while the extra Achievements tab is the selected entry of the pause root (host/screens.rs draws it so).
-pub fn extra_selected() -> bool {
-	EXTRA_SEL.load(Ordering::Relaxed)
-}
-
-/// Pure: the extra tab's selection from the pad's new presses. Returns (selected, open the list, buttons the game must not see).
-/// Down / Right from the last row (cursor `cur` of `rows`) selects it, Up / Left goes back to that row, Cross opens the list,
-/// any other press leaves it. Nothing without the achievements (`avail` false).
-pub fn extra_step(sel: bool, cur: usize, rows: usize, avail: bool, new: u16) -> (bool, bool, u16) {
-	let (up, down, cross) = (UP | LEFT, DOWN | RIGHT, BIT[CROSS]);
-	if !avail {
-		return (false, false, 0);
+/// Interpret the game's confirm and back masks around the shared tab order.
+pub fn extra_step(sel: Option<Extra>, cur: usize, rows: usize, avail: bool, new: u16) -> (Option<Extra>, bool, u16, Option<usize>) {
+	let (up, down, cross) = (UP | LEFT, DOWN | RIGHT, confirm_mask());
+	if sel.is_some() && new & cross != 0 {
+		return (sel, true, cross, None);
 	}
-	if !sel {
-		return if rows > 0 && cur + 1 == rows && new & down != 0 { (true, false, down) } else { (false, false, 0) };
+	if new & (BIT[CIRCLE] | BIT[TRIANGLE] | START) & !cross != 0 {
+		return (None, false, 0, None);
 	}
-	if new & up != 0 {
-		(false, false, up)
-	} else if new & cross != 0 {
-		(true, true, cross)
-	} else if new & down != 0 {
-		(true, false, down)
-	} else if new & (BIT[CIRCLE] | BIT[TRIANGLE] | START) != 0 {
-		(false, false, 0)
-	} else {
-		(true, false, 0)
-	}
+	if new & (up | down) == 0 { return (sel, false, 0, None); }
+	let forward = new & up == 0;
+	let (next, eat, row) = pause_tabs::walk(sel, cur, rows, avail, forward);
+	(next, false, if eat { if forward { down } else { up } } else { 0 }, row)
 }
 
 /// [b85 N] L1 / R1 as Left / Right (the pause root's tab walk).
@@ -487,17 +508,31 @@ pub fn shoulders_as_dpad(b: u16) -> u16 {
 /// controller in use (a mouse click is the game's Circle in the keyboard table, so never with the keyboard) Circle on a modern
 /// sub page is Triangle: one Back button everywhere.
 pub fn circle_back(b: u16) -> u16 {
-	if b & BIT[CIRCLE] != 0 && !crate::pc_prompts::keyboard_in_use() {
+	// [J2V] JP retail confirms with Circle: a pad's Circle stays Circle (not Back) on the Japanese disc
+	if b & BIT[CIRCLE] != 0 && !crate::disc_usa::jp() && !crate::pc_prompts::keyboard_in_use() {
 		(b & !BIT[CIRCLE]) | BIT[TRIANGLE]
 	} else {
 		b
 	}
 }
 
-/// The pause root's pad: Left / Right walk the rows like Up / Down (the tab bar runs across), Circle is kept from the game (a
-/// mouse click is the game's Circle in R&C2's keyboard table; the root ignores it [C handler 0x38a540], this keeps it so).
+/// [J2W] The player's confirm buttons on a modern page: Cross, and on the Japanese disc also Circle (JP retail confirms with Circle;
+/// Cross keeps working there too). Triangle backs out on every disc.
+pub fn confirm_mask() -> u16 {
+	if crate::disc_usa::jp() {
+		BIT[CROSS] | BIT[CIRCLE]
+	} else {
+		BIT[CROSS]
+	}
+}
+
+/// The pause root's pad: Left / Right walk the rows like Up / Down (the tab bar runs across). PAL / USA: Circle is kept from the
+/// game (a mouse click is the game's Circle in R&C2's keyboard table; the root ignores it [C handler 0x38a540], this keeps it so).
+/// [J2V] JP: Circle reaches the game, JP retail's pause root confirms with it.
 pub fn pause_pad(b: u16) -> u16 {
-	let mut o = b & !(LEFT | RIGHT | BIT[CIRCLE]);
+	// [J2V] JP retail's pause root confirms with Circle (as with Cross): keep it on the Japanese disc
+	let strip = if crate::disc_usa::jp() { LEFT | RIGHT } else { LEFT | RIGHT | BIT[CIRCLE] };
+	let mut o = b & !strip;
 	if b & LEFT != 0 {
 		o |= UP;
 	}
@@ -526,10 +561,13 @@ pub fn title_pad(q: &mut Quit, cur: usize, b: u16, new: u16) -> (u16, bool) {
 		}
 		return (0, false);
 	}
+	// [J2V] JP retail confirms with Circle: on the Japanese disc Circle asks on the entry and reaches the game at the root
+	let jp = crate::disc_usa::jp();
+	let ok = confirm_mask();
 	if q.focus {
 		if new & UP != 0 {
 			q.focus = false;
-		} else if new & BIT[CROSS] != 0 {
+		} else if new & ok != 0 {
 			q.ask = true;
 		}
 		return (0, false);
@@ -538,7 +576,7 @@ pub fn title_pad(q: &mut Quit, cur: usize, b: u16, new: u16) -> (u16, bool) {
 		q.focus = true;
 		return (b & !DOWN, false);
 	}
-	(b & !BIT[CIRCLE], false)
+	(if jp { b } else { b & !BIT[CIRCLE] }, false)
 }
 
 static GAME: Mutex<Option<Game>> = Mutex::new(None);
@@ -603,13 +641,13 @@ pub fn answer(yes: bool) {
 
 /// The facts of this field, or None when no modern root is up.
 fn read(ram: &[u8], g: &mut Game) -> Option<Facts> {
-	let s = modern_open::snap_now(ram);
+	let s = modern_open::snap_now(ram).filter(|s| !planet_chooser(ram, s.page));
 	let mgr = s.as_ref().map_or(0, |s| manager(ram, s));
 	// [PC] The page the menu is on, for the window's hold over retail's short gaps (host/screens_hold.rs); no RAM write.
 	let parent = |p: u32| if p == 0 { 0 } else { rd(ram, p + 0xe4) };
 	// [b45 P3] B13: with the game mode word, so the vendor / Ship Shack / Galactic Map pages are held over short gaps too.
 	let mode = rd(ram, if rd(ram, crate::disc_usa::va(LEVEL)) == 1 { crate::disc_usa::va(crate::modern_vendor::MODE_L1) } else { crate::disc_usa::va(crate::modern_vendor::MODE) });
-	crate::host::screens_hold::note(s.as_ref().map_or(0, |s| s.page_id), s.as_ref().map_or(0, |s| parent(rd(ram, s.page + 0xe0))), mgr != 0, mode);
+	crate::host::screens_hold::note(s.as_ref().map_or(0, |s| s.page_id), s.as_ref().map_or(0, |s| parent(rd(ram, s.page + 0xe0))), mgr != 0, mode, crate::host::screens_hold::title_live(mgr, title_state(ram), crate::modern_card_box::active())); // [b125 R62] the title flag; [b126 m1] not under a card box
 	if crate::modern_card_box::active() {
 		return None; // [b57 NG] a title dialog is up: its own modern box (modern_card_box.rs) or retail's picture, never a frozen root
 	}
@@ -652,36 +690,58 @@ fn texts(ram: &[u8], g: &mut Game) -> Option<Texts> {
 	g.texts
 }
 
+/// [b128 M] The buttons the game gets with no pause root read: while a menu page is up (a sub page, Quick Select after a tab switch) the
+/// eaten shoulder stays eaten until released (b126; else the held R1 / L1 is a new edge on Quick Select's ring); with no page up (pause
+/// closed) the game gets the raw buttons (b127 R2: a shoulder held across the close is not stripped from play).
+fn no_root_buttons(raw: u16, eaten: u16, page_up: bool) -> u16 {
+	if page_up { eaten } else { raw }
+}
+
 /// Game thread, once per field after the Options door (`modern_open::filter`): the buttons and sticks the game gets.
 pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let mut gg = lock(&GAME);
 	let g = gg.get_or_insert_with(Game::default);
+	let raw = b; // [b127 R2] no pause root: the game gets the unstripped buttons (a shoulder held across a menu close)
+	let b = crate::modern_tabs::eat(b); // [b126 Q2d] a shoulder that switched a sub page's tab, held on, is no Left / Right here
 	let new = b & !g.prev;
 	g.prev = b;
+	// [b126 Q2b] rac-rs2#28 "backing out highlights SPECIAL": the list that closed this field leaves the extra tab selected.
+	let list_now = rac_engine::achievements::is_open();
+	let list_closed = std::mem::replace(&mut g.list_open, list_now) && !list_now;
 	let f = if rac_engine::ui::is_open() { None } else { read(ram, g) };
 	let Some(f) = f else {
 		*lock(&FACTS) = None;
 		*lock(&QUIT) = Quit::default();
-		EXTRA_SEL.store(false, Ordering::Relaxed);
+		store_extra(None);
 		EATEN.store(0, Ordering::Relaxed);
 		(g.drive, g.seq, g.last) = (Drive::default(), SEQ.load(Ordering::Relaxed), b);
-		crate::modern_tabs::root_gone(modern_open::page_id_now(ram).is_some()); // [PC] nav lane
-		return (b, s);
+		let page_up = modern_open::page_id_now(ram).is_some();
+		crate::modern_tabs::root_gone(page_up); // [PC] nav lane
+		return (no_root_buttons(raw, b, page_up), s);
 	};
 	let seq = SEQ.load(Ordering::Relaxed);
 	if seq != g.seq {
 		g.seq = seq;
 		if let Some((row, pick, back)) = lock(&REQ).take() {
-			EXTRA_SEL.store(false, Ordering::Relaxed); // [b58 M4] a click on a row takes the selection back
-			g.drive = Drive { target: Some(row), confirm: pick, back, at: cursor_at(ram, f.kind), ..Drive::default() };
+			if let Some(t) = Extra::at(row, PAUSE_IDS.len()).filter(|_| f.kind == Kind::Pause && !back) {
+				g.drive = Drive::default();
+				store_extra(Some(t));
+				if pick { open_extra(t); }
+			} else {
+				store_extra(None);
+				g.drive = Drive { target: Some(row), confirm: pick, back, at: cursor_at(ram, f.kind), ..Drive::default() };
+			}
 		}
 	}
 	// [PC] nav lane: a tab clicked on a sub page (modern_tabs.rs): the root cursor written to it and Cross, in one field.
 	if f.kind == Kind::Pause && !g.drive.busy() {
 		if let Some(tab) = crate::modern_tabs::take_root() {
 			if tab >= PAUSE_IDS.len() {
-				crate::modern_tabs::cancel(); // [b85 N] the extra Achievements tab clicked on a sub page: open the list at the root
-				crate::ach::open();
+				crate::modern_tabs::cancel();
+				if let Some(t) = Extra::at(tab, PAUSE_IDS.len()) {
+					store_extra(Some(t));
+					open_extra(t);
+				}
 			} else {
 				g.drive = Drive { target: Some(tab), confirm: true, at: cursor_at(ram, f.kind), direct: true, ..Drive::default() };
 			}
@@ -689,19 +749,21 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	}
 	// [b85 N] rac-rs2#22: L1 / R1 walk the pause root's tabs like Left / Right (retail's root ignores them).
 	let (b, new) = if f.kind == Kind::Pause { (shoulders_as_dpad(b), shoulders_as_dpad(new)) } else { (b, new) };
-	// [b58 M4] The extra Achievements tab under the pause root's seven rows is reached with the arrows too.
+	if f.kind == Kind::Pause && list_closed && rac_engine::achievements::available() {
+		store_extra(Some(Extra::Achievements));
+	}
 	let b = if f.kind == Kind::Pause && !g.drive.busy() {
-		let (sel, open, mask) = extra_step(EXTRA_SEL.load(Ordering::Relaxed), f.cur, f.rows.len(), rac_engine::achievements::available(), new);
-		EXTRA_SEL.store(sel, Ordering::Relaxed);
-		if open {
-			EXTRA_SEL.store(false, Ordering::Relaxed);
-			crate::ach::open();
+		let (sel, open, mask, goto) = extra_step(extra_selected(), f.cur, f.rows.len(), rac_engine::achievements::available(), new);
+		store_extra(sel);
+		if let Some(t) = sel.filter(|_| open) { open_extra(t); }
+		if let Some(t) = goto.filter(|&t| t != f.cur) {
+			g.drive = Drive { target: Some(t), at: cursor_at(ram, f.kind), ..Drive::default() };
 		}
 		let (e, out) = eat_held(EATEN.load(Ordering::Relaxed), mask, b); // [b59 M1] until released
 		EATEN.store(e, Ordering::Relaxed);
 		out
 	} else {
-		EXTRA_SEL.store(false, Ordering::Relaxed);
+		store_extra(None);
 		EATEN.store(0, Ordering::Relaxed);
 		b
 	};
@@ -738,6 +800,10 @@ fn cursor_at(ram: &[u8], kind: Kind) -> u32 {
 /// [b71 M] PAL text ids -> the disc that runs.
 #[path = "modern_text_ids.rs"]
 pub mod text_ids;
+
+/// [J2T] The Japan disc's text decoding.
+#[path = "modern_text_jp.rs"]
+pub mod text_jp;
 
 /// [b103 M2] Is a cached text table still the live one.
 #[path = "modern_text_check.rs"]

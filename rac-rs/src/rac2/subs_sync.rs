@@ -68,8 +68,11 @@ pub fn watch(m: &mut ee_oracle::Machine) {
 	match decide(*seen, byte, row) {
 		Act::None => *seen = Some(byte),
 		Act::Byte(v) => {
-			m.cpu.mem.wr8(crate::disc_usa::va(crate::addrs::SUBS_ON), v);
-			crate::pc_rec::note_write(crate::pc_rec::Stage::After, crate::disc_usa::va(crate::addrs::SUBS_ON), &[v]); // a replay writes it as made (pc_rec.rs)
+			// [J2W] REVIEW_B m1: never a write where the JP map has no place for the byte
+			if let Some(a) = crate::disc_usa::va_known(crate::addrs::SUBS_ON) {
+				m.cpu.mem.wr8(a, v);
+				crate::pc_rec::note_write(crate::pc_rec::Stage::After, a, &[v]); // a replay writes it as made (pc_rec.rs)
+			}
 			*seen = Some(v);
 			eprintln!("rac2: Subtitles row {}: the game's Subtitles byte set", if v != 0 { "On" } else { "Off" });
 		}

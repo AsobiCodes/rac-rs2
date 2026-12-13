@@ -31,7 +31,7 @@ fn title_state_is_dropped_outside_the_title_menu_and_its_dialogs() {
 	assert_eq!(title_state(&ram), 4);
 	// The run's own RAM, where it is on this PC.
 	for (f, want) in [("ram00540.bin", 4), ("ram00790.bin", 4), ("ram00900.bin", 0), ("ram01300.bin", 0)] {
-		let Ok(ram) = std::fs::read(format!("DEVTREE/scratch_rc2_hf/hf1/fo2/dumps_no/{f}")) else { continue };
+		let Ok(ram) = std::fs::read(format!("./scratch_rc2_hf/hf1/fo2/dumps_no/{f}")) else { continue };
 		assert_eq!(title_state(&ram), want, "{f}");
 	}
 }
@@ -70,6 +70,22 @@ fn pause_pad_turns_left_right_into_up_down_and_keeps_circle() {
 	assert_eq!(pause_pad(RIGHT | BIT[CROSS]), DOWN | BIT[CROSS]);
 	assert_eq!(pause_pad(BIT[CIRCLE] | START), START);
 	assert_eq!(pause_pad(0), 0);
+}
+
+#[test]
+fn jp_pause_keeps_circle_as_confirm() {
+	crate::disc_usa::tests::as_jp(|| {
+		assert_eq!(pause_pad(BIT[CIRCLE] | START), BIT[CIRCLE] | START, "JP: Circle confirms at the pause root");
+		assert_eq!(pause_pad(LEFT | BIT[CIRCLE]), UP | BIT[CIRCLE]);
+		assert_eq!(circle_back(BIT[CIRCLE]), BIT[CIRCLE], "JP: a pad's Circle is not Back");
+		let mut q = Quit::default();
+		assert_eq!(title_pad(&mut q, 0, BIT[CIRCLE], BIT[CIRCLE]), (BIT[CIRCLE], false), "JP: Circle reaches the title root");
+		let mut q = Quit { focus: true, ask: false };
+		title_pad(&mut q, 0, BIT[CIRCLE], BIT[CIRCLE]);
+		assert!(q.ask, "JP: Circle on Quit to Desktop asks");
+	});
+	let mut q = Quit::default();
+	assert_eq!(title_pad(&mut q, 0, BIT[CIRCLE], BIT[CIRCLE]), (0, false), "PAL: the title root ignores Circle");
 }
 
 #[test]
@@ -126,7 +142,7 @@ fn texts_find_the_table_by_its_anchor_pair() {
 /// The real bank states, when this PC has them: the pause root of fg1 0262 (level 6) reads as R&C2's seven rows.
 #[test]
 fn bank_pause_state_reads_its_rows() {
-	let Ok(ram) = std::fs::read("DEVTREE/rac2/states/fg1/0262/eeMemory.bin") else { return };
+	let Ok(ram) = std::fs::read("./rac2/states/fg1/0262/eeMemory.bin") else { return };
 	let t = Texts::find(&ram).expect("text table in 0262");
 	let rows: Vec<String> = PAUSE_IDS.iter().map(|&id| t.get(&ram, id).unwrap_or_default()).collect();
 	assert_eq!(rows, ["Weapons", "Gadgets", "Quick Select", "Items", "Help", "Options", "Special"]);
@@ -140,7 +156,9 @@ fn bank_pause_state_reads_its_rows() {
 fn pages_look_like_r_and_c1s_roots() {
 	let f = Facts { kind: Kind::Pause, cur: 2, rows: PAUSE_IDS.iter().map(|i| format!("r{i:x}")).collect(), site: "Notak".into(), bolts: 21670 };
 	let p = modern_pages::build(&f, Quit::default(), Look::default());
-	assert_eq!(p.menu.len(), 7);
+	assert_eq!(p.menu.len(), 9);
+	assert_eq!(p.menu[7].text, "PC Options");
+	assert_eq!(p.menu[8].text, "Achievements");
 	assert!(p.menu[2].selected && p.menu.iter().filter(|m| m.selected).count() == 1);
 	let sh = p.shell.as_ref().expect("pause shell");
 	assert_eq!((sh.label.as_str(), sh.site.as_str(), sh.bolts.as_str()), ("Paused", "Notak", "21670"));
@@ -187,7 +205,7 @@ fn usa_manager_word_takes_only_ram_pointers() {
 /// "the new menu is missing") reads as the pause root through `manager`; with the constant alone it read as no menu.
 #[test]
 fn level_1_pause_reads_through_the_moved_manager() {
-	let Ok(ram) = std::fs::read("DEVTREE/scratch_rc2_b42/bisect/dump_p1/ram00070.bin") else { return };
+	let Ok(ram) = std::fs::read("./scratch_rc2_b42/bisect/dump_p1/ram00070.bin") else { return };
 	let s = modern_open::find(&ram).and_then(|l| modern_open::snap(&ram, &l)).expect("menu up");
 	assert_eq!(rd(&ram, MANAGER), 0);
 	assert_eq!(gate(s.page_id, rd(&ram, s.page + 0xe0), rd(&ram, MANAGER), rd(&ram, TITLE_STATE)), None, "the old read");
@@ -200,7 +218,7 @@ fn level_1_pause_reads_through_the_moved_manager() {
 /// The bank's title state (fg1 0000): the code-found manager word is set there, the title must still never read as the pause.
 #[test]
 fn bank_title_state_is_never_the_pause() {
-	let Ok(ram) = std::fs::read("DEVTREE/rac2/states/fg1/0000/eeMemory.bin") else { return };
+	let Ok(ram) = std::fs::read("./rac2/states/fg1/0000/eeMemory.bin") else { return };
 	let Some(s) = modern_open::find(&ram).and_then(|l| modern_open::snap(&ram, &l)) else { return };
 	assert_eq!(s.g, TITLE_STATE);
 	assert_ne!(s.manager, 0, "the title's own manager word is set: the trap this guards");
@@ -321,145 +339,56 @@ fn repeated_misses_of_one_key_back_off() {
 
 #[test]
 fn the_arrows_reach_the_extra_achievements_tab_and_back() {
-	let cross = BIT[CROSS];
-	// From the last of 7 rows, Down selects the extra tab and the game does not see it; from another row nothing happens.
-	assert_eq!(extra_step(false, 6, 7, true, DOWN), (true, false, DOWN | RIGHT));
-	assert_eq!(extra_step(false, 6, 7, true, RIGHT), (true, false, DOWN | RIGHT));
-	assert_eq!(extra_step(false, 5, 7, true, DOWN), (false, false, 0));
-	assert_eq!(extra_step(false, 6, 7, false, DOWN), (false, false, 0), "no achievements: retail's wrap stays");
-	// Selected: Up goes back, Cross opens, Down stays, no press stays.
-	assert_eq!(extra_step(true, 6, 7, true, UP), (false, false, UP | LEFT));
-	assert_eq!(extra_step(true, 6, 7, true, cross), (true, true, cross));
-	assert_eq!(extra_step(true, 6, 7, true, DOWN), (true, false, DOWN | RIGHT));
-	assert_eq!(extra_step(true, 6, 7, true, 0), (true, false, 0));
-	assert_eq!(extra_step(true, 6, 7, true, BIT[TRIANGLE]), (false, false, 0));
+	let pc = Some(Extra::Pc);
+	let ach = Some(Extra::Achievements);
+	assert_eq!(extra_step(None, 6, 7, true, DOWN), (pc, false, DOWN | RIGHT, None));
+	assert_eq!(extra_step(None, 5, 7, true, DOWN), (None, false, 0, None));
+	assert_eq!(extra_step(None, 6, 7, false, DOWN), (pc, false, DOWN | RIGHT, None));
+	assert_eq!(extra_step(pc, 6, 7, true, UP), (None, false, UP | LEFT, None));
+	assert_eq!(extra_step(pc, 6, 7, true, BIT[CROSS]), (pc, true, BIT[CROSS], None));
+	assert_eq!(extra_step(pc, 6, 7, true, DOWN), (ach, false, DOWN | RIGHT, None));
+	assert_eq!(extra_step(ach, 6, 7, true, BIT[CROSS]), (ach, true, BIT[CROSS], None));
+	assert_eq!(extra_step(ach, 6, 7, true, 0), (ach, false, 0, None));
+	assert_eq!(extra_step(ach, 6, 7, true, BIT[TRIANGLE]), (None, false, 0, None));
 }
 
 #[test]
-fn an_arrow_the_extra_tab_ate_stays_eaten_until_released() {
-	let (e, out) = eat_held(0, DOWN | RIGHT, DOWN);
-	assert_eq!((e, out), (DOWN, 0), "the press field");
-	let (e, out) = eat_held(e, 0, DOWN);
-	assert_eq!((e, out), (DOWN, 0), "still held: the game must not see a late press");
-	let (e, out) = eat_held(e, 0, DOWN | BIT[CROSS]);
-	assert_eq!((e, out), (DOWN, BIT[CROSS]), "other buttons pass");
-	assert_eq!(eat_held(e, 0, 0), (0, 0), "released");
-	assert_eq!(eat_held(0, 0, DOWN), (0, DOWN), "a new press after the release goes through");
+fn the_extra_tab_sits_between_the_last_row_and_row_0_both_ways() {
+	let pc = Some(Extra::Pc);
+	let ach = Some(Extra::Achievements);
+	assert_eq!(extra_step(None, 0, 7, true, UP), (ach, false, UP | LEFT, None));
+	assert_eq!(extra_step(None, 0, 7, true, shoulders_as_dpad(BIT[L1])), (ach, false, UP | LEFT, None));
+	assert_eq!(extra_step(None, 0, 7, false, UP), (pc, false, UP | LEFT, None));
+	assert_eq!(extra_step(None, 1, 7, true, UP), (None, false, 0, None));
+	assert_eq!(extra_step(ach, 6, 7, true, shoulders_as_dpad(BIT[R1])), (None, false, 0, None));
+	assert_eq!(extra_step(ach, 0, 7, true, DOWN), (None, false, DOWN | RIGHT, None));
+	assert_eq!(extra_step(ach, 0, 7, true, UP), (pc, false, UP | LEFT, None));
+	assert_eq!(extra_step(pc, 0, 7, true, UP), (None, false, 0, None));
+	assert_eq!(extra_step(pc, 2, 7, true, UP), (None, false, UP | LEFT, Some(6)));
+	assert_eq!(extra_step(ach, 2, 7, true, DOWN), (None, false, DOWN | RIGHT, Some(0)));
+	assert_eq!(extra_step(pc, 6, 7, false, RIGHT), (None, false, 0, None));
+	assert_eq!(extra_step(ach, 6, 7, true, RIGHT), (None, false, 0, None));
 }
 
 #[test]
-fn shoulders_walk_the_pause_root_like_left_right() {
-	use rac_engine::input::binds::{L1, R1};
-	assert_eq!(shoulders_as_dpad(BIT[L1]), LEFT);
-	assert_eq!(shoulders_as_dpad(BIT[R1] | BIT[CROSS]), RIGHT | BIT[CROSS]);
-	assert_eq!(pause_pad(shoulders_as_dpad(BIT[R1])), DOWN);
-	assert_eq!(shoulders_as_dpad(0), 0);
+fn jp_circle_opens_the_achievements_tab() {
+	crate::disc_usa::tests::as_jp(|| {
+		assert_eq!(confirm_mask(), BIT[CROSS] | BIT[CIRCLE]);
+		assert_eq!(extra_step(Some(Extra::Achievements), 6, 7, true, BIT[CIRCLE]), (Some(Extra::Achievements), true, BIT[CROSS] | BIT[CIRCLE], None));
+		assert_eq!(extra_step(Some(Extra::Achievements), 6, 7, true, BIT[CROSS]), (Some(Extra::Achievements), true, BIT[CROSS] | BIT[CIRCLE], None));
+		assert_eq!(extra_step(Some(Extra::Achievements), 6, 7, true, BIT[TRIANGLE]), (None, false, 0, None));
+		assert_eq!(crate::ach::close_mask() & BIT[CIRCLE], 0, "JP: the opening Circle does not close the list");
+	});
+	assert_eq!(confirm_mask(), BIT[CROSS]);
+	assert_eq!(extra_step(Some(Extra::Achievements), 6, 7, true, BIT[CIRCLE]), (None, false, 0, None), "PAL: Circle leaves the tab");
+	assert_eq!(extra_step(Some(Extra::Achievements), 6, 7, true, BIT[CROSS]), (Some(Extra::Achievements), true, BIT[CROSS], None));
 }
 
-/// [b103 M2] Records `ids` at `rec`, their strings `words` packed from `strs` (string + NUL padding to 16 bytes).
-fn put_packed(ram: &mut [u8], rec: usize, strs: usize, recs: &[(u32, &str)]) {
-	for (k, (id, w)) in recs.iter().enumerate() {
-		let (r, p) = (rec + 16 * k, strs + 16 * k);
-		ram[r..r + 4].copy_from_slice(&(p as u32).to_le_bytes());
-		ram[r + 4..r + 8].copy_from_slice(&id.to_le_bytes());
-		ram[p..p + 16].fill(0);
-		ram[p..p + w.len()].copy_from_slice(w.as_bytes());
-	}
-}
-
-const OLD: [(u32, &str); 4] = [(0xa46, "#"), (0xb62, "Waffen alt"), (0xb63, "Gadgets alt"), (0xbc4, "Spezial")];
-const NEW: [(u32, &str); 4] = [(0xa46, "#"), (0xb62, "Weapons"), (0xb63, "Gadgets"), (0xbc4, "Special")];
-
-/// [b103 M2] (R42 / R48) A level change leaves the old table's records while the new level's table is written over its strings: the
-/// cached old table is no longer `still`, and the scan skips it (dead strings) for the live one, which lies HIGHER in RAM.
 #[test]
-fn a_dead_table_left_over_a_level_change_is_dropped() {
-	let mut ram = vec![0u8; 0x1b_0000];
-	ram[0x1a7a78] = 19;
-	put_packed(&mut ram, 0x10_0100, 0x10_0800, &OLD);
-	let old = Texts::find(&ram).expect("old table");
-	assert_eq!(old.get(&ram, 0xb62).as_deref(), Some("Waffen alt"));
-	assert!(old.still(&ram));
-	// Level 3 arrives: its table's records land on the old strings, its strings after them.
-	ram[0x1a7a78] = 3;
-	assert!(!old.still(&ram), "the level key changed");
-	put_packed(&mut ram, 0x10_0800, 0x10_0840, &NEW);
-	assert!(Texts::anchor_ok(&ram, old.anchor), "the old anchor records survive");
-	assert!(!Texts::around(&ram, old.anchor, 0).intact(&ram), "but their strings are dead");
-	let t = Texts::find(&ram).expect("live table");
-	assert_eq!(t.start, 0x10_0800);
-	assert_eq!(t.get(&ram, 0xb62).as_deref(), Some("Weapons"));
-	assert!(t.still(&ram));
-	// A fresh finder (another reader thread) takes the live one too, not the first anchor.
-	let mut f = Finder::default();
-	assert_eq!(f.find(&ram).map(|t| t.start), Some(0x10_0800));
-}
-
-/// [b103 M2] A cached table whose strings change after the find (same level key) is dropped by the fingerprint.
-#[test]
-fn texts_are_not_still_after_their_strings_change() {
-	let mut ram = vec![0u8; 0x1b_0000];
-	put_packed(&mut ram, 0x10_0100, 0x10_0800, &NEW);
-	let t = Texts::find(&ram).expect("table");
-	assert!(t.still(&ram));
-	ram[0x10_0810] = b'X';
-	assert!(!t.still(&ram), "a sampled string changed");
-}
-
-/// [b103 M2 / K2] No intact table anywhere (review M1): no table is answered (the pause root shows retail's classic page; a dead
-/// table's garbage never becomes a label), the miss is remembered, and once a table is intact a later scan takes it.
-#[test]
-fn a_table_that_fails_intact_is_never_answered() {
-	let mut ram = vec![0u8; 0x1b_0000];
-	put_packed(&mut ram, 0x10_0100, 0x10_0800, &NEW);
-	ram[0x10_0808] = 1; // "#" segment: a byte after its NUL
-	let mut f = Finder::default();
-	assert!(f.find_at(&ram, 100).is_none(), "not intact: no table");
-	for k in 0..10 {
-		assert!(f.find_at(&ram, 100 + k).is_none());
-	}
-	assert_eq!(f.scans, 1, "the miss is remembered");
-	ram[0x10_0808] = 0;
-	assert!(f.find_at(&ram, 100 + MISS_FIELDS - 1).is_none(), "still within the window");
-	let t = f.find_at(&ram, 100 + MISS_FIELDS).expect("re-scanned: intact now");
-	assert_eq!(f.scans, 2);
-	assert!(t.still(&ram), "live");
-	// A found table that later fails `intact` (same key) is dropped at the next call.
-	ram[0x10_0808] = 1;
-	assert!(f.find_at(&ram, 100 + MISS_FIELDS + 1).is_none());
-}
-
-/// [b103 M2] The user's level-19 state (when this PC has it): its table is live; cost of `still` (every reader, every field).
-#[test]
-fn still_cost_on_the_user_state() {
-	let Ok(ram) = std::fs::read("DEVTREE/scratch_rc2_b42/b103/M/state19/eeMemory.bin") else { return };
-	let t0 = std::time::Instant::now();
-	let t = Texts::find(&ram).expect("table");
-	let found = t0.elapsed();
-	assert_eq!((t.start, t.n), (0x1c3_c200, 2179));
-	assert!(t.intact(&ram));
-	let t0 = std::time::Instant::now();
-	let mut ok = 0;
-	for _ in 0..10_000 {
-		ok += std::hint::black_box(&t).still(std::hint::black_box(&ram)) as u32;
-	}
-	let per = t0.elapsed() / 10_000;
-	eprintln!("M2 state19: find {found:?}, still {per:?} per call");
-	assert_eq!(ok, 10_000);
-}
-
-/// [b103 M2] (R42, reproduced on rc2_b102_1.exe: b103/M/dumps_w1) A warp clears the old table, the new level's arrives ~600 fields
-/// later under the same key: the remembered miss expires after `MISS_FIELDS` fields however few calls came in.
-#[test]
-fn a_remembered_miss_expires_by_fields() {
-	let mut f = Finder::default();
-	let mut ram = vec![0u8; 0x1b_0000];
-	ram[0x1a7a78] = 20;
-	assert!(f.find_at(&ram, 140).is_none());
-	assert!(f.find_at(&ram, 150).is_none());
-	assert_eq!(f.scans, 1, "remembered within MISS_FIELDS");
-	put_packed(&mut ram, 0x10_0100, 0x10_0800, &NEW);
-	assert!(f.find_at(&ram, 160).is_none(), "still remembered");
-	assert_eq!(f.find_at(&ram, 140 + MISS_FIELDS).map(|t| t.start), Some(0x10_0100), "expired: scanned, found");
-	assert_eq!(f.scans, 2);
+fn no_root_keeps_a_switching_shoulder_eaten_while_a_page_is_up() {
+	let r1 = BIT[R1];
+	// a sub page up (Quick Select after the tab switch): the held R1 stays stripped (b126), no new edge on the ring
+	assert_eq!(no_root_buttons(r1 | BIT[CROSS], BIT[CROSS], true), BIT[CROSS]);
+	// no page up (pause closed with R1 held): the game gets the raw buttons (b127 R2)
+	assert_eq!(no_root_buttons(r1, 0, false), r1);
 }

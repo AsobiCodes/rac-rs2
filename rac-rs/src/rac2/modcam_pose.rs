@@ -1,12 +1,6 @@
-//! The Modern camera's pose maths for R&C2 (lane scratch_rc2_cam, stage A, 2026-10-31): pure and game-neutral. It is R&C1's
-//! `retail/modcam.rs` + `modcam_turn.rs` copied (R&C1's files stay untouched; rac2 never names rac1) and cut to what R&C2's hook needs:
-//! the view rows for a yaw / pitch, the eye = pivot - forward x length, the mouse / right stick / invert / speed turn, the Static
-//! camera (plain orbit with wheel zoom, wall pull-in and the rise over the hero) and the Smooth camera (the pivot on critically
-//! damped springs, lazy recentre and default elevation, look-up on slopes, boom breathing with speed and open space, a ramped stick),
-//! the seed from retail's pose and the blend back to it. What R&C1 has on top and is left out here: the orbit frame for magnetic walls
-//! (world z is up), the drop probe, the lock-on framing and the Shoulder variant of the aim (the Raised lift is `modcam_shoulder.rs`,
-//! used in `step`; R2 strafes natively in R&C2: retail turns Ratchet to the camera heading), the hero-state gates (the caller decides:
-//! `PoseIn::retail_drives`, see `modcam_blend.rs`).
+//! R&C2 follow camera. The engine provides vector, turn and spring math.
+//! This pack handles Static and Smooth follow, wall probes, zoom, aim,
+//! the seed from retail's pose and the blend back to it.
 //!
 //! Nothing here touches the game. The caller (stage B: modcam.rs, the hand on the follow class update) fills a `PoseIn` from RAM and
 //! the window's input, passes a `Probe` (the game's own segment test, which has to restore everything it touches), and writes the
@@ -23,18 +17,15 @@ use rac_engine::fmath::Fm;
 mod snap;
 pub use snap::{WORDS, WORDS_SH};
 
-pub type V3 = [f32; 3];
-pub type Rows = [V3; 3];
+pub use rac_engine::modcam_pose::{Rows, V3, add3, angles, crit, cross3, dot3, eye, k_of, len3, rows, scale3, sub, wrap};
+use rac_engine::modcam_pose::sstep;
+pub use rac_engine::camera_turn::{Gains, MOUSE, ROTATE_RATE, TILT_STEP, camera_sticks, scale, stick_axes, turn};
 
 /// Height of the orbit pivot above the hero's position (m).
 pub const PIVOT: f32 = 0.9;
 /// Boom length limits (m) and pitch limits (rad, + looks down).
 pub const ZOOM: (f32, f32) = (1.5, 14.0);
 pub const PITCH: (f32, f32) = (-0.5, 1.3);
-/// Right stick: pitch step and yaw rate per field at full deflection (rad), mouse count -> rad.
-pub const TILT_STEP: f32 = 0.0305;
-pub const ROTATE_RATE: f32 = 0.022_689_3;
-pub const MOUSE: f32 = 0.003;
 /// One wheel step (m of boom).
 pub const WHEEL_STEP: f32 = 0.5;
 /// Static: share of the way the pivot covers toward the hero per field; boom release outward per field (m); shortest boom (m).
@@ -75,154 +66,9 @@ impl Input {
 	}
 }
 
-// ---- vectors ---------------------------------------------------------------------------------------------------------------
-
-pub fn add3(a: V3, b: V3) -> V3 {
-	[a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-pub fn sub(a: V3, b: V3) -> V3 {
-	[a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-pub fn scale3(a: V3, k: f32) -> V3 {
-	[a[0] * k, a[1] * k, a[2] * k]
-}
-pub fn dot3(a: V3, b: V3) -> f32 {
-	a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-pub fn cross3(a: V3, b: V3) -> V3 {
-	[a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-pub fn len3(a: V3) -> f32 {
-	dot3(a, a).sqrt()
-}
 pub fn unit3(a: V3) -> V3 {
 	let l = len3(a);
 	if l < 1e-9 { [1.0, 0.0, 0.0] } else { scale3(a, 1.0 / l) }
-}
-
-/// An angle wrapped to -pi..pi.
-pub fn wrap(a: f32) -> f32 {
-	let t = std::f32::consts::TAU;
-	let mut a = a % t;
-	if a > std::f32::consts::PI {
-		a -= t;
-	} else if a < -std::f32::consts::PI {
-		a += t;
-	}
-	a
-}
-
-/// Camera rows for a view yaw / pitch (pitch > 0 looks down): row 0 forward, row 1 left, row 2 up.
-pub fn rows(yaw: f32, pitch: f32) -> Rows {
-	let (sy, cy) = yaw.fsin_cos();
-	let (sp, cp) = pitch.fsin_cos();
-	[[cy * cp, sy * cp, -sp], [-sy, cy, 0.0], [cy * sp, sy * sp, cp]]
-}
-
-/// The eye for a pivot, view yaw / pitch and boom length: behind the pivot along the view direction.
-pub fn eye(pivot: V3, yaw: f32, pitch: f32, len: f32) -> V3 {
-	let f = rows(yaw, pitch)[0];
-	[pivot[0] - f[0] * len, pivot[1] - f[1] * len, pivot[2] - f[2] * len]
-}
-
-/// Yaw / pitch of camera rows (the inverse of `rows` for an unrolled view).
-pub fn angles(r: &Rows) -> (f32, f32) {
-	(r[0][1].fatan2(r[0][0]), (-r[0][2]).clamp(-1.0, 1.0).fasin())
-}
-
-// ---- turn (R&C1 modcam_turn.rs) --------------------------------------------------------------------------------------------
-
-/// Flips one stick byte around the centre 0x80 (0x01 <-> 0xff; 0x00 -> 0xff, the PS2 range has no 0x100).
-fn flip(b: u8) -> u8 {
-	(256 - b as i32).clamp(1, 255) as u8
-}
-
-/// The right stick bytes [rx, ry] the game gets with the Modern camera on, so that the controller's stick has the mouse's sign
-/// (retail's follow camera reads it the other way round): `merged` = keyboard and controller merged by the larger deflection,
-/// `keys` = the keys' share (offset from 0x80, 0 = no key held), `class4` = retail runs its free look, `lr_reversed` = the
-/// Left/Right option is Reversed. An axis the keys drive is not touched (the keys keep their old direction).
-pub fn camera_sticks(merged: [u8; 2], keys: [i8; 2], class4: bool, lr_reversed: bool) -> [u8; 2] {
-	let from_keys = |i: usize| keys[i] != 0 && merged[i] as i16 - 128 == keys[i] as i16;
-	let rx = if from_keys(0) || (class4 && !lr_reversed) { merged[0] } else { flip(merged[0]) };
-	let ry = if from_keys(1) { merged[1] } else { flip(merged[1]) };
-	[rx, ry]
-}
-
-/// The right stick as the turn maths takes it, in `[-1, 1]` (PS2 bytes: right and down are high), with the game's own dead zone
-/// (`d = |byte - 0x7f|`, 0 up to 47, else `(d - 48) / 76` up to 1); the keys' bytes 0x01 / 0xff give exactly -1 / 1.
-pub fn stick_axes(merged: [u8; 2]) -> [f32; 2] {
-	merged.map(|b| {
-		let d = (b as i32 - 0x7f).abs();
-		let v = if d <= 0x2f { 0.0 } else { ((d - 0x30) as f32 / 0x4c as f32).min(1.0) };
-		if b < 0x7f { -v } else { v }
-	})
-}
-
-/// The per-field gains of the turn: the mouse (counts -> radians, `sens`, the Mouse speed row's factor), the stick (yaw rate, pitch
-/// step, the Camera speed row's factor) and the Reversed options (-1.0 Reversed, 1.0 Normal) per axis.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Gains {
-	pub mouse: f32,
-	pub sens: f32,
-	pub mouse_k: f32,
-	pub rot: f32,
-	pub tilt: f32,
-	pub stick_k: f32,
-	pub lr: f32,
-	pub ud: f32,
-	/// The mouse's own signs (`modcam_mouseinv::signs`, R&C1's `mouse_lr` / `mouse_ud`); equal to `lr` / `ud` = Like camera.
-	pub mouse_lr: f32,
-	pub mouse_ud: f32,
-}
-
-impl Gains {
-	/// The standard gains: `mouse_k` / `stick_k` = Mouse speed / Camera speed percent / 50 (`scale`), `lr_rev` / `ud_rev` = Reversed.
-	/// The mouse follows the Reversed options (Like camera); `with_mouse_signs` sets its own.
-	pub fn new(mouse_k: f32, stick_k: f32, lr_rev: bool, ud_rev: bool) -> Gains {
-		let (lr, ud) = (if lr_rev { -1.0 } else { 1.0 }, if ud_rev { -1.0 } else { 1.0 });
-		Gains { mouse: MOUSE, sens: 1.0, mouse_k, rot: ROTATE_RATE, tilt: TILT_STEP, stick_k, lr, ud, mouse_lr: lr, mouse_ud: ud }
-	}
-
-	/// The mouse's own (left/right, up/down) signs (+-1.0).
-	pub fn with_mouse_signs(self, (mouse_lr, mouse_ud): (f32, f32)) -> Gains {
-		Gains { mouse_lr, mouse_ud, ..self }
-	}
-}
-
-/// A speed row in percent (10..200, 50 = the default feel) as a factor.
-pub fn scale(percent: Option<u8>) -> f32 {
-	percent.unwrap_or(50) as f32 / 50.0
-}
-
-/// The field's turn (yaw, pitch) in radians from the mouse counts `look` and the stick `s` (`stick_axes`, after the deadzone and the
-/// Smooth ramp).
-pub fn turn(look: [i16; 2], s: [f32; 2], g: &Gains) -> (f32, f32) {
-	// The mouse's share is flipped by `mouse * retail` (both +-1, R&C1 modcam_turn.rs): exactly 1.0 for Like camera.
-	let (flip_x, flip_y) = (g.mouse_lr * g.lr, g.mouse_ud * g.ud);
-	let dyaw = (-(look[0] as f32) * g.mouse * g.sens * g.mouse_k * flip_x + s[0] * g.rot * g.stick_k) * g.lr;
-	let dpitch = (look[1] as f32 * g.mouse * g.sens * g.mouse_k * flip_y - s[1] * g.tilt * g.stick_k) * g.ud;
-	(dyaw, dpitch)
-}
-
-// ---- springs ---------------------------------------------------------------------------------------------------------------
-
-fn sstep(x: f32) -> f32 {
-	let x = x.clamp(0.0, 1.0);
-	x * x * (3.0 - 2.0 * x)
-}
-
-/// The share of the way to a goal one field (`dt` s) covers with a first-order lag of `tau` seconds.
-pub fn k_of(dt: f32, tau: f32) -> f32 {
-	if tau <= 1e-4 { 1.0 } else { 1.0 - (-dt / tau).fexp() }
-}
-
-/// One field of a critically damped spring on the offset `y` (velocity `v`) from its goal, smoothing time `ts` (w = 2 / ts, the exact
-/// solution, so no overshoot and no step-size trouble): (y, v) afterwards.
-pub fn crit(dt: f32, y: f32, v: f32, ts: f32) -> (f32, f32) {
-	let w = 2.0 / ts.max(0.02);
-	let e = (-w * dt).fexp();
-	let t = v + w * y;
-	((y + t * dt) * e, (v - w * t * dt) * e)
 }
 
 /// The Smooth camera's constants (R&C1 `Tune`, the lock-on framing and drop probe left out).
@@ -1071,11 +917,8 @@ impl Cam {
 	}
 }
 
-/// A stick axis `tgt` ramped from `r`: up at `ramp_up` full deflections a second, down (or through zero) at `ramp_dn`.
 fn ramp1(t: &Tune, dt: f32, r: f32, tgt: f32) -> f32 {
-	let rate = if tgt.abs() > r.abs() && tgt * r >= 0.0 { t.ramp_up } else { t.ramp_dn };
-	let m = rate * dt;
-	r + (tgt - r).clamp(-m, m)
+	rac_engine::modcam_pose::ramp1(dt, r, tgt, t.ramp_up, t.ramp_dn)
 }
 
 /// The segment test from `from` to `to`, extended `margin` beyond `to`: on a contact the point stops `margin` short of it (never past

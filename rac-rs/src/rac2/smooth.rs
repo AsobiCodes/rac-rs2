@@ -86,6 +86,16 @@ fn blend(a: &Scene, b: &Scene, t: f32, dec: (&mut Cache, &mut Cache)) -> Scene {
 	// moby above; the others blend from the older field's entry as the drawn ones do (the cut stays the newest field's).
 	let old_drawn: std::collections::HashSet<u32> = older.iter().map(|m| m.addr).collect();
 	let was: HashMap<u32, &Moby> = a.mobies.iter().map(|m| (m.addr, m)).collect();
+	// [b124 R] The splits the blends below need, made on the worker pool first (Tabora's render thread: 7.6 % in `split`, one moby
+	// after the other); `Cache::of` then finds them. The same entries `of` would make, so the same blend.
+	let pairs: Vec<(&Moby, &Moby)> = b
+		.mobies
+		.iter()
+		.filter(|m| m.cut.is_none() || !old_drawn.contains(&m.addr))
+		.filter_map(|m| was.get(&m.addr).filter(|p| p.key == m.key && blends(p, m)).map(|p| (*p, m)))
+		.collect();
+	ca.fill(pairs.iter().map(|x| x.0));
+	cb.fill(pairs.iter().map(|x| x.1));
 	let mut mobies: Vec<Moby> = b
 		.mobies
 		.iter()
@@ -108,9 +118,14 @@ fn view(a: &View, b: &View, t: f32) -> View {
 	View { eye: lerp3(a.eye, b.eye, t), basis, fx: lerp(a.fx, b.fx, t), fy: lerp(a.fy, b.fy, t), half: b.half }
 }
 
-fn moby(a: &Moby, b: &Moby, t: f32, dec: (&mut Cache, &mut Cache)) -> Moby {
+/// The moby blends between the two fields (else it snaps to `b`: it jumped or turned too far).
+fn blends(a: &Moby, b: &Moby) -> bool {
 	let turned = (0..3).any(|r| dot(a.rows[r], b.rows[r]) < SNAP_TURN * len(a.rows[r]) * len(b.rows[r]));
-	if !near(a.pos, b.pos) || turned {
+	near(a.pos, b.pos) && !turned
+}
+
+fn moby(a: &Moby, b: &Moby, t: f32, dec: (&mut Cache, &mut Cache)) -> Moby {
+	if !blends(a, b) {
 		return b.clone();
 	}
 	let (da, db) = (dec.0.of(a), dec.1.of(b));
@@ -192,7 +207,21 @@ impl Cache {
 		}
 		e
 	}
+
+	/// [b124 R] The entries `of` would make for `ms` (missing or stale ones), made on the worker pool. Few: left to `of`.
+	fn fill<'a>(&mut self, ms: impl Iterator<Item = &'a Moby>) {
+		use rayon::prelude::*;
+		let need: Vec<&Moby> = ms.filter(|m| self.0.get(&m.addr).is_none_or(|e| !e.matches(m))).collect();
+		if need.len() < FILL_MIN {
+			return;
+		}
+		let made: Vec<(u32, Entry)> = need.par_iter().map(|m| (m.addr, Entry::of(m))).collect();
+		self.0.extend(made);
+	}
 }
+
+/// Below this many missing entries `Cache::fill` leaves them to `Cache::of` (the pool's hand-over costs more).
+const FILL_MIN: usize = 8;
 
 /// Two 3x4 affine matrices (rows of 4: the 3x3 then the translation; a joint's skinning matrix) at `t`, as a joint moves: the
 /// rotation turns along the short arc (quaternion slerp), the translation moves in a line and the stretch (a scale in the matrix,

@@ -41,9 +41,16 @@ pub(super) fn clear() {
 /// Draws the page when the game thread read a shop this field; false (and nothing drawn) otherwise.
 pub(super) fn draw(g: &mut Gpu) -> bool {
 	let Some(shop) = v::shop() else {
+		if !crate::watchdog::screen_is_up(crate::watchdog::Host::Vendor) { // [b129 R m1] a tripped page holds while the screen is up
+			crate::watchdog::host(crate::watchdog::Host::Vendor, false, false);
+		}
 		*lock() = None;
 		return false;
 	};
+	if crate::watchdog::host_tripped(crate::watchdog::Host::Vendor) { // [b127 PA] a given-up page stays down (watchdog.rs)
+		*lock() = None;
+		return false;
+	}
 	let mut s = lock();
 	let now = now_ms();
 	let (mut focus, mut settle, scroll) = s.as_ref().map_or((Focus::default(), Settle::default(), 0), |s| (s.focus, s.settle, s.built.first));
@@ -56,9 +63,11 @@ pub(super) fn draw(g: &mut Gpu) -> bool {
 	let model = picture_aspect(&g.hud);
 	let f = Facts { shop: &shop, focus: shown, scroll, lang: look.lang, device: look.device, glyphs: look.glyphs, model };
 	let Some(built) = page::build(&f, &FontMeasure) else {
+		crate::watchdog::host(crate::watchdog::Host::Vendor, false, false);
 		*s = None;
 		return false;
 	};
+	crate::watchdog::host(crate::watchdog::Host::Vendor, true, built.rows.is_empty() && !shop.prompt()); // [b128 M] content, not frame prims
 	g.ui_gpu.set_scene(built.prims.clone()); // valid for the next draw only: every frame while the page is up
 	g.hud.retain(|q| q.tex != RETAIL_OV_TEX && q.tex != RETAIL_HD_TEX);
 	if let Some(hole) = built.hole {

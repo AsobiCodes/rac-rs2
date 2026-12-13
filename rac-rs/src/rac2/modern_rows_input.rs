@@ -7,9 +7,9 @@
 //! - Mouse up/down and left/right (Like camera / Normal / Inverted): keys `mouse_ud` / `mouse_lr` (`normal|inverted`, Like camera = no
 //!   key), as R&C1's; the Modern camera reads them live (P5).
 //! - Quick Select mouse (`wheelmouse=on`, default Off) and Start skips cutscenes (`skipcut=on|off`, default on).
-use crate::modern_rows::{row, CH, NO, OFF, TOG};
+use crate::modern_rows::{row, slider, t, CH, NO, OFF, ON, TOG};
 use rac_engine::pcopts::PcOptions;
-use rac_engine::ui::{Cost, UiRow, T5};
+use rac_engine::ui::{Cost, Needs, NeedsRule, UiRow, T5};
 use std::sync::atomic::{AtomicI8, AtomicU8, Ordering};
 
 const NORMAL_REVERSED: &[T5] = &[["Normal", "Normal", "Normal", "Normal", "Normale"], ["Reversed", "Invers\u{e9}", "Invertiert", "Invertido", "Invertito"]];
@@ -129,7 +129,7 @@ pub static SKIPCUT: [UiRow; 1] = [row(
 /// (`strafe=off`: the camera keeps its pose while strafing, as retail R&C2; RMB still strafes). R&C1's Steady is not offered: it imitates
 /// R&C2's own strafe camera, which Off is. Any other `aimcam` value reads as Raised (R&C1 mapping, `pcinput.rs strafe_row`).
 const STRAFES: &[T5] = &[["Raised", "Sur\u{e9}lev\u{e9}e", "Erh\u{f6}ht", "Elevada", "Rialzata"], ["Shoulder", "\u{c9}paule", "Schulter", "Hombro", "Spalla"], OFF];
-pub static AIMING: [UiRow; 2] = [row( // [b60 R] + Reticle aiming
+pub static AIMING: [UiRow; 4] = [row( // [b60 R] + Reticle aiming, [b127 P4] + Lock-on, Lock-on strength
 	"strafe",
 	CH,
 	["Strafe aiming", "Vis\u{e9}e en d\u{e9}placement", "Zielen beim Strafen", "Apuntar al desplazarse", "Mira in movimento"],
@@ -144,7 +144,62 @@ pub static AIMING: [UiRow; 2] = [row( // [b60 R] + Reticle aiming
 	0,
 	Cost::None,
 	None,
-), crate::modern_rows_aim::RETICLE]; // [b60 R] the Reticle aiming row (modern_rows_aim.rs)
+), crate::modern_rows_aim::RETICLE, LOCKON, LOCKSTR]; // [b60 R] the Reticle aiming row (modern_rows_aim.rs)
+
+/// [b127 P4] R&C1's Lock-on rows (rac1/modern_menu/rows_camera.rs; keys `lockon=auto|on|off`, `lockon_strength=0..100`, engine pcopts),
+/// acting through `aim_lock` (the Reticle aiming weapons). R&C2 has no Steady, so Auto = on with a controller only. Lock-on is greyed
+/// while Reticle aiming has no effect or is Off (it acts only through it); Lock-on strength is hidden while Lock-on is Off (`NEEDS_LOCKON`).
+const LOCKONS: &[T5] = &[["Auto", "Auto", "Auto", "Auto", "Auto"], ON, OFF];
+const LOCKON: UiRow = row(
+		"lockon",
+		CH,
+		["Lock-on", "Verrouillage", "Zielerfassung", "Fijaci\u{f3}n de objetivo", "Aggancio"],
+		[
+			"Aim help while strafing. Auto is on with a controller, and off with keyboard and mouse.",
+			"Aide \u{e0} la vis\u{e9}e en d\u{e9}placement. Auto est actif avec une manette, et inactif au clavier et \u{e0} la souris.",
+			"Zielhilfe beim Strafen. Auto ist mit Controller an und mit Tastatur und Maus aus.",
+			"Ayuda de punter\u{ed}a al desplazarte. Auto est\u{e1} activa con mando, y desactivada con teclado y rat\u{f3}n.",
+			"Aiuto alla mira mentre ti sposti. Auto \u{e8} attivo col controller, e spento con tastiera e mouse.",
+		],
+		LOCKONS,
+		0,
+		Cost::None,
+		None,
+	);
+const LOCKSTR: UiRow = row(
+		"lockon_strength",
+		slider(0, 100, 10, "%"),
+		["Lock-on strength", "Force du verrouillage", "St\u{e4}rke der Zielerfassung", "Fuerza de fijaci\u{f3}n", "Forza dell'aggancio"],
+		[
+			"How strongly the aim snaps to enemies while strafing. 100% = full lock-on; lower = you must aim closer to an enemy before it locks; 0% = no lock-on.",
+			"Force avec laquelle la vis\u{e9}e s'accroche aux ennemis en d\u{e9}placement. 100 % = verrouillage complet ; moins = il faut viser plus pr\u{e8}s d'un ennemi pour le verrouiller ; 0 % = aucun verrouillage.",
+			"Wie stark das Zielen beim Strafen auf Gegner springt. 100 % = volle Zielerfassung; weniger = man muss n\u{e4}her auf einen Gegner zielen, bevor er erfasst wird; 0 % = keine Zielerfassung.",
+			"Con qu\u{e9} fuerza la punter\u{ed}a se fija en los enemigos al desplazarte. 100 % = fijaci\u{f3}n completa; menos = hay que apuntar m\u{e1}s cerca de un enemigo para fijarlo; 0 % = sin fijaci\u{f3}n.",
+			"Quanto la mira si aggancia ai nemici mentre ti sposti. 100% = aggancio completo; meno = devi mirare pi\u{f9} vicino a un nemico perch\u{e9} si agganci; 0% = nessun aggancio.",
+		],
+		NO,
+		100,
+		Cost::None,
+		Some(Needs { row: "lockon", min: 0, max: 1 }),
+	);
+
+/// [b127 P4] Lock-on strength is hidden while Lock-on is Off (R&C1 `rows_camera.rs NEEDS_LOCKON`, texts unchanged). For the menu's
+/// `needs` list (modern_menu.rs).
+pub const NEEDS_LOCKON: NeedsRule = NeedsRule {
+	row: "lockon",
+	set_to: 0,
+	for_row: "",
+	fix: None,
+	banner: t(""),
+	detail: [
+		"Applies while Lock-on is Auto or On. Lock-on is {} now.",
+		"S'applique quand le verrouillage est sur Auto ou Oui. Il est sur {} pour l'instant.",
+		"Gilt, solange die Zielerfassung auf Auto oder Ein steht. Sie steht auf {}.",
+		"Se aplica con la fijaci\u{f3}n en Auto o S\u{ed}. Ahora est\u{e1} en {}.",
+		"Vale con l'aggancio su Auto o S\u{ec}. Ora \u{e8} su {}.",
+	],
+	button: ["Switch Lock-on to Auto", "Passer le verrouillage sur Auto", "Zielerfassung auf Auto stellen", "Poner la fijaci\u{f3}n en Auto", "Imposta l'aggancio su Auto"],
+};
 
 // ---- the retail invert words ---------------------------------------------------------------------------------------------------
 
@@ -238,6 +293,15 @@ pub fn value(o: &PcOptions, id: &str) -> Option<i32> {
 		"wheel" => Some(o.extra_get("wheelmouse").is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "on" | "1" | "true")) as i32),
 		"skipcut" => Some(o.skipcut_on() as i32),
 		"strafe" => Some(strafe_value(o)), // [b87 S] 0 Raised, 1 Shoulder, 2 Off
+		"lockon" => {
+			// [b127 P4] acts only through Reticle aiming: greyed (keeps its value) while that has no effect or is Off
+			rac_engine::ui::live::set_dim("lockon", !lock_live(o));
+			Some(o.lockon_mode() as i32)
+		}
+		"lockon_strength" => {
+			rac_engine::ui::live::set_dim("lockon_strength", !lock_live(o)); // [b128 M] RV127_B m1: same reason as the Lock-on row
+			Some(o.lockon_strength_pct() as i32)
+		}
 		_ => None,
 	}
 }
@@ -260,6 +324,8 @@ pub fn apply(o: &mut PcOptions, id: &str, v: i32) -> bool {
 		"wheel" => o.extra_set("wheelmouse", (v != 0).then(|| "on".to_string())),
 		"skipcut" => o.skipcut = Some(v != 0),
 		"strafe" => strafe_set(o, v), // [b87 S]
+		"lockon" => o.lockon = Some(v.clamp(0, 2) as u8), // [b127 P4] 0 Auto, 1 On, 2 Off
+		"lockon_strength" => o.lockon_strength = Some(v.clamp(0, 100) as u8),
 		_ => return false,
 	}
 	true
@@ -292,6 +358,13 @@ fn strafe_set(o: &mut PcOptions, v: i32) {
 	}
 }
 
+/// [b128 M] Lock-on (and its strength) act only through Reticle aiming: Modern camera + Strafe aiming on, and the reticle on
+/// (`RAC2_AIM` wins over the row, as `aim_shot::env_on` does; RV127_B n5).
+fn lock_live(o: &PcOptions) -> bool {
+	let on = crate::aim_shot::env_value(std::env::var("RAC2_AIM").ok().as_deref()).unwrap_or_else(|| crate::modern_rows_aim::option_on(o));
+	crate::modern_rows_aim::live(o) && on
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -310,6 +383,18 @@ mod tests {
 		assert_eq!(value(&PcOptions::parse("strafe=off\n"), "strafe"), Some(2), "the old Steady file = Off");
 		assert_eq!(value(&PcOptions::parse("aimcam=steady\n"), "strafe"), Some(0), "R&C1's Steady reads as Raised");
 		assert_eq!(value(&PcOptions::parse("strafe=off\naimcam=shoulder\n"), "strafe"), Some(2));
+	}
+
+	#[test]
+	fn lock_on_rows_round_trip_with_r_and_c1_keys() {
+		let mut o = PcOptions::parse("");
+		assert_eq!((value(&o, "lockon"), value(&o, "lockon_strength")), (Some(0), Some(100)), "default Auto, 100 %");
+		assert_eq!(AIMING.each_ref().map(|r| r.id), ["strafe", crate::modern_rows_aim::ID, "lockon", "lockon_strength"]);
+		assert!(apply(&mut o, "lockon", 2) && apply(&mut o, "lockon_strength", 40));
+		let o2 = PcOptions::parse(&o.to_text());
+		assert_eq!((o2.lockon_mode(), o2.lockon_strength_pct()), (2, 40), "R&C1's keys survive the file");
+		assert_eq!((value(&o2, "lockon"), value(&o2, "lockon_strength")), (Some(2), Some(40)));
+		assert_eq!((NEEDS_LOCKON.row, LOCKSTR.def), ("lockon", 100));
 	}
 
 	#[test]

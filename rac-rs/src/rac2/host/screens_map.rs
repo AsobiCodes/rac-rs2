@@ -43,10 +43,18 @@ pub(super) fn clear() {
 /// Draws the page when the game thread read a map this field; false (and nothing drawn) otherwise.
 pub(super) fn draw(g: &mut Gpu) -> bool {
 	let Some(map) = m::map() else {
+		if !crate::watchdog::screen_is_up(crate::watchdog::Host::Map) { // [b129 R m1] a tripped page holds while the screen is up
+			crate::watchdog::host(crate::watchdog::Host::Map, false, false);
+		}
 		*lock() = None;
 		crate::modern_map_art::place(g, false, false);
 		return false;
 	};
+	if crate::watchdog::host_tripped(crate::watchdog::Host::Map) { // [b127 PA] a given-up page stays down (watchdog.rs)
+		*lock() = None;
+		crate::modern_map_art::place(g, false, false);
+		return false;
+	}
 	let mut s = lock();
 	let (mut focus, armed, scroll) = s.as_ref().map_or((Focus::default(), None, 0), |s| (s.focus, s.armed, s.built.first));
 	let shown = focus.shown(map.cur, map.walk, now_ms());
@@ -57,10 +65,12 @@ pub(super) fn draw(g: &mut Gpu) -> bool {
 	let pic = if super::screens_hold::picture_behind() { None } else { super::screens_vendor::picture_aspect(&g.hud) }; // [b48 Y3] B12
 	let f = Facts { map: &map, focus: shown, scroll, lang: look.lang, device: look.device, glyphs: look.glyphs, art: true, t: crate::modern_map_art::clock_s(), pic }; // [b46 W5]
 	let Some(built) = page::build(&f, &FontMeasure) else {
+		crate::watchdog::host(crate::watchdog::Host::Map, false, false);
 		*s = None;
 		crate::modern_map_art::place(g, false, false);
 		return false;
 	};
+	crate::watchdog::host(crate::watchdog::Host::Map, true, built.rows.is_empty() && built.dots.is_empty()); // [b128 M] content, not frame prims
 	crate::modern_map_art::place(g, true, false); // [b46 W5] B12: the animated galaxy painting under the page
 	g.ui_gpu.set_scene(built.prims.clone()); // valid for the next draw only: every frame while the page is up
 	g.hud.retain(|q| q.tex != RETAIL_OV_TEX && q.tex != RETAIL_HD_TEX);

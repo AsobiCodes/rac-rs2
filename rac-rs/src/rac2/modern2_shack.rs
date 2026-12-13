@@ -29,6 +29,7 @@ fn around(out: &mut Vec<Prim>, outer: Rect, hole: Option<Rect>, f: impl Fn(&mut 
 
 /// [b101 R2a] The lead of `sym` (the shared 2.0 helper: the rebound key's cap on a keyboard, the pad glyph on a pad), measured.
 fn lead2(out: &mut Vec<Prim>, f: &Facts, sym: Symbol, x: f32, cy: f32, m: &dyn TextMeasure) -> f32 {
+	let sym = if f.device == Device::Keyboard { sym } else { rac_engine::ui::input::confirm_shown(sym) }; // Japan: Circle confirms
 	ld::draw(out, m, f.device, f.glyphs, sym, x, cy, k::KEYCAP_H, false)
 }
 
@@ -52,6 +53,37 @@ fn chip2(f: &Facts, e: &Entry) -> (&'static str, Rgba) {
 	}
 }
 
+/// [jp F4] Clear space between a row's name and its status word (was 8: a full-width Japanese name touched "Need Raritanium").
+const NAME_CHIP_GAP: f32 = 16.0;
+/// [jp F4] A one-line name may shrink to this before it goes over two lines (the renderer squeezes to 0.8, then cuts with "...").
+const NAME_SQUEEZE: f32 = 0.9;
+const NAME_PX: f32 = 18.0;
+const NAME2_PX: f32 = 15.0;
+
+/// [jp F4] A row's name: its lines (one or two), their size, their centres under the row's top, and the cost line's.
+#[derive(Debug, PartialEq)]
+pub(super) struct NameLay {
+	pub(super) lines: Vec<String>,
+	pub(super) px: f32,
+	pub(super) ys: [f32; 2],
+	pub(super) cost_dy: f32,
+}
+
+/// [jp F4] One 18-unit line while the name fits `room` squeezed to at most `NAME_SQUEEZE` (the old row exactly); else two 15-unit
+/// lines (`two_lines_with`: spaces; Japanese between characters, a katakana word whole, the middle dot U+30FB kept at the line's
+/// end) and the cost line 6 lower. A name that does not break stays one squeezed line.
+pub(super) fn name_lay(name: &str, room: f32, m: &dyn TextMeasure) -> NameLay {
+	let one = NameLay { lines: vec![name.to_string()], px: NAME_PX, ys: [20.0, 20.0], cost_dy: 41.0 };
+	if run_width(m, FontRole::SemiBold, NAME_PX, name, 0.0) * NAME_SQUEEZE <= room {
+		return one;
+	}
+	let lines = rac_engine::ui::kit::text::two_lines_with(name, room, |s| run_width(m, FontRole::SemiBold, NAME2_PX, s, 0.0));
+	if lines.len() < 2 {
+		return one;
+	}
+	NameLay { lines, px: NAME2_PX, ys: [12.0, 29.0], cost_dy: 47.0 }
+}
+
 fn list2(b: &mut Built, f: &Facts, m: &dyn TextMeasure) {
 	let n = f.shop.entries.len();
 	k::section_m(&mut b.prims, m, LIST.x, LIST.y - 4.0, LIST.w, word(&TITLE, f.lang), &n.to_string());
@@ -69,10 +101,13 @@ fn list2(b: &mut Built, f: &Facts, m: &dyn TextMeasure) {
 		let (say, colour) = chip2(f, e);
 		let cw = run_width(m, FontRole::SemiBold, 12.0, say, 0.1); // [b101 R2a] F5: with the drawn track
 		k::text(out, rect.right() - 16.0, rect.y + 21.0, FontRole::SemiBold, 12.0, colour, Align::Right, cw + 4.0, 0.1, say);
-		let max_w = rect.right() - 16.0 - (rect.x + 70.0);
-		k::text(out, rect.x + 70.0, rect.y + 20.0, FontRole::SemiBold, 18.0, name_c, Align::Left, max_w - cw - 8.0, 0.0, &e.name);
-		k::bolt_icon(out, rect.x + 70.0, rect.y + 41.0, 14.0);
-		k::text(out, rect.x + 90.0, rect.y + 41.0, FontRole::Regular, 14.0, if on { col::GOLD_DIM } else { col::BODY }, Align::Left, 120.0, 0.0, &format!("{} {}", commas(e.cost), word_rar(f)));
+		let room = rect.right() - 16.0 - (rect.x + 70.0) - cw - NAME_CHIP_GAP;
+		let lay = name_lay(&e.name, room, m);
+		for (l, dy) in lay.lines.iter().zip(lay.ys) {
+			k::text(out, rect.x + 70.0, rect.y + dy, FontRole::SemiBold, lay.px, name_c, Align::Left, room, 0.0, l);
+		}
+		k::bolt_icon(out, rect.x + 70.0, rect.y + lay.cost_dy, 14.0);
+		k::text(out, rect.x + 90.0, rect.y + lay.cost_dy, FontRole::Regular, 14.0, if on { col::GOLD_DIM } else { col::BODY }, Align::Left, 120.0, 0.0, &format!("{} {}", commas(e.cost), word_rar(f)));
 		b.rows.push((i, rect));
 	}
 }

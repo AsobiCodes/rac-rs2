@@ -152,6 +152,73 @@ pub fn button(bytes: &[u8]) -> Option<Btn> {
 	(bit != 0).then(|| Btn { bit, text: scr::decode(&bytes[1..]).trim_start_matches(':').trim().to_string() })
 }
 
+/// [J2T] The disc's own Yes / No words: the create box's labels YES_O (0x113c, "(Circle) Yes") and NO_T (0x1138, "(Triangle) No")
+/// with the glyph byte stripped as `button` does. None when either is missing or empty.
+pub fn yes_no_of(yes: &[u8], no: &[u8]) -> Option<(String, String)> {
+	let (y, n) = (button(yes)?.text, button(no)?.text);
+	(!y.is_empty() && !n.is_empty()).then_some((y, n))
+}
+
+/// [J2T] The disc's Yes / No words, read once on the game thread (`pre`, Japanese disc only).
+static DISC_YES_NO: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// [J2T] The Yes / No words of a modern box the port draws itself (the Save page's overwrite box, the Quit Game box): on the
+/// Japanese disc the disc's own (the create box's labels: the PC words are English there, `options::ui_lang`), else the PC words
+/// in `lang`. PAL / USA: the PC words, as before.
+pub fn yes_no_words(lang: usize) -> (String, String) {
+	if !crate::disc_usa::jp() {
+		return yes_no_for(false, None, lang); // PAL / USA: the PC words, no lock (JP4 #14)
+	}
+	yes_no_for(true, lock(&DISC_YES_NO).as_ref(), lang)
+}
+
+/// `yes_no_words` with the disc and the cached words given (pure).
+pub fn yes_no_for(jp: bool, disc: Option<&(String, String)>, lang: usize) -> (String, String) {
+	match disc {
+		Some((y, n)) if jp => (y.clone(), n.clone()),
+		_ => (modern_pages::word(&modern_pages::YES, lang).to_string(), modern_pages::word(&modern_pages::NO, lang).to_string()),
+	}
+}
+
+/// [b129 R m2] The back-off of `note_yes_no` (pure): false = wait this field. A valid text table already known costs nothing to read, so it
+/// never waits (and clears a back-off built up while the table did not exist yet: boot, logos, intro).
+fn yn_wait(table_known: bool, retry: &mut u32) -> bool {
+	if table_known {
+		*retry = 0;
+		return true;
+	}
+	if *retry > 0 {
+		*retry -= 1;
+		return false;
+	}
+	true
+}
+
+/// [J2T] Game thread (`pre`): on the Japanese disc read the Yes / No words once, as soon as the text table is found.
+fn note_yes_no(ram: &[u8], g: &mut Game) {
+	if !crate::disc_usa::jp() || lock(&DISC_YES_NO).is_some() {
+		return;
+	}
+	// Own back-off (not `texts`'s), so a miss here never delays the first box's own find.
+	let own = g.texts.filter(|t| t.still(ram));
+	if !yn_wait(own.is_some(), &mut g.yn_retry) {
+		return;
+	}
+	let found = if own.is_some() { own } else { Texts::find(ram) };
+	let Some(t) = found else {
+		g.yn_miss = (g.yn_miss + 1).min(5);
+		g.yn_retry = 50 << (g.yn_miss - 1);
+		return;
+	};
+	if let (Some(y), Some(n)) = (crate::modern_load::text_bytes(ram, &t, YES_O, 64), crate::modern_load::text_bytes(ram, &t, NO_T, 64)) {
+		*lock(&DISC_YES_NO) = yes_no_of(y, n);
+	}
+	if lock(&DISC_YES_NO).is_none() {
+		g.yn_miss = (g.yn_miss + 1).min(5);
+		g.yn_retry = 50 << (g.yn_miss - 1);
+	}
+}
+
 /// The box the window draws, with the title root behind it.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct CardBox {
@@ -201,6 +268,9 @@ struct Game {
 	/// The last box shown and the fields since retail stopped drawing one while its dialog mode goes on.
 	last: Option<CardBox>,
 	gap: u8,
+	/// [J2T] Fields until `note_yes_no` looks for the text table again.
+	yn_retry: u32,
+	yn_miss: u32, // [b128 M] RV127_F n2: misses in a row; the back-off grows (50 .. 800 fields)
 }
 
 /// Fields a box is kept over a state retail draws nothing for (the stepper passes such states between two shown ones).
@@ -280,6 +350,7 @@ fn build(ram: &[u8], t: &Texts, msgs: &[u32], labels: &[u32]) -> Option<(Vec<Str
 pub fn pre(ram: &[u8]) {
 	let mut gg = lock(&GAME);
 	let g = gg.get_or_insert_with(Game::default);
+	note_yes_no(ram, g); // [J2T] the disc's Yes / No words for the overwrite and Quit Game boxes
 	let title = scr::title_state(ram) == 4 && scr::manager_word(ram) == 0; // [b71 M] USA: a boot string there at the title
 	// [b58 M3, review C1] `inputs_ok`: the box may be up at all; a `Plan::Off` for any other cause (the PC Options page opened, Classic
 	// style, not READY) must not keep the old box through the gap below.

@@ -90,3 +90,32 @@ fn gadgets_scale_down_to_fit_the_area() {
 		assert!(gadget_scale(16, 36.0, 399.0) < 0.78 && gadget_scale(3, 0.0, 399.0) == 0.78);
 	}));
 }
+
+#[test]
+fn mod_desc_lines_one_off_jp_all_that_fit() {
+	let l = |n: usize| (0..n).map(|i| format!("l{i}")).collect::<Vec<String>>();
+	// PAL / USA: one line, as before.
+	assert_eq!(mod_desc_lines(l(3), false, 100.0, 1000.0), l(1));
+	// JP: every line while it ends above the floor (first line at y + 25, then MOD_LH apart).
+	assert_eq!(mod_desc_lines(l(3), true, 100.0, 1000.0), l(3));
+	assert_eq!(mod_desc_lines(l(3), true, 100.0, 125.0 + MOD_LH), l(2));
+	// No room at all: still the first line (the old look), never none.
+	assert_eq!(mod_desc_lines(l(3), true, 100.0, 50.0), l(1));
+	assert!(mod_desc_lines(Vec::new(), true, 100.0, 1000.0).is_empty());
+}
+
+/// Review JP4 #10: with a second mod below, a JP first row stops 46 px higher; its last line plus the next row's description stay above
+/// the floor. PAL / USA: the floor is the same.
+#[test]
+fn a_second_mod_row_never_reaches_the_equip_button() {
+	let floor = 552.0;
+	assert_eq!(row_floor(floor, 0, true), floor);
+	assert_eq!(row_floor(floor, 1, false), floor);
+	let l = |n: usize| (0..n).map(|i| i.to_string()).collect::<Vec<_>>();
+	let y = 468.0;
+	let first = mod_desc_lines(l(4), true, y, row_floor(floor, 1, true));
+	let y2 = y + 46.0 + first.len().saturating_sub(1) as f32 * MOD_LH;
+	let second = mod_desc_lines(l(4), true, y2, row_floor(floor, 0, true));
+	assert!(!second.is_empty());
+	assert!(y2 + 25.0 + (second.len() - 1) as f32 * MOD_LH <= floor, "{first:?} {second:?}");
+}

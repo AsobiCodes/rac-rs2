@@ -30,6 +30,10 @@ pub const HASH: u64 = 0x8a27_4045_f9b9_034f;
 pub const ENTRY_USA: u32 = 0x34fca0;
 pub const END_USA: u32 = 0x34fd8c;
 pub const HASH_USA: u64 = 0x8638_a583_b377_a53b;
+/// [J2C] The JAPAN disc's boot movie player (same length 0xec as USA; rc2/NOTES_JP.md).
+pub const ENTRY_JP: u32 = 0x353278;
+pub const END_JP: u32 = 0x353364;
+pub const HASH_JP: u64 = 0x4661_3c13_b4e5_e121;
 
 /// What ends a movie early. Retail's loop (FUN_00351230) reads mode word 0x1a74f8, 0x1a7a90, planet word 0x1a7a78 and the pad
 /// (0x1383a0 held, 0x1383a4 newly pressed). [C]
@@ -113,7 +117,7 @@ pub const TV_LINES_USA: u32 = 416;
 
 /// The TV frame's rows on the running disc.
 pub fn tv_lines() -> u32 {
-	if crate::disc_usa::usa() { TV_LINES_USA } else { TV_LINES }
+	if crate::disc_usa::ntsc_line() { TV_LINES_USA } else { TV_LINES } // [J2D] JP = USA
 }
 /// The movie sound's gain for a Sound Effects option word: 0x400 (the bar full) = 1.0, so a movie at the full bar sounds as before.
 /// [I] retail drives the movie's sound through the sound driver's cid 9 (movie ADMA input volume); the port plays it on its own
@@ -140,7 +144,7 @@ impl Request {
 /// [b70] The disc's movie picture rate: PAL PSS 25 fps (MPEG frame_rate_code 3), USA 29.97 (code 4, 30000 / 1001)
 /// [C rac2/notes_usa.md, b70 U1 pss_rate.py on both discs' intro movie].
 pub fn movie_fps() -> f64 {
-	if crate::disc_usa::usa() { 30000.0 / 1001.0 } else { 25.0 }
+	if crate::disc_usa::ntsc_line() { 30000.0 / 1001.0 } else { 25.0 }
 }
 
 #[derive(Default)]
@@ -166,11 +170,12 @@ fn st() -> std::sync::MutexGuard<'static, State> {
 
 static HOOKS: [ee_oracle::rec::Hand; 1] = [ee_oracle::rec::Hand { entry: ENTRY, end: END, hash: HASH, est: 0, f: movie_call }];
 static HOOKS_USA: [ee_oracle::rec::Hand; 1] = [ee_oracle::rec::Hand { entry: ENTRY_USA, end: END_USA, hash: HASH_USA, est: 0, f: movie_call }];
+static HOOKS_JP: [ee_oracle::rec::Hand; 1] = [ee_oracle::rec::Hand { entry: ENTRY_JP, end: END_JP, hash: HASH_JP, est: 0, f: movie_call }];
 
 /// Registers the hooks with the oracle's table (idempotent): the boot copy of the player here, the copies in the level overlays
 /// (movie_overlay.rs, a relocatable hand).
 pub fn register() {
-	ee_oracle::rec::register_hand(crate::disc_usa::pick(&HOOKS, &HOOKS_USA)); // [b70 U2] the boot copy of the disc that runs
+	ee_oracle::rec::register_hand(crate::disc_usa::pick3(&HOOKS, &HOOKS_USA, &HOOKS_JP)); // [b70 U2] the boot copy of the disc that runs
 	crate::movie_overlay::register();
 }
 

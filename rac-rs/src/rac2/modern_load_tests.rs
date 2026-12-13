@@ -430,3 +430,47 @@ fn a_request_acts_only_in_the_box_state_it_was_made_in() {
 	assert!(!fits(true, Some(&saving)), "the saving message asks nothing");
 	assert!(fits(false, None) && fits(false, Some(&saving)), "page clicks on the page");
 }
+#[test]
+fn standalone_save_requires_retail_choices_and_handler_flags() {
+	assert_eq!(slot_mode(false, 34, None, 0), Some(Mode::Save));
+	assert_eq!(slot_mode(true, 34, None, 0), None);
+	assert_eq!(slot_mode(false, 34, Some(8), 0), None);
+	let mut r = vec![0; 0x11_0000];
+	let (g, page, slot, legend, hints) = (0x10_0000, 0x10_1000, 0x10_2000, 0x10_3000, 0x10_4000);
+	let store = |r: &mut [u8], a: u32, v: u32| r[a as usize..a as usize + 4].copy_from_slice(&v.to_le_bytes());
+	for (at, v) in [(g + 8, 5), (g + 0x134, 1), (page + 0xe8, slot), (page + 0xf4, slot), (slot + 0x30, 0x2000),
+		(page + 0xfc, legend), (legend + 0x34, hints), (hints, scr::tid(0xbad)), (hints + 12, scr::tid(ID_NO_SAVE))] {
+		store(&mut r, at, v);
+	}
+	assert!(standalone_widget(&r, g, page));
+	store(&mut r, hints + 24, scr::tid(0xb60));
+	assert!(!standalone_widget(&r, g, page));
+	store(&mut r, hints + 24, 0);
+	store(&mut r, slot + 0x30, 0);
+	assert!(!standalone_widget(&r, g, page));
+}
+
+#[test]
+fn standalone_save_shows_actual_actions_without_an_invented_parent() {
+	let mut f = facts(false, Mode::Save);
+	f.no_save = Some("Continue without saving".into());
+	let built = page::build(&f, 3, Look::default());
+	assert!(built.screen.menu.is_empty() && built.screen.shell.is_none());
+	let (cards, extra) = cards_of(&built);
+	assert!(extra && built.extra && cards[3].selected);
+}
+
+#[test]
+#[ignore = "requires local PAL fg1/0279"]
+fn standalone_pal_level6_slot_descriptor() {
+	let mut r = std::fs::read("./rac2/states/fg1/0279/eeMemory.bin").expect("PAL level 6 state");
+	let page = 0x293c38;
+	assert_eq!((rd(&r, page + 0xe4), rd(&r, page + 0xe0)), (34, 0));
+	assert_eq!(rd(&r, 0x293db8 + 0xe0), page);
+	// The level snapshot is on Gadgets. Supply only the two globals
+	// that the standalone dispatcher sets, keep the page data unchanged.
+	let g = 0x10_0000;
+	r[g + 8..g + 12].copy_from_slice(&5u32.to_le_bytes());
+	r[g + 0x134..g + 0x138].copy_from_slice(&1u32.to_le_bytes());
+	assert!(standalone_widget(&r, g as u32, page));
+}

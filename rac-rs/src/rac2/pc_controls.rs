@@ -143,7 +143,8 @@ pub fn text(a: usize) -> String {
 	}
 	let b = kbm::binds();
 	let n = |i: Option<Input>| i.map_or("-".to_string(), names::short_name);
-	format!("{} / {}", n(b.0[a][0]), n(b.0[a][1]))
+	// Key NAMES: never translated on the Japan disc (review JP2 #3); off JP the same text.
+	rac_engine::ui::ja::keep(format!("{} / {}", n(b.0[a][0]), n(b.0[a][1])))
 }
 
 /// `Pack::ui` `get` for a Bind row: refreshes the row's text, the value is always 0.

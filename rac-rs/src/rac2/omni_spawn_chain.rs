@@ -78,7 +78,8 @@ fn hand() -> &'static RelocHand {
 	}
 	static H: RelocHand = RelocHand { name: "rac2_moby_chain_build", reloc, est: EST, f: hook };
 	static HU: RelocHand = RelocHand { name: "rac2_moby_chain_build_usa", reloc: reloc_usa, est: EST, f: hook };
-	if crate::disc_usa::usa() { &HU } else { &H }
+	// [J2E3] JP (USA's build line): the USA spec; it binds only where the JP code equals it under its masks
+	if crate::disc_usa::moved() { &HU } else { &H }
 }
 
 /// Registers the hook (the disc that runs). Called from `omni_spawn::register`.

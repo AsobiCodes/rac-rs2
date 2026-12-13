@@ -26,12 +26,14 @@ pub static RAC2: Pack = Pack {
 	metal_textures: crate::metal_materials::METAL_TEXTURES,
 	metal_subdued_textures: crate::metal_materials::SUBDUED,
 	metal_subdued_classes: &[],
+	ice_textures: crate::planet_ice::TERRAIN,
 	// Fire, Smoke and weapon lights on the effect pool's sprites (rac2/fx_rows.rs, host/ov_fire.rs).
 	smoke: crate::fx_rows::SMOKE,
 	ground: crate::ground_table::ROWS,
 	smoke_quads: |_| &[],
 	shot_lights: crate::fx_rows::SHOTS,
 	fire_rows: crate::fx_rows::fire_rows,
+	wfx_rows: crate::wfx_rows::rows, // [b126 O]
 	fire_mobys: |_| &[],
 	// The projection block's near and far words: 32.0 and 1048576.0 (1024 m; R&C1 745472.0) [C: savestates fullgame1/0013
 	// level 1 RAM 0x1bd3a0, 0452 level 10 0x1bcc60]; the GS z of a view depth d is 524288 / d - 480 (gsfull overlay_depth), 32
@@ -48,7 +50,7 @@ pub static RAC2: Pack = Pack {
 	note_refresh: |_| {},
 	render_scale_pct: crate::options::render_scale_pct,
 	// Render scale and Aspect ratio (parity wave 1, from the file): a lasting wgpu error puts them back to their defaults.
-	reset_sizes: Some(rac_engine::pack::SizeReset { names: "Render scale and Aspect ratio", reset: crate::options::reset_sizes }),
+	reset_sizes: Some(rac_engine::pack::SizeReset { names: "Upscaler, Render scale and Aspect ratio", reset: crate::options::reset_sizes }),
 	is_usa: || false,
 	fur: crate::fur::spec,
 	fur_prop: crate::fur::hero_class,
@@ -58,6 +60,7 @@ pub static RAC2: Pack = Pack {
 	ui: Some(&crate::modern_menu::PACK),
 	ui_sound: rac_engine::ui::sound::request,
 	hud_z: true,
+	world_z: true,
 	diag_facts: crate::diag_facts::get, // [b50 V9]
 	diag_mark_key: winit::keyboard::KeyCode::Insert, // [b52 H3] was F10 (also Debug mode's split view); F9 is the quick load
 	diag_detail: true, // [b51 G5] a block for every frame over 12 ms, the time outside the redraw, extra columns

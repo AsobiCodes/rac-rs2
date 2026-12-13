@@ -26,6 +26,10 @@ const HOLD: u32 = 8;
 pub struct Switch {
 	pub tab: usize,
 	age: u32,
+	/// Help and Special can traverse several linked records on the same tab.
+	/// The parent needs its own Back edge even when it shares the page id.
+	record: u32,
+	entered: u32,
 	/// The field age of the last Triangle sent on the sub page (resent after `RESEND` fields while it stays up, B28).
 	back: Option<u32>,
 	/// The field age of the last Cross at the root.
@@ -51,8 +55,22 @@ impl Switch {
 		(send, false)
 	}
 
+	fn on_record(&mut self, own: usize, record: u32) -> (bool, bool) {
+		if record != 0 && record != self.record {
+			self.record = record;
+			self.entered = self.age;
+			self.back = None;
+		}
+		self.on_sub(own)
+	}
+
+	fn holding(&self) -> bool {
+		self.age.saturating_sub(self.entered) <= HOLD
+	}
+
 	/// The root is up: true = write the cursor and press Cross now. Pure.
 	pub fn on_root(&mut self) -> bool {
+		self.idle = 0;
 		if self.cross.is_some_and(|c| self.age < c + RESEND) {
 			return false;
 		}
@@ -112,9 +130,15 @@ pub fn click(layout: &PageLayout, screen: &PageScreen, own: usize, x: f32, y: f3
 /// Game thread, a sub page's filter (its tab `own`): true = press Triangle now (once per switch; its sound is hushed). The page of
 /// the asked tab ends the switch.
 pub fn want_back(own: usize) -> bool {
+	want_back_on(own, 0)
+}
+
+/// A new record gets a fresh pulse. A stationary record still waits for
+/// the normal retry period, and the total switch timeout never restarts.
+pub(crate) fn want_back_on(own: usize, record: u32) -> bool {
 	let mut g = lock();
 	let Some(s) = g.as_mut() else { return false };
-	let (send, done) = s.on_sub(own);
+	let (send, done) = s.on_record(own, record);
 	if done {
 		*g = None;
 	}
@@ -146,7 +170,7 @@ pub fn root_gone(current: bool) {
 
 /// Window thread: a switch runs and is young enough for the window to keep the last sub page on screen (host/screens_switch.rs).
 pub fn holding() -> bool {
-	lock().is_some_and(|s| s.age <= HOLD)
+	lock().is_some_and(|s| s.holding())
 }
 
 /// Game thread, once per field (modern_jump.rs `apply`): ages the switch, drops a stale one.
@@ -190,6 +214,87 @@ pub fn hushed(mut b: Batch) -> Batch {
 	b
 }
 
+/// [b126 Q2d] rac-rs2#28 "L1 / R1 (Q / E) do not switch tabs inside a submenu": the 2.0 shell draws the LB / RB keycaps round the tab
+/// bar on every sub page, so a NEW L1 / R1 there asks the previous / next tab (the same switch as a tab click). Shoulder bits only.
+const SHOULDERS: u16 = rac_engine::input::binds::BIT[rac_engine::input::binds::L1] | rac_engine::input::binds::BIT[rac_engine::input::binds::R1];
+/// Last field's held shoulders, this field's new ones (not yet taken by a page), and shoulders kept from the game until released.
+static SH_PREV: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+static SH_NEW: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+static SH_EAT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+/// Game thread, once per field FIRST in the modern filter chain (`modern_optlist::filter`, called first by `modern_open::filter`):
+/// the shoulder edges of this field's pad.
+pub fn note_pad(b: u16) {
+	let held = b & SHOULDERS;
+	let prev = SH_PREV.swap(held, Ordering::Relaxed);
+	SH_NEW.store(held & !prev, Ordering::Relaxed);
+	SH_EAT.fetch_and(held, Ordering::Relaxed);
+}
+
+/// The tab L1 (previous) / R1 (next) asks from tab `own` of `tabs`, wrapping both ways; both shoulders or none = None. Pure.
+pub fn bumper_tab(own: usize, tabs: usize, new: u16) -> Option<usize> {
+	use rac_engine::input::binds::{BIT, L1, R1};
+	if tabs == 0 {
+		return None;
+	}
+	match (new & BIT[L1] != 0, new & BIT[R1] != 0) {
+		(true, false) => Some((own % tabs + tabs - 1) % tabs),
+		(false, true) => Some((own + 1) % tabs),
+		_ => None,
+	}
+}
+
+/// Game thread, a pause sub page's filter (its tab `own`) before `want_back`: a new L1 / R1 asks the previous / next tab (the seven
+/// pause rows + the extra Achievements tab while it is available; `modern_screen::filter` opens the list for it); not while a
+/// switch runs (a second Triangle could close the pause). The page's game pad never gets L1 / R1 (retail's Weapons / Gadgets /
+/// Items / Help / Options pages do not use them; Quick Select does and does not call this). The pressed shoulder stays eaten until
+/// released (`eat`), so the root and the next page do not see it as a late edge.
+pub fn bumpers(own: usize, b: u16) -> u16 {
+	let new = SH_NEW.swap(0, Ordering::Relaxed);
+	let tabs = crate::modern_screen::PAUSE_IDS.len() + rac_engine::ui::kit::pause_tabs::ORDER.len();
+	if let Some(t) = bumper_tab(own, tabs, new).filter(|&t| t != own) {
+		let mut g = lock();
+		if g.is_none() {
+			*g = Some(Switch::new(t));
+			SH_EAT.fetch_or(new & SHOULDERS, Ordering::Relaxed);
+		}
+	}
+	b & !SHOULDERS
+}
+
+/// Game thread, the pause root's filter: a shoulder that switched a tab, held on, is not the root's Left / Right.
+pub fn eat(b: u16) -> u16 {
+	b & !SH_EAT.load(Ordering::Relaxed)
+}
+
 #[cfg(test)]
 #[path = "modern_tabs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn extra_ui_switch_exits_each_link_of_the_same_special_tab_once() {
+	let mut s = Switch::new(5);
+	// Gallery -> Random Stuff -> Special. All three are page 9, tab 6.
+	for (i, page) in [300, 200, 100].into_iter().enumerate() {
+		assert_eq!(s.age, i as u32 * 3);
+		assert!(!s.gone(true));
+		assert_eq!(s.on_record(6, page), (true, false));
+		s.age += 1;
+		assert_eq!(s.on_record(6, page), (false, false));
+		s.age += 1;
+		assert!(!s.gone(false));
+		s.age += 1;
+	}
+	assert!(s.age > HOLD && s.holding(), "only forward progress extends the bridge");
+	assert!(s.on_root());
+	assert!(!s.gone(false));
+	assert!(!s.gone(false));
+	assert!(s.gone(true));
+	assert_eq!(s.on_record(5, 400), (false, true));
+	let mut stalled = Switch::new(2);
+	assert!(stalled.on_record(6, 100).0);
+	stalled.age = HOLD + 1;
+	assert!(stalled.on_record(6, 100).0);
+	assert!(!stalled.holding(), "a retry on a stalled record does not extend the bridge");
+}

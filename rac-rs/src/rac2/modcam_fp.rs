@@ -14,9 +14,8 @@
 //! and the turn does not depend on the frame rate. Works with Camera Classic too (R&C1 does): `live()` tells the cursor rule to hold
 //! the mouse while first person is up. RAC2_FP_MOUSE=0: off.
 
-use crate::modcam_pose::{V3, cross3, dot3, len3};
+use crate::modcam_pose::V3;
 use ee_oracle::mem::Mem;
-use rac_engine::fmath::Fm;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Retail's hard pitch limit of the free look [C f32 0x3fbba867 at Aranos 0x42c09c].
@@ -212,33 +211,8 @@ fn gate_open(hero_cam: u32, was_live: bool) -> bool {
 /// The hero camera mode of the weapon-ready state 29 (`modcam_yield.rs`; first person keeps it after a shot).
 const WEAPON_MODE: u32 = 0x51;
 
-/// The free look's rows and pitch word after a mouse turn (R&C1 `fp_look::turn_view`). `fwd` = the record's row 0, `up` = the hero's
-/// up (any length), `pitch` = the pitch word; yaw about up (+ = left), then pitch about up x forward (+ = down; the word follows and
-/// stops at +-84 deg, a word already past it is not pulled back). Rows 1 / 2 as retail's update rebuilds them: unit(up x fwd), then
-/// fwd x row 1. None for a degenerate up / forward (nothing is written).
 pub(crate) fn turn_view(fwd: V3, up: V3, pitch: f32, dyaw: f32, dpitch: f32) -> Option<([V3; 3], f32)> {
-	let u = unit(up)?;
-	let f = rotate(unit(fwd)?, u, dyaw);
-	let p = if dpitch > 0.0 { (pitch + dpitch).min(PITCH_MAX.max(pitch)) } else { (pitch + dpitch).max((-PITCH_MAX).min(pitch)) };
-	let f = if p != pitch { unit(rotate(f, unit(cross3(u, f))?, p - pitch))? } else { unit(f)? };
-	let left = unit(cross3(u, f))?;
-	Some(([f, left, cross3(f, left)], p))
-}
-
-/// `v` turned about the unit axis `k` by `a` radians, right hand (Rodrigues; plain multiplies and adds, no fused ones).
-fn rotate(v: V3, k: V3, a: f32) -> V3 {
-	if a == 0.0 {
-		return v;
-	}
-	let (s, c) = a.fsin_cos();
-	let kv = cross3(k, v);
-	let d = dot3(k, v) * (1.0 - c);
-	[v[0] * c + kv[0] * s + k[0] * d, v[1] * c + kv[1] * s + k[1] * d, v[2] * c + kv[2] * s + k[2] * d]
-}
-
-fn unit(v: V3) -> Option<V3> {
-	let l = len3(v);
-	(l.is_finite() && l > 1e-6).then(|| [v[0] / l, v[1] / l, v[2] / l])
+	rac_engine::camera_turn::first_person::turn_view(fwd, up, pitch, dyaw, dpitch, PITCH_MAX)
 }
 
 #[cfg(test)]

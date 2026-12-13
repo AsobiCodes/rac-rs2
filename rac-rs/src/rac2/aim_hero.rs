@@ -120,6 +120,66 @@ mask 0x24c 0x3ffffff
 mask 0x268 0x3ffffff
 mask 0x284 0x3ffffff
 ";
+/// [JP] The JAPAN producer (SCPS-15056) is a later compile than USA's (bound on none of USA's specs): it keeps f20 at sp+0x90 and
+/// builds the hero frame through three calls on 0x18a550 (24..26 more words), then stores the aim vector at 0x18a580 as USA does.
+/// Compile A (0x3c8): levels 0 2 3 5 6 10 13..18 20..26 (Aranos 0x2b3758); compile B (0x320): levels 1 4 7 8 9 11 12 19 (Oozla
+/// 0x2b4290). Made by `scratch_jp\rc2\tools\mkspec_jp.py` from the JP twins of the USA copies (`aimjp.py`, USA -> JP function rows);
+/// `bind_jp.py` checks each binds at exactly one function per level of its group and nowhere else.
+const HERO_A_JP: &str = "reloc aim_hero_a_jp entry 0x2b3758 len 0x3c8
+mhash 0xa03d93c0d663e3d8
+mask 0x54 0x3ffffff
+mask 0x64 0x3ffffff
+mask 0x70 0xffff
+mask 0x78 0xffff
+mask 0x80 0xffff
+mask 0x88 0xffff
+mask 0xa4 0xffff
+mask 0xac 0xffff
+mask 0xc4 0x3ffffff
+mask 0x130 0x3ffffff
+mask 0x144 0x3ffffff
+mask 0x16c 0x3ffffff
+mask 0x18c 0x3ffffff
+mask 0x1b4 0x3ffffff
+mask 0x1dc 0x3ffffff
+mask 0x24c 0x3ffffff
+mask 0x264 0x3ffffff
+mask 0x288 0x3ffffff
+mask 0x294 0x3ffffff
+mask 0x2b0 0x3ffffff
+mask 0x2fc 0xffff
+mask 0x300 0xffff
+mask 0x308 0x3ffffff
+mask 0x324 0x3ffffff
+mask 0x33c 0x3ffffff
+mask 0x34c 0x3ffffff
+mask 0x368 0x3ffffff
+mask 0x384 0x3ffffff
+";
+const HERO_B_JP: &str = "reloc aim_hero_b_jp entry 0x2b4290 len 0x320
+mhash 0xe714cac8672ed7da
+mask 0x54 0x3ffffff
+mask 0x64 0x3ffffff
+mask 0x70 0xffff
+mask 0x78 0xffff
+mask 0x80 0xffff
+mask 0x8c 0xffff
+mask 0xbc 0x3ffffff
+mask 0x128 0x3ffffff
+mask 0x138 0x3ffffff
+mask 0x160 0x3ffffff
+mask 0x180 0x3ffffff
+mask 0x1a8 0x3ffffff
+mask 0x1d0 0x3ffffff
+mask 0x258 0xffff
+mask 0x25c 0xffff
+mask 0x264 0x3ffffff
+mask 0x284 0x3ffffff
+mask 0x29c 0x3ffffff
+mask 0x2a4 0x3ffffff
+mask 0x2c0 0x3ffffff
+mask 0x2dc 0x3ffffff
+";
 
 /// Height of the gun above the hero's origin (m) [I: Ratchet's hands; the shots start about there]: the line runs from this point.
 pub const GUN_Z: f32 = 1.0;
@@ -145,7 +205,13 @@ macro_rules! hand {
 /// function per level, A on the levels of PAL's A, B on those of PAL's B, and nothing else). The hook body is the same: it runs
 /// the copy that is there and then writes the aim vector at its USA place (`disc_usa::va`).
 pub fn register() {
-	let set = if crate::disc_usa::usa() { [hand!(aim_hero_a_usa, HERO_A_USA), hand!(aim_hero_b_usa, HERO_B_USA)] } else { [hand!(aim_hero_a, HERO_A), hand!(aim_hero_b, HERO_B)] };
+	let set = if crate::disc_usa::jp() {
+		[hand!(aim_hero_a_jp, HERO_A_JP), hand!(aim_hero_b_jp, HERO_B_JP)]
+	} else if crate::disc_usa::ntsc_line() {
+		[hand!(aim_hero_a_usa, HERO_A_USA), hand!(aim_hero_b_usa, HERO_B_USA)]
+	} else {
+		[hand!(aim_hero_a, HERO_A), hand!(aim_hero_b, HERO_B)]
+	};
 	for h in set {
 		ee_oracle::rec::register_reloc_hand(h);
 	}
@@ -160,7 +226,7 @@ pub fn slot(ram: &[u8]) -> u32 {
 }
 
 /// The covered weapon is in hand.
-pub fn covered(ram: &[u8]) -> bool {
+pub fn covered(ram: &[u8]) -> bool { // [b139 AM] COVERED_ITEMS now also holds the frame-row weapons 26 / 27 / 42
 	crate::aim_shot::COVERED_ITEMS.contains(&slot(ram))
 }
 
@@ -195,8 +261,8 @@ impl Drop for Guard {
 
 fn hook(c: &mut Cpu) -> bool {
 	BOUND.store(crate::modcam_ui::current().0.wrapping_add(1), Ordering::Relaxed);
-	if crate::disc_usa::usa() && !SAID.swap(true, Ordering::Relaxed) {
-		eprintln!("rac2: hook aim_hero (reticle aim vector) installed on SCUS-97268: producer at {:#x}", c.pc);
+	if crate::disc_usa::ntsc_line() && !SAID.swap(true, Ordering::Relaxed) {
+		eprintln!("rac2: hook aim_hero (reticle aim vector) installed on {}: producer at {:#x}", ee_oracle::ver::disc().serial(), c.pc);
 	}
 	if IN.load(Ordering::SeqCst) || !crate::aim_shot::active() {
 		return false;
@@ -221,11 +287,15 @@ fn hook(c: &mut Cpu) -> bool {
 	let field = crate::modcam_ui::current().0;
 	let Some(a) = aim_point::addrs(&c.mem.ram) else { return true };
 	let Some(who) = crate::modcam_who::find(&c.mem.ram, a.moby) else { return true };
-	let Some(aim) = aim_point::point(c, field) else { return true };
+	let Some(aim) = crate::aim_lock::point(c, field) else { return true }; // [b127 P4] the lock target while Lock-on acts
 	let Some(v) = vector(who.pos, aim) else { return true };
-	let old = [0u32, 4, 8].map(|k| c.mem.rd32(crate::disc_usa::va(crate::aim_shot::AIM_VEC) + k));
+	let Some(at) = crate::disc_usa::va_known(crate::aim_shot::AIM_VEC) else { return true }; // [J2W] REVIEW_B m1: no JP place, no write
+	let old = [0u32, 4, 8].map(|k| c.mem.rd32(at + k));
 	for (k, x) in v.iter().enumerate() {
-		c.mem.wr32(crate::disc_usa::va(crate::aim_shot::AIM_VEC) + 4 * k as u32, x.to_bits());
+		c.mem.wr32(at + 4 * k as u32, x.to_bits());
+	}
+	if crate::aim_frame::on() && crate::aim_frame::frame_slot(slot(&c.mem.ram)) {
+		tilt_frame(c, at, v); // [b139 AM] Blitz / Minirocket / Gravity Bomb build their direction from the frame rows
 	}
 	let n = N.fetch_add(1, Ordering::Relaxed);
 	if crate::aim_shot::log_on() && n % 8 == 0 && n < 4000 {
@@ -235,13 +305,35 @@ fn hook(c: &mut Cpu) -> bool {
 	true
 }
 
+/// [b139 AM] Tilt the three frame rows (the 0x30 bytes below the aim vector at `at`) so that the forward row is the aim vector `v`.
+fn tilt_frame(c: &mut Cpu, at: u32, v: V3) {
+	let base = at - crate::aim_frame::ROWS_BELOW_AIM;
+	let mut rows = [[0.0f32; 3]; 3];
+	let mut old = [[0u32; 3]; 3];
+	for (r, row) in rows.iter_mut().enumerate() {
+		for k in 0..3 {
+			old[r][k] = c.mem.rd32(base + 16 * r as u32 + 4 * k as u32);
+			row[k] = f32::from_bits(old[r][k]);
+		}
+	}
+	let Some(t) = crate::aim_frame::tilt(rows, v) else { return };
+	for (r, row) in t.iter().enumerate() {
+		for (k, x) in row.iter().enumerate() {
+			c.mem.wr32(base + 16 * r as u32 + 4 * k as u32, x.to_bits());
+		}
+	}
+	if crate::aim_shot::log_on() {
+		eprintln!("rac2: aim frame tilt forward {:.3?} -> {:.3?}", rows[0], v);
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 
 	#[test]
 	fn both_producer_specs_parse_with_their_length() {
-		for (s, len) in [(HERO_A, 0x364), (HERO_B, 0x2c4), (HERO_A_USA, 0x360), (HERO_B_USA, 0x2c0)] {
+		for (s, len) in [(HERO_A, 0x364), (HERO_B, 0x2c4), (HERO_A_USA, 0x360), (HERO_B_USA, 0x2c0), (HERO_A_JP, 0x3c8), (HERO_B_JP, 0x320)] {
 			assert_eq!(Reloc::parse(s).expect("parses").len, len);
 		}
 	}
@@ -251,7 +343,7 @@ mod tests {
 	/// the dump is not on this machine (it is never published).
 	#[test]
 	fn the_usa_spec_hashes_the_bytes_of_the_usa_dump_it_came_from() {
-		let dir = std::path::Path::new("DEVTREE/scratch_rc2_b42/b70/c/dump_usa");
+		let dir = std::path::Path::new("./scratch_rc2_b42/b70/c/dump_usa");
 		let Ok(ram) = std::fs::read(dir.join("ram02900.bin")) else { return };
 		let rd = |a: u32| ram.get(a as usize..a as usize + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
 		let r = Reloc::parse(HERO_A_USA).unwrap();

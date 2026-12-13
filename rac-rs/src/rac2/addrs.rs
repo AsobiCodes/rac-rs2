@@ -133,7 +133,7 @@ fn hero_plausible(ram: &[u8], s: u32) -> bool {
 /// New Game -> Aranos field 3000 on both discs (`b70\c\find_cam.py`): PAL basis 0x1bd580 holds 256 / 224, USA 0x1bd4c0 256 / 208,
 /// every other test passes on both; with 224 only, the USA exe found no camera and drew the emulated PS2 picture, ~3x slower].
 pub fn half_y(v: Option<f32>) -> bool {
-	v == Some(224.0) || (crate::disc_usa::usa() && v == Some(208.0))
+	v == Some(224.0) || (crate::disc_usa::ntsc_line() && v == Some(208.0)) // [J2D] JP = USA's 208
 }
 
 impl Addrs {

@@ -13,6 +13,7 @@ use rac_engine::ui::kit::TextMeasure;
 use rac_engine::ui::prim::{Align, Border, FontRole, Prim, Rect, Rgba, Symbol, TextRun};
 use rac_engine::ui::theme::*;
 use rac_engine::ui::T5;
+use std::borrow::Cow;
 
 pub const LIST: Rect = Rect::new(48.0, 116.0, 520.0, 540.0);
 pub const DETAIL: Rect = Rect::new(852.0, 116.0, 380.0, 540.0);
@@ -62,12 +63,123 @@ pub fn all() -> [&'static T5; 26] {
 	[&HEADER, &TITLE, &NEW, &OWNED, &FULL, &NEED_BOLTS, &AMMO, &BOLTS, &BOLT, &EACH, &PRICE, &FILL_UP, &AMMO_FULL, &BUY_AMMO, &BUY_WEAPON, &NOT_ENOUGH, &ASK_WEAPON, &ASK_AMMO, &HOW_MANY, &TOTAL, &BUY, &CANCEL, &LEAVE, &BUY_ALL, &REFILLS, &REFILLS_MORE]
 }
 
+/// The word in language `lang` (0..4, clamped); on the JP disc its Japanese when the table has an exact entry (a template word stays
+/// English here and is put in by `fill`). [JP b21 V] Words are translated BEFORE a line is composed, so the line that is measured,
+/// cut (`all::refill_lines`) and drawn is the same Japanese text; names and numbers never go through the table.
 pub fn word(t: &T5, lang: usize) -> &'static str {
-	t[lang.min(4)]
+	let w = t[lang.min(4)];
+	match ja(w) {
+		Cow::Borrowed(j) => j,
+		Cow::Owned(_) => w,
+	}
 }
 
+/// The stand-in a `{}` holds while a word is looked up on JP: fits a template's generic and `num` hole, has no entry of its own.
+const STAND: &str = "0123456789";
+
+/// The word with its `{}` replaced by `x`. On the JP disc the WORD is translated with `STAND` in its hole and `x` goes in after, so a
+/// name or a number is never looked up ("Platinum Bolts" stays as it is).
 fn fill(t: &T5, lang: usize, x: &str) -> String {
-	word(t, lang).replace("{}", x)
+	let w = t[lang.min(4)];
+	if !ja_on() {
+		return w.replace("{}", x);
+	}
+	ja(&w.replace("{}", STAND)).replace(STAND, x)
+}
+
+/// "Bolts", or "Bolt" for exactly one.
+pub fn bolts(lang: usize, n: u32) -> &'static str {
+	if n == 1 { word(&BOLT, lang) } else { word(&BOLTS, lang) }
+}
+
+/// A price or total: "1,500 Bolts" ("1 Bolt").
+pub fn cost_line(lang: usize, n: u32) -> String {
+	format!("{} {}", commas(n), bolts(lang, n))
+}
+
+/// A stock ammo row's line: "Ammo 22 / 40 . 5 Bolts each".
+pub fn ammo_sub(lang: usize, owned: u32, max: u32, price: u32) -> String {
+	format!("{} {owned} / {max} \u{b7} {} {}", word(&AMMO, lang), cost_line(lang, price), word(&EACH, lang))
+}
+
+/// The Buy all ammo price label: "Ammo +120".
+pub fn rounds_label(lang: usize, rounds: u32) -> String {
+	format!("{} +{rounds}", word(&AMMO, lang))
+}
+
+/// The Buy all ammo row's line while it would buy: "Ammo +120 . 1,500 Bolts".
+pub fn buyall_sub(lang: usize, rounds: u32, cost: u32) -> String {
+	format!("{} \u{b7} {}", rounds_label(lang, rounds), cost_line(lang, cost))
+}
+
+/// The separator of a name list ("Refills: A, B, +2 more"): ", " on PAL / USA, the Japanese comma with no space on the Japan disc.
+pub fn list_sep() -> &'static str {
+	if ja_on() {
+		"\u{3001}"
+	} else {
+		", "
+	}
+}
+
+/// [JP] `s` in Japanese while the JP disc runs (the engine's live table), else `s` itself.
+#[cfg(not(test))]
+fn ja(s: &str) -> Cow<'_, str> {
+	rac_engine::ui::ja::tr(s)
+}
+
+#[cfg(not(test))]
+fn ja_on() -> bool {
+	rac_engine::ui::ja::on()
+}
+
+/// Tests: the JP table of this thread's `JaScope` (the engine's switch is never set in a test binary), else the live `tr`.
+#[cfg(test)]
+fn ja(s: &str) -> Cow<'_, str> {
+	match ja_scope::table() {
+		Some(t) => rac_engine::ui::ja::tr_in(t, s),
+		None => rac_engine::ui::ja::tr(s),
+	}
+}
+
+#[cfg(test)]
+fn ja_on() -> bool {
+	ja_scope::table().is_some() || rac_engine::ui::ja::on()
+}
+
+/// Tests: `JaScope::new()` switches this thread's vendor words to the JP table (engine + R&C2 rows) until it is dropped, so tests
+/// running in parallel stay PAL.
+#[cfg(test)]
+pub(crate) mod ja_scope {
+	use rac_engine::ui::ja::{Table, ENGINE_TSV};
+	use std::cell::Cell;
+	use std::sync::OnceLock;
+
+	thread_local! { static ON: Cell<bool> = const { Cell::new(false) }; }
+	static TABLE: OnceLock<Table> = OnceLock::new();
+
+	/// The JP table the game builds (`ui::ja::set_pack_table`: the engine's rows, then R&C2's).
+	pub fn jp_table() -> &'static Table {
+		TABLE.get_or_init(|| Table::from_tsvs(&[ENGINE_TSV, crate::ja_ui::TSV]))
+	}
+
+	pub fn table() -> Option<&'static Table> {
+		ON.with(|c| c.get()).then(jp_table)
+	}
+
+	pub struct JaScope(());
+
+	impl JaScope {
+		pub fn new() -> JaScope {
+			ON.with(|c| c.set(true));
+			JaScope(())
+		}
+	}
+
+	impl Drop for JaScope {
+		fn drop(&mut self) {
+			ON.with(|c| c.set(false));
+		}
+	}
 }
 
 /// A number with thousands commas.
@@ -140,7 +252,7 @@ pub struct Built {
 
 /// The hole for the item model in a game picture of aspect `aspect`: the crop keeps its shape (modern_grid_page.rs `hole_for`).
 pub fn model_hole(aspect: f32) -> Rect {
-	crate::modern_grid_page::contain(MODEL_AREA, MODEL_SRC[2] * aspect, MODEL_SRC[3] * 512.0 / 448.0)
+	crate::modern_grid_page::contain(MODEL_AREA, MODEL_SRC[2] * aspect, MODEL_SRC[3] * 512.0 / crate::modern_grid_page::ov_rows())
 }
 
 impl Built {
@@ -184,13 +296,9 @@ fn lead(out: &mut Vec<Prim>, f: &Facts, sym: Symbol, x: f32, cy: f32, m: &dyn Te
 		rrect(out, rect, 6.0, CAP_BG, Some((1.0, CAP_BORDER)));
 		text(out, rect.cx(), rect.cy(), FontRole::SemiBold, 13.0, TEXT, Align::Center, 0.0, 0.0, &key_name(sym));
 	} else {
-		out.push(Prim::Glyph { rect, kind: f.glyphs.glyph(sym), colour: symbol_colour(sym) });
+		out.push(Prim::Glyph { rect, kind: f.glyphs.glyph(rac_engine::ui::input::confirm_shown(sym)), colour: symbol_colour(rac_engine::ui::input::confirm_shown(sym)) });
 	}
 	w
-}
-
-fn bolts_word(f: &Facts, n: u32) -> &'static str {
-	if n == 1 { word(&BOLT, f.lang) } else { word(&BOLTS, f.lang) }
 }
 
 fn header(out: &mut Vec<Prim>, f: &Facts, m: &dyn TextMeasure) {
@@ -223,12 +331,9 @@ fn chip_of(f: &Facts, r: &Row) -> (&'static str, Rgba, Rgba) {
 	}
 }
 
+/// A stock row's second line (the words per language, Japanese on JP).
 fn sub_of(f: &Facts, r: &Row) -> String {
-	if r.ammo {
-		format!("{} {} / {} \u{b7} {} {} {}", word(&AMMO, f.lang), r.owned, r.max, commas(r.price), bolts_word(f, r.price), word(&EACH, f.lang))
-	} else {
-		format!("{} {}", commas(r.price), bolts_word(f, r.price))
-	}
+	if r.ammo { ammo_sub(f.lang, r.owned, r.max, r.price) } else { cost_line(f.lang, r.price) }
 }
 
 /// The first row shown: last frame's window moved as little as keeps row `sel` of `n` in view (R&C1 `scroll_first`).
@@ -389,7 +494,7 @@ fn prompt(b: &mut Built, f: &Facts) {
 	rrect(out, Rect::new(x, y, w, 1.0), 0.0, HAIRLINE, None);
 	let total = if r.ammo { qty.saturating_mul(r.price) } else { r.price };
 	text(out, x, y + 24.0, FontRole::Regular, 15.0, TEXT_MUTED, Align::Left, 120.0, 0.0, word(&TOTAL, f.lang));
-	text(out, x + w, y + 24.0, FontRole::Condensed, 28.0, WHITE, Align::Right, w - 130.0, 0.0, &format!("{} {}", commas(total), bolts_word(f, total)));
+	text(out, x + w, y + 24.0, FontRole::Condensed, 28.0, WHITE, Align::Right, w - 130.0, 0.0, &cost_line(f.lang, total));
 	let by = d.bottom() - 72.0;
 	let half = (w - 12.0) * 0.5;
 	let (ok, no) = (Rect::new(x, by, half, 46.0), Rect::new(x + half + 12.0, by, half, 46.0));
@@ -410,7 +515,7 @@ pub fn build(f: &Facts, m: &dyn TextMeasure) -> Option<Built> {
 	if rac_engine::ui::skin::v2() {
 		return Some(v2::build(f, m, sel)); // Modern 2.0 (build 100): all of it in modern2_vendor.rs
 	}
-	let mut b = Built { prompt: s.prompt(), sel, count: s.rows.len(), buyall: s.all_focus && !s.prompt(), ..Built::default() };
+	let mut b = Built { prompt: s.prompt(), sel, count: s.rows.len(), buyall: s.all_focus && !s.prompt() && crate::modern_vendor_buyall::enabled(), ..Built::default() };
 	header(&mut b.prims, f, m);
 	list(&mut b, f, m);
 	detail(&mut b, f, m);
@@ -429,3 +534,7 @@ mod v2;
 #[cfg(test)]
 #[path = "modern2_vendor_tests.rs"]
 mod v2_tests;
+
+#[cfg(test)]
+#[path = "modern_vendor_ja_tests.rs"]
+mod ja_tests;

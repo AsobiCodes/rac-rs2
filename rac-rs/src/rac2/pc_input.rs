@@ -178,14 +178,17 @@ impl Ctl {
 			(dx, dy, notches) = (dx + mx, dy + my, notches + wn);
 		}
 		let mode = self.mode(ram);
-		let menu = screen(mode);
+		// modern_filters has already checked the live flight callback and data.
+		// Its picker uses the normal Cross/Triangle menu bindings despite mode 0.
+		let picker = mode == 0 && crate::modern_help::challenge::active();
+		let menu = screen(if picker { 3 } else { mode });
 		MENU.store(menu, Ordering::Relaxed);
 		let classic = !crate::modern_open::modern();
 		let own = (mode == 3 || classic && crate::pc_menu_mouse_title::title(ram).is_some()) && classic; // [b47 X4] a Classic page menu or the Classic title's lists read the mouse
-		CLICK_BIT.store(mode == 3 && classic, Ordering::Relaxed);
+		CLICK_BIT.store(picker || mode == 3 && classic, Ordering::Relaxed);
 		let scale = crate::options::get().mousespeed.unwrap_or(50) as f32 / 50.0;
 		let (b, s, wheel) = self.quick_select(mode, b, s, dx * scale, dy * scale);
-		let (s, ship) = self.ship(ram, s, dx * scale, dy * scale);
+		let (s, ship) = self.ship(ram, s, dx * scale, dy * scale, picker);
 		OWNS.store(wheel || ship, Ordering::Relaxed);
 		SHIP_ON.store(ship, Ordering::Relaxed); // [b45 P6]
 		let b = self.menu_wheel(mode, wheel_steps_menu(menu != 0, notches, self.steps, modern_walk), notches, b);
@@ -249,9 +252,9 @@ impl Ctl {
 		(b, s, true)
 	}
 
-	fn ship(&mut self, ram: &[u8], mut s: [u8; 4], dx: f32, dy: f32) -> ([u8; 4], bool) {
+	fn ship(&mut self, ram: &[u8], mut s: [u8; 4], dx: f32, dy: f32, picker: bool) -> ([u8; 4], bool) {
 		let fight = rd32(ram, crate::disc_usa::va(HERO_STATE)) == Some(49) && rd32(ram, crate::disc_usa::va(HERO_GROUP)) == Some(9);
-		if !fight {
+		if !fight || picker {
 			self.ship = (0.0, 0.0);
 			return (s, false);
 		}

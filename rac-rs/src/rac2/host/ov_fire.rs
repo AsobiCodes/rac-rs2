@@ -21,7 +21,7 @@ const MATCH: f32 = 0.25;
 /// Do Fire, Smoke or the weapon lights want the effect sprites this frame (they all need Lighting Enhanced)?
 pub(super) fn gate() -> bool {
 	crate::options::graphics().lighting != 0
-		&& (rac_engine::fire_option::enabled() || rac_engine::smoke_option::level() > 0 || rac_engine::shot_rows::wanted())
+		&& (rac_engine::fire_option::enabled() || rac_engine::smoke_option::level() > 0 || rac_engine::shot_rows::wanted() || crate::fx_rows::wfx_on())
 }
 
 /// RAC2_FIRELOG is set (read once): per new field, the quads found and matched per pool snapshot (field - 1, field, field - 2).
@@ -47,6 +47,7 @@ struct Quad {
 #[derive(Default)]
 pub(super) struct Fire {
 	quads: Vec<Quad>,
+	strips: super::ov_arc::Strips,
 	active: bool,
 	field: u64,
 	/// [b49 U3] The slot grids of the last pool snapshots by field: the snapshot of field F was gridded again as `d` 0, 1 and 2 of three
@@ -158,6 +159,7 @@ impl Fire {
 	pub(super) fn note(&mut self, field: u64, tris: &[LayerTri], src: &[usize], w: &[WorldTri], v: &View) {
 		self.quads.clear();
 		self.field = field;
+		self.strips.note(tris, src);
 		if !gate() {
 			return;
 		}
@@ -209,6 +211,7 @@ impl Fire {
 	pub(super) fn clear(&mut self) {
 		self.quads.clear();
 		self.grids.clear();
+		self.strips.clear();
 	}
 
 	/// One redraw while the gate is on: `shown` = the layers for this redraw (index-parallel to the newest field's), `cam` the
@@ -216,6 +219,11 @@ impl Fire {
 	pub(super) fn step(&mut self, g: &mut Gpu, shown: Vec<WorldTri>, cam: &Camera) {
 		self.active = true;
 		let (mut sprites, mut quads, mut slots, mut types, mut texs, mut owner) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+		let own = crate::fx_movers::current();
+		let mut held = vec![false; shown.len()];
+		let arcs = self.strips.points(&shown, &mut held, self.field);
+		let near = crate::wfx_meteor::shown(own.frames, &arcs); // [b126 L1] the kit's points of the shown field + the Meteor Gun blobs' paths
+		let mut hide = crate::wfx_shells::hide::begin(own.frames as u64); // [b134 SC] retail blast smoke the kit's cloud doubles (Original: no change)
 		for q in &self.quads {
 			let (Some(c), Some(t)) = (corners(q, &shown), shown.get(q.tris[0])) else { continue };
 			let Some(key) = g.layer_key(t.id, t.depth) else { continue };
@@ -225,16 +233,17 @@ impl Fire {
 			quads.push(PoolQuad { pos: c, uv: q.order.map(|(k, i)| u[k].uv[i]), col: q.order.map(|(k, i)| u[k].col[i]) });
 			sprites.push(sprite(&q.slot, pos, key, t.additive));
 			slots.push(q.slot.index);
-			types.push(crate::fx_rows::sprite_type(q.slot.ty, q.slot.rgba)); // [b47 X1] orange type 11 = the Gravity Bomb's blast
+			let ty = near.retype(crate::fx_rows::sprite_type_tex(q.slot.ty, q.slot.tex, q.slot.rgba), q.slot.tex, q.slot.rgba, pos); // [b47 X1] orange type 11 = the Gravity Bomb's blast; [b126] the Lancer's hit flash = LANCER_HIT
+			types.push(hide.retype(q.slot.index, ty, q.slot.tex, q.slot.rgba, pos));
 			texs.push(q.slot.tex);
 			owner.push(q.tris);
 		}
+		hide.end();
 		g.set_pool_quads(quads);
 		// [b45 P7] The hero and the movers for the water rings and wakes (fx_movers.rs). [b47 X1] The explosion fire is gated to the
 		// player's explosive shots of the shown field (fx_shots.rs): a Blast sprite born where one vanished becomes the fire burst, every
 		// other one is drawn as retail draws it ([C] fg1 0531: the volume took a big type-97 explosion's hot core away; 0200: the
 		// hoverbike's type-74 exhaust puffs became fireballs). The rockets' lights are points of the same list.
-		let own = crate::fx_movers::current();
 		let shots = crate::fx_shots::of_field(own.frames as u64);
 		let mut fx = crate::fx_movers::pool_fx(&own, &slots, &types, &texs);
 		fx.blast_gate = Some(&shots.zones);
@@ -244,8 +253,12 @@ impl Fire {
 		for (k, _) in g.pool_taken().iter().enumerate().filter(|e| *e.1) {
 			owner[k].iter().for_each(|&i| drop[i] = true);
 		}
-		let kept: Vec<WorldTri> = shown.into_iter().zip(drop).filter(|e| !e.1).map(|e| e.0).collect();
-		g.set_layer_tris(&kept);
+		let mut kept = Vec::with_capacity(shown.len());
+		let mut fallback = Vec::new();
+		for ((t, taken), replaced) in shown.into_iter().zip(drop).zip(held) {
+			if replaced { fallback.push(t); } else if !taken { kept.push(t); }
+		}
+		g.set_layer_tris_with_fallback(&kept, &fallback);
 	}
 
 	/// The gate is off: once after it was on, the engine drops its sprites (`set_particles` without any) and gets `shown` back whole.
@@ -272,7 +285,29 @@ mod tests {
 	fn tri(p: [f32; 3], offs: [[f32; 2]; 3]) -> LayerTri {
 		let v = LayerVert { px: 0.0, py: 0.0, z: 1, rgba: [128; 4], uv: [0.0; 2], f: 255 };
 		let tex = std::sync::Arc::new(rac_formats::level::Texture { w: 1, h: 1, rgba: vec![[255; 4]] });
-		LayerTri { v: [v; 3], tex, id: 7, additive: true, decal: false, world: Some(offs.map(|off| WVert { p, off })), depth: true, untextured: false, replace: false, zwrite: false, alpha: Default::default() }
+		LayerTri { v: [v; 3], tex, id: 7, additive: true, fixed_add: None, decal: false, world: Some(offs.map(|off| WVert { p, off })), depth: true, untextured: false, replace: false, zwrite: false, alpha: Default::default() }
+	}
+
+	#[test]
+	fn ov_arc_takes_only_complete_direct_strips() {
+		let mut strips = super::super::ov_arc::Strips::default();
+		let mut tris = vec![tri([0.; 3], [[0.; 2]; 3]); 4];
+		let (w, c, g, z) = ([255,255,255,127], [0,0,255,128], [127;4], [0;4]);
+		for (i, colours) in [[w,c,g], [c,g,g], [c,z,c], [z,c,c]].into_iter().enumerate() {
+			tris[i].fixed_add = Some(if i < 2 { 78 } else { 26 });
+			tris[i].world = None;
+			for (j, v) in tris[i].v.iter_mut().enumerate() {
+				v.rgba = colours[j];
+				v.px = (j + i % 2) as f32;
+			}
+		}
+		strips.note(&tris, &[0,1,2,3]);
+		assert_eq!(strips.len(), 1);
+		strips.note(&tris, &[0,1,2]);
+		assert_eq!(strips.len(), 0);
+		tris[3].v[0].px += 1.0;
+		strips.note(&tris, &[0,1,2,3]);
+		assert_eq!(strips.len(), 0);
 	}
 
 	fn wt(t: &LayerTri, pos: [[f32; 3]; 3]) -> WorldTri {

@@ -27,6 +27,7 @@ fn level2(stage: u32, cur: u32) -> Vec<u8> {
 		let a = w.rows + k as u32 * ROW_STRIDE;
 		(put(&mut ram, a, slot), put(&mut ram, a + 4, kind), put(&mut ram, a + 8, text), put(&mut ram, a + 0xc, ROW_MARK));
 	}
+	put(&mut ram, w.rows + COUNT_OFF, 4);
 	for s in 0..64u32 {
 		ram[(SLOT_MAP + s) as usize] = s as u8;
 	}
@@ -122,7 +123,7 @@ fn page_lists_the_rows_and_the_prompt_takes_the_clicks() {
 /// The real replay dump, when this PC has it: bank state 0125 with the Blitz Gun ammo prompt up (field 100).
 #[test]
 fn bank_vendor_dump_reads() {
-	let Ok(ram) = std::fs::read("DEVTREE/rac2/runs/vendmap/r0125/ram00100.bin") else { return };
+	let Ok(ram) = std::fs::read("./rac2/runs/vendmap/r0125/ram00100.bin") else { return };
 	let t = Texts::find(&ram);
 	let s = read(&ram, &|id| t.and_then(|t| t.get(&ram, id))).expect("shop up in the dump");
 	assert_eq!((s.cur, s.stage, s.qty, s.rows.len()), (3, 2, 22, 4));
@@ -137,7 +138,7 @@ fn bank_vendor_dump_reads() {
 /// the replay dumps, and the rows run to the zero row (the ammo rows of weapons found elsewhere carry no 0xcdb).
 #[test]
 fn finder_reads_every_bank_vendor_level() {
-	let base = "DEVTREE/rac2/states/fg1";
+	let base = "./rac2/states/fg1";
 	let cases = [("0125", 2u32, 4usize, 2usize), ("0187", 4, 7, 3), ("0260", 6, 12, 9), ("0473", 11, 17, 8), ("0555", 12, 18, 17)];
 	for (st, level, n, cur) in cases {
 		let Ok(ram) = std::fs::read(format!("{base}/{st}/eeMemory.bin")) else { return };
@@ -185,6 +186,35 @@ fn square_asks_the_hand_once_and_the_page_lists_it_as_a_row() {
 	assert!(r.bottom() < b.rows[0].1.y, "above the stock");
 	assert_eq!(b.hit(r.cx(), r.cy()), Hit::AllRow);
 	assert!(!b.buyall);
+}
+
+/// [b127 P3] "Refill all ammo" Off = retail's vendor: Up on row 0 never focuses the row, Square starts nothing and stays the game's, the
+/// page has no Buy all ammo row (the stock starts at the top of the list), no click reaches it.
+#[test]
+fn refill_switch_off_is_the_retail_vendor() {
+	let _l = hand::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+	hand::cancel();
+	crate::modern_vendor_buyall::TEST_SWITCH.with(|c| c.set(Some(false)));
+	let s = read_with(&level2(0, 0), &L2, &names).unwrap();
+	let mut g = Game::default();
+	let (out, s1) = drive(&mut g, s.clone(), UP, None);
+	assert!(!s1.all_focus && !g.nav.focus, "Up on row 0 does not focus Buy all ammo");
+	assert_ne!(out & LEFT, 0, "the press (browse_pad's Left) is not eaten by the row");
+	let (out, s2) = drive(&mut g, s.clone(), SQUARE_B, None);
+	assert!(!s2.buying && !hand::pending(), "Square starts nothing");
+	assert_eq!(out & SQUARE_B, SQUARE_B, "Square stays the game's");
+	let b = page::build(&facts(&s), &FontMeasure).unwrap();
+	assert!(b.all_row.is_none() && !b.buyall, "the page draws no Buy all ammo row");
+	let mut on_top = facts(&s);
+	let off_y = page::build(&on_top, &FontMeasure).unwrap().rows[0].1.y;
+	let mut focused = s.clone();
+	focused.all_focus = true;
+	on_top.shop = &focused;
+	assert!(!page::build(&on_top, &FontMeasure).unwrap().buyall, "a stale focus never shows the row's card");
+	crate::modern_vendor_buyall::TEST_SWITCH.with(|c| c.set(Some(true)));
+	let on = page::build(&facts(&s), &FontMeasure).unwrap();
+	assert!(on.all_row.is_some() && on.rows[0].1.y > off_y, "On: the row pushes the stock down");
+	crate::modern_vendor_buyall::TEST_SWITCH.with(|c| c.set(None));
 }
 
 #[test]
@@ -255,4 +285,73 @@ fn a_far_hover_jumps_to_the_row_next_to_it() {
 	assert_eq!(g.step_jump(Some(&L2), 0, 8), 0, "gave up");
 	crate::modern_jump::apply(&mut ram);
 	assert_eq!(u32::from_le_bytes(ram[L2.cur as usize..L2.cur as usize + 4].try_into().unwrap()), 0, "no cursor write without the edge");
+}
+
+/// [b126 Q3c] A weapon chain in the made-up table: (id, tier, price, max, previous, next); the name id is 0xa00 + id.
+fn chain(ram: &mut [u8], recs: &[(u32, u8, u32, u16, u16, u16)]) {
+	for &(id, tier, price, max, prev, next) in recs {
+		let r = L2.table + id * REC_SIZE;
+		ram[(r + 4) as usize] = tier;
+		(put(ram, r + 0x80, price), put16(ram, r + 0x8e, max), put16(ram, r + 8, 0xa00 + id as u16));
+		(put16(ram, r + 0x4c, prev), put16(ram, r + 0x4a, next));
+	}
+}
+
+/// Row `k` of the list: slot, kind, the free word +0x10, the Mega word +0x14.
+fn row(ram: &mut [u8], k: u32, slot: u32, kind: u32, free: u32, mega: u32) {
+	let a = L2.rows + k * ROW_STRIDE;
+	(put(ram, a, slot), put(ram, a + 4, kind), put(ram, a + 0xc, ROW_MARK), put(ram, a + 0x10, free), put(ram, a + 0x14, mega));
+}
+
+/// [b126 Q3c, rac-rs2#30] Challenge Mode's Mega rows are named and priced from the weapon's chain record, as retail's price
+/// FUN_002f7480 and draw do: the Visibomb (one-step chain 14 -> 117) = Mega Visibomb 150,000, not Visibomb Gun 15,000; the Lancer
+/// (30 -> 60 -> 79, slot map already on 60) = the tier-2 record 79; a chain whose record has another tier = price 0 (retail's
+/// "no record"); a free row = price 0; the ammo row of a Mega weapon stays on the slot map's record.
+#[test]
+fn mega_rows_read_the_chain_record_as_retail() {
+	let mut ram = level2(0, 0);
+	chain(&mut ram, &[(14, 0, 15000, 20, 0, 117), (117, 1, 150000, 30, 14, 0)]);
+	chain(&mut ram, &[(30, 0, 1000, 200, 0, 60), (60, 1, 1000, 300, 30, 79), (79, 2, 150000, 400, 60, 80), (80, 3, 30000, 500, 79, 0)]);
+	chain(&mut ram, &[(9, 0, 1_000_000, 30, 0, 73), (73, 1, 2_000_000, 30, 9, 0)]);
+	for s in [9u32, 14] {
+		ram[(SLOT_MAP + s) as usize] = s as u8;
+	}
+	row(&mut ram, 0, 14, 0, 0, 1);
+	row(&mut ram, 1, 14, 1, 0, 0);
+	row(&mut ram, 2, 30, 0, 0, 1);
+	row(&mut ram, 3, 9, 0, 0, 1);
+	row(&mut ram, 4, 14, 0, 1, 0);
+	row(&mut ram, 5, 14, 0, 0, 0);
+	put(&mut ram, L2.rows + COUNT_OFF, 6);
+	let s = read_with(&ram, &L2, &names).expect("shop up");
+	let got: Vec<(&str, u32)> = s.rows.iter().map(|r| (r.name.as_str(), r.price)).collect();
+	assert_eq!(got, [("ta75", 150000), ("ta0e", 0), ("ta4f", 150000), ("ta09", 0), ("ta0e", 0), ("ta0e", 15000)]);
+	assert_eq!((s.rows[0].ammo, s.rows[0].slot), (false, 14), "the Mega row buys slot 14");
+	assert_eq!(s.rows[1].max, 20, "the ammo row of the Visibomb: its slot map's record");
+	assert_eq!(chain_rec(&ram, L2.table, 60, 2), Some(79), "from inside the chain: back to its head first");
+	assert_eq!(chain_rec(&ram, L2.table, 30, 1), Some(60));
+	assert_eq!(chain_rec(&ram, L2.table, 14, 2), None, "the chain ends at tier 1");
+	assert_eq!((mega_tier(0xc), mega_tier(0xe), mega_tier(0x11), mega_tier(0x12), mega_tier(0x35), mega_tier(30), mega_tier(9)), (1, 1, 1, 1, 1, 2, 2));
+	// A chain that loops (garbage RAM) gives up instead of hanging.
+	chain(&mut ram, &[(40, 0, 1, 1, 41, 0), (41, 0, 1, 1, 40, 0)]);
+	assert_eq!(chain_rec(&ram, L2.table, 40, 2), None);
+}
+
+/// [b126 Q3c, rac-rs2#30] The list is as long as retail's count word (rows + 0x600), up to 64 rows: a 30-row New Game+ list reads
+/// whole and a cursor on row 27 still gives the page; a count of 0 or past the room = no page.
+#[test]
+fn the_count_word_sets_the_list_length() {
+	let mut ram = level2(0, 27);
+	for k in 0..30u32 {
+		row(&mut ram, k, [30u32, 42, 22, 26][k as usize % 4], (k % 2 == 0) as u32, 0, 0);
+	}
+	put(&mut ram, L2.rows + COUNT_OFF, 30);
+	let s = read_with(&ram, &L2, &names).expect("past the old 24-row cut");
+	assert_eq!((s.rows.len(), s.cur), (30, 27));
+	put(&mut ram, L2.rows + COUNT_OFF, 28);
+	assert_eq!(read_with(&ram, &L2, &names).map(|s| s.rows.len()), Some(28), "the count, not the zero row, ends the list");
+	for n in [0u32, LIST_CAP as u32 + 1] {
+		put(&mut ram, L2.rows + COUNT_OFF, n);
+		assert!(read_with(&ram, &L2, &names).is_none(), "count {n}");
+	}
 }

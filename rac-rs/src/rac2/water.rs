@@ -88,10 +88,25 @@ impl Water {
 		// [b104 FS] RV5b-F1: the engine's quad Vec is reused (its capacity stays)
 		let mut quads = std::mem::take(&mut g.water_quads);
 		quads.clear();
-		for b in batches {
+		let shield = crate::wfx_shield::note(batches); // [b137 S] R66: the Shield Charger bubble (its batches left out while the engine draws its own)
+		for (i, b) in batches.iter().enumerate() {
+			if shield.contains(&i) {
+				continue;
+			}
 			let Some(key) = self.key(g, b.tex0) else { continue };
 			quads.extend(triangles(b).map(|t| quad(t, key, b)));
 		}
+		// [b138 SC] A-m1: the bubble's quads come last and stay in the list; the Enhanced half leaves them out (the engine's
+		// `water_quads_drawn`), the Classic half of the F10 split view draws the retail bubble.
+		let from = quads.len();
+		for &i in &shield {
+			if let Some(b) = batches.get(i) {
+				if let Some(key) = self.key(g, b.tex0) {
+					quads.extend(triangles(b).map(|t| quad(t, key, b)));
+				}
+			}
+		}
+		rac_engine::viewer::shieldfx::set_bubble_from(if from == quads.len() { usize::MAX } else { from });
 		g.water_quads = quads;
 	}
 

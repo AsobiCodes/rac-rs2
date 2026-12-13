@@ -30,8 +30,7 @@ pub fn game_sticks(ram: &[u8], sticks: [u8; 4], keys: [i8; 2]) -> [u8; 4] {
 		return sticks;
 	}
 	let lr_reversed = u32_at(ram, crate::disc_usa::va(OPT_LR) as usize).is_ok_and(|w| w == 0);
-	let [rx, ry] = crate::modcam_pose::camera_sticks([sticks[0], sticks[1]], keys, class == FREE_LOOK_CLASS, lr_reversed);
-	[rx, ry, sticks[2], sticks[3]]
+	rac_engine::camera_turn::pad_sticks(sticks, keys, class == FREE_LOOK_CLASS, lr_reversed)
 }
 
 /// The current camera record of the running level: (record address, its class `+0x86`, the camera basis); None while the level's

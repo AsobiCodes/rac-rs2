@@ -3,12 +3,13 @@
 //! - `Ring::Centre`: the shot follows the ring. `aim_hero` (+ the Lancer spawn hooks of `aim_shot`) points the weapon's own retail aim
 //!   at the point under the screen centre; the ring stays at the centre (build 58..102). Lancer / Heavy Lancer, Pulse Rifle: proven in
 //!   pictures (b59 R stage 2).
-//! - `Ring::Line`: the shot does NOT follow a redirected aim vector (b59 / b60 R find-out runs: Seeker, Blitz, Minirocket kept retail's
-//!   shots), so nothing is redirected and the ring is drawn where the weapon's OWN retail aim line meets the world: from the gun height
+//! - `Ring::Line`: the shot does NOT follow a redirected aim vector (b59 / b60 R find-out runs: Seeker kept retail's shots; [b139 AM] the
+//!   Blitz Gun and Gravity Bomb now follow through the hero frame rows = `Ring::Centre`, the Minirocket Tube launches along the vector
+//!   but homes on a target in its search cone and is listed `Centre` too), so nothing is redirected and the ring is drawn where the weapon's OWN retail aim line meets the world: from the gun height
 //!   point along retail's aim vector 0x18a600 (the producer's last output; in strafe it is the hero's level heading, or the lock
 //!   target's direction where retail turns it), cast with retail's segment test (`aim_point::line_point`), projected with the render
 //!   camera (`omni_bind::camera_of`, the renderer's projection: `offset`). The game is not changed: the cast is undone bit for bit and
-//!   the producer hook still declines (retail runs it). Homing shots (Seeker, Minirocket, RYNO II, Chopper) leave along that line and
+//!   the producer hook still declines (retail runs it). Homing shots (Seeker, RYNO II, Chopper) leave along that line and
 //!   then steer on their own: the ring shows where they are launched.
 //! - `Ring::Off`: no ring: thrown / lobbed weapons (retail's own landing marker for the Gravity Bomb; no trajectory model for the Bomb
 //!   Glove, Bouncer, Lava Gun's falling stream), deployers (Synthenoid, Spiderbot, Mini-Turret, Decoy, Shield Charger, Hoverbomb mines
@@ -43,10 +44,10 @@ pub const WEAPONS: [(u32, Ring, &str, &str); 25] = [
 	(0x12, Ring::Line, "Tesla Claw", "straight stream forward [I]"),
 	(0x16, Ring::Line, "Chopper", "blades leave forward, then home and return [I]"),
 	(0x17, Ring::Centre, "Pulse Rifle", "follows the aim vector (b59 `pr_P1` vs `pr_Pb58`) [C]"),
-	(0x18, Ring::Line, "Seeker Gun", "launched forward, homes beside a redirected ring (b59 `sk_P1`, b60 `xsk_R1`) [C]"),
+	(0x18, Ring::Centre, "Seeker Gun", "[b137 M] leaves along the vector (climbs to the ring height, b59 `sk_P1`) then homes on its own target like R&C1's homing shots [I, tour]"),
 	(0x19, Ring::Off, "Hoverbomb Gun", "the mine drives itself along the ground"),
-	(0x1a, Ring::Line, "Blitz Gun", "spread along retail's line: held updater 0x3a89f0 copies 0x18a600 at fire start, pellets ignore a redirected vector (b59 `bz_P1`) [C]"),
-	(0x1b, Ring::Line, "Minirocket Tube", "rocket class 0x5da copies 0x18a600 (0x3af190), then steers; ignores a redirected vector (b59 `mr_R1`) [C]"),
+	(0x1a, Ring::Centre, "Blitz Gun", "[b139 AM] the volley is built from the hero frame rows 0x18a5d0.. (held updater 0x3a89f0, third-person branch): `aim_frame` tilts them [C]"),
+	(0x1b, Ring::Centre, "Minirocket Tube", "[b139 AM] rocket class 0x5da copies 0x18a600 (0x3af190) then steers; vector + frame tilt [C]"),
 	(0x1c, Ring::Line, "Plasma Coil", "ball forward, arcs to near enemies [I]"),
 	(0x1d, Ring::Off, "Lava Gun", "short falling stream: a far line point would lie about its reach [I]"),
 	(0x1e, Ring::Centre, "Lancer / Heavy Lancer", "own spawn hooks (b58 `p3_lancer`, b59 `hl_P1`) [C]"),
@@ -54,7 +55,7 @@ pub const WEAPONS: [(u32, Ring, &str, &str); 25] = [
 	(0x20, Ring::Off, "Spiderbot Glove", "deployer (own control)"),
 	(0x25, Ring::Off, "Bouncer", "lobbed, bounces"),
 	(0x29, Ring::Off, "Mini-Turret Glove", "deployer"),
-	(0x2a, Ring::Off, "Gravity Bomb / Mini-Nuke", "lobbed; retail draws its own dashed landing marker (b58 `p3_bomb`) [C]"),
+	(0x2a, Ring::Centre, "Gravity Bomb / Mini-Nuke", "[b139 AM] the throw solver 0x37fc20 without a target builds its arc from the hero frame rows: `aim_frame` tilts them [C]"),
 	(0x2b, Ring::Off, "Zodiac", "hits the whole screen"),
 	(0x2c, Ring::Line, "RYNO II", "rockets leave forward, then home [I]"),
 	(0x2d, Ring::Off, "Shield Charger", "a shield around the hero"),
@@ -149,8 +150,9 @@ mod tests {
 		slots.sort();
 		slots.dedup();
 		assert_eq!(slots.len(), WEAPONS.len());
-		assert_eq!(ring_of(0x1a), Ring::Line, "Blitz Gun");
-		assert_eq!(ring_of(0x2a), Ring::Off, "Gravity Bomb: retail's own marker");
+		assert_eq!(ring_of(0x1a), Ring::Centre, "Blitz Gun [b139 AM]");
+		assert_eq!(ring_of(0x2a), Ring::Centre, "Gravity Bomb [b139 AM]");
+		assert_eq!(ring_of(0x0c), Ring::Off, "Bomb Glove: no model");
 		assert_eq!(ring_of(0x77), Ring::Off, "unknown slot");
 	}
 

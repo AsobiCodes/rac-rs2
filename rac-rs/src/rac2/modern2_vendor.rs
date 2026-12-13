@@ -33,7 +33,7 @@ fn lead2(out: &mut Vec<Prim>, f: &Facts, sym: Symbol, x: f32, cy: f32, m: &dyn T
 		k::keycap(out, x, cy, &key_name(sym));
 		w
 	} else {
-		out.push(Prim::Glyph { rect: Rect::new(x, cy - 11.0, 22.0, 22.0), kind: f.glyphs.glyph(sym), colour: symbol_colour(sym) });
+		out.push(Prim::Glyph { rect: Rect::new(x, cy - 11.0, 22.0, 22.0), kind: f.glyphs.glyph(rac_engine::ui::input::confirm_shown(sym)), colour: symbol_colour(rac_engine::ui::input::confirm_shown(sym)) });
 		22.0
 	}
 }
@@ -75,6 +75,9 @@ fn row_look(out: &mut Vec<Prim>, rect: Rect, sel: bool, owned: bool, dim: bool) 
 
 fn all_row2(b: &mut Built, f: &Facts, m: &dyn TextMeasure) -> f32 {
 	let s = f.shop;
+	if !crate::modern_vendor_buyall::enabled() {
+		return LIST.y + 12.0; // [b127 P3] "Refill all ammo" Off: no row, the stock starts at the top (retail's list)
+	}
 	let out = &mut b.prims;
 	let rect = Rect::new(LIST.x + 12.0, LIST.y + 12.0, LIST.w - 24.0, ROW_H);
 	let fill_up = crate::modern_vendor_buyall::refill(s);
@@ -89,7 +92,7 @@ fn all_row2(b: &mut Built, f: &Facts, m: &dyn TextMeasure) -> f32 {
 	let sub = match (hungry, fill_up.rounds) {
 		(false, _) => word(&AMMO_FULL, f.lang).to_string(),
 		(true, 0) => word(&NOT_ENOUGH, f.lang).to_string(),
-		_ => format!("{} +{} \u{b7} {} {}", word(&AMMO, f.lang), fill_up.rounds, commas(fill_up.cost), bolts_word(f, fill_up.cost)),
+		_ => buyall_sub(f.lang, fill_up.rounds, fill_up.cost),
 	};
 	let lw = if ready { lead2(out, f, Symbol::Square, rect.right() - 16.0 - 24.0, rect.cy(), m) } else { 0.0 };
 	let max_w = rect.right() - 16.0 - lw - 12.0 - (rect.x + 70.0);
@@ -144,7 +147,7 @@ fn button2(b: &mut Built, f: &Facts, m: &dyn TextMeasure, btn: Rect, say: &str, 
 }
 
 fn detail2(b: &mut Built, f: &Facts, m: &dyn TextMeasure) {
-	let hole = if b.buyall { None } else { f.model.filter(|a| *a > 0.0 && f.shop.rows.get(b.sel).is_some()).map(|a| crate::modern_grid_page::contain(MODEL2, MODEL_SRC[2] * a, MODEL_SRC[3] * 512.0 / 448.0)) };
+	let hole = if b.buyall { None } else { f.model.filter(|a| *a > 0.0 && f.shop.rows.get(b.sel).is_some()).map(|a| crate::modern_grid_page::contain(MODEL2, MODEL_SRC[2] * a, MODEL_SRC[3] * 512.0 / crate::modern_grid_page::ov_rows())) };
 	if let Some(h) = hole {
 		b.hole = Some(h);
 		b.uv = crate::modern_grid_page::uv_of(MODEL_SRC);
@@ -207,7 +210,7 @@ fn all_detail2(b: &mut Built, f: &Facts, m: &dyn TextMeasure, x: f32, w: f32, bt
 	for (kk, (t, colour)) in lines.iter().enumerate() {
 		k::text(&mut b.prims, x, DETAIL.y + 80.0 + 22.0 * kk as f32, FontRole::Regular, 14.0, *colour, Align::Left, w, 0.0, t);
 	}
-	let (label, price) = if fill_up.rounds > 0 { (format!("{} +{}", word(&AMMO, f.lang), fill_up.rounds), commas(fill_up.cost)) } else { (word(&TOTAL, f.lang).to_string(), "\u{2014}".to_string()) };
+	let (label, price) = if fill_up.rounds > 0 { (rounds_label(f.lang, fill_up.rounds), commas(fill_up.cost)) } else { (word(&TOTAL, f.lang).to_string(), "\u{2014}".to_string()) };
 	price_line2(&mut b.prims, btn, &label, &price, false);
 	let ready = !fill_up.rows.is_empty() && !s.buying;
 	let say = if !fill_up.rows.is_empty() { &BUY_ALL } else if hungry { &NOT_ENOUGH } else { &AMMO_FULL };
@@ -254,7 +257,7 @@ fn prompt2(b: &mut Built, f: &Facts, m: &dyn TextMeasure) {
 	k::fade_line(out, x, x + w, y);
 	let total = if r.ammo { qty.saturating_mul(r.price) } else { r.price };
 	k::text(out, x, y + 24.0, FontRole::Regular, 15.0, col::LABEL, Align::Left, 120.0, 0.0, word(&TOTAL, f.lang));
-	k::text(out, x + w, y + 24.0, FontRole::Condensed, 28.0, col::WHITE, Align::Right, w - 130.0, 0.0, &format!("{} {}", commas(total), bolts_word(f, total)));
+	k::text(out, x + w, y + 24.0, FontRole::Condensed, 28.0, col::WHITE, Align::Right, w - 130.0, 0.0, &cost_line(f.lang, total));
 	let by = d.bottom() - 40.0 - 44.0;
 	let half = (w - 12.0) * 0.5;
 	let (ok, no) = (Rect::new(x, by, half, 44.0), Rect::new(x + half + 12.0, by, half, 44.0));
@@ -266,8 +269,8 @@ fn prompt2(b: &mut Built, f: &Facts, m: &dyn TextMeasure) {
 /// The 2.0 page; same contract as `build` (the caller checked the list is not empty).
 pub(super) fn build(f: &Facts, m: &dyn TextMeasure, sel: usize) -> Built {
 	let s = f.shop;
-	let mut b = Built { prompt: s.prompt(), sel, count: s.rows.len(), buyall: s.all_focus && !s.prompt(), ..Built::default() };
-	let hole = if b.buyall { None } else { f.model.filter(|a| *a > 0.0 && s.rows.get(sel).is_some()).map(|a| crate::modern_grid_page::contain(MODEL2, MODEL_SRC[2] * a, MODEL_SRC[3] * 512.0 / 448.0)) };
+	let mut b = Built { prompt: s.prompt(), sel, count: s.rows.len(), buyall: s.all_focus && !s.prompt() && crate::modern_vendor_buyall::enabled(), ..Built::default() };
+	let hole = if b.buyall { None } else { f.model.filter(|a| *a > 0.0 && s.rows.get(sel).is_some()).map(|a| crate::modern_grid_page::contain(MODEL2, MODEL_SRC[2] * a, MODEL_SRC[3] * 512.0 / crate::modern_grid_page::ov_rows())) };
 	around(&mut b.prims, k::PLANE, hole, k::scrim);
 	k::frame_window(&mut b.prims);
 	header2(&mut b.prims, f, m);

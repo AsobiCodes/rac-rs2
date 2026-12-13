@@ -33,7 +33,7 @@ mod tests {
 
 	/// The R&C2 PAL disc: `RAC2_ISO`, else the dev PC's copy; None (the test returns) when there is none.
 	fn iso() -> Option<String> {
-		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "E:/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
+		let p = std::env::var("RAC2_ISO").unwrap_or_else(|_| "./Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It)/Ratchet & Clank 2 (Europe, Australia) (En,Fr,De,Es,It).iso".into());
 		std::path::Path::new(&p).is_file().then_some(p)
 	}
 

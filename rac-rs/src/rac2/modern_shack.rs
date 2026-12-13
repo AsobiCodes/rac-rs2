@@ -194,7 +194,14 @@ pub fn filter(ram: &[u8], b: u16, s: [u8; 4]) -> (u16, [u8; 4]) {
 	let g = gg.get_or_insert_with(Game::default);
 	let on = READY.load(Ordering::Relaxed) && crate::modern_open::modern() && !rac_engine::ui::is_open();
 	let t = if on { texts(ram, g) } else { None };
-	let Some(shop) = on.then(|| read(ram, &|id| t.and_then(|t| t.get(ram, id)), &|id| t.and_then(|t| crate::modern_grid::ram_text(ram, &t, id)), &|id| t.and_then(|t| raw_n(ram, &t, id, 400)))).flatten() else {
+	let read_now = on.then(|| read(ram, &|id| t.and_then(|t| t.get(ram, id)), &|id| t.and_then(|t| crate::modern_grid::ram_text(ram, &t, id)), &|id| t.and_then(|t| raw_n(ram, &t, id, 400)))).flatten();
+	if !rac_engine::ui::is_open() { // [b130 W m3] an engine UI over a tripped page does not end the trip: the flag keeps its last value
+		crate::watchdog::screen(crate::watchdog::Host::Shack, read_now.is_some());
+	} else {
+		crate::watchdog::covered(crate::watchdog::Host::Shack); // [b131 E2 n1]
+	}
+	let read_now = if crate::watchdog::host_tripped(crate::watchdog::Host::Shack) { None } else { read_now };
+	let Some(shop) = read_now else {
 		*lock(&SHOP) = None;
 		*lock(&ASK) = None;
 		g.closed(b);

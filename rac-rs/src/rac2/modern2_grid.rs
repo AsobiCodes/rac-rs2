@@ -45,7 +45,7 @@ pub(crate) fn around(out: &mut Vec<Prim>, outer: Rect, hole: Option<Rect>, f: im
 
 /// The hole for a retail preview of aspect `w : h` (design units after `aspect`) inside the art box.
 pub(crate) fn hole_in_art(src_w: f32, src_h: f32, aspect: f32) -> Rect {
-	contain(ART.inset(6.0), src_w * aspect, src_h * OV_W / OV_H)
+	contain(ART.inset(6.0), src_w * aspect, src_h * OV_W / super::ov_rows())
 }
 
 /// The side panel with the art box, both cut open at `hole`.
@@ -132,19 +132,39 @@ fn cell(out: &mut Vec<Prim>, r: Rect, c: &Cell, selected: bool) {
 	}
 }
 
-/// The retail MOD rows under the XP bar: icon, name, one description line.
+/// A mod row's extra description line's height ([JP] only: PAL / USA keep one line).
+const MOD_LH: f32 = 15.0;
+
+/// The description lines a mod row shows: one (PAL / USA: the English fits), or [JP] every wrapped line that ends above `floor`
+/// for a row at `y` (the disc's Japanese description runs to 2-3 lines; one line cut it mid-sentence, tour b14 fault E).
+fn mod_desc_lines(mut lines: Vec<String>, jp: bool, y: f32, floor: f32) -> Vec<String> {
+	let fit = if jp { (((floor - (y + 25.0)) / MOD_LH).floor() as usize + 1).max(1) } else { 1 };
+	lines.truncate(fit);
+	lines
+}
+
+/// [JP] The floor of a mod row with `after` more rows below it: each of them needs one name row and one description line (46 px),
+/// so a later row never reaches the Equip button (review JP4 #10). PAL / USA show one line a row: unchanged.
+fn row_floor(floor: f32, after: usize, jp: bool) -> f32 {
+	if jp { floor - 46.0 * after as f32 } else { floor }
+}
+
+/// The retail MOD rows under the XP bar: icon, name, the description (one line; [JP] all that fit above Equip).
 fn mod_rows(out: &mut Vec<Prim>, m: &dyn TextMeasure, c: &Cell, mut y: f32) {
-	for md in c.extra.mods.iter().take(2) {
+	let jp = crate::disc_usa::jp();
+	let n = c.extra.mods.len().min(2);
+	for (ri, md) in c.extra.mods.iter().take(2).enumerate() {
 		let bx = Rect::new(COL_X, y, 26.0, 26.0);
 		match crate::modern_grid_icons::mod_icon(md.frame) {
 			Some(i) => out.push(Prim::Image { rect: bx, id: i.0, radius: 0.0, tint: col::CYAN }),
 			None => fill(out, bx, 13.0, col::CYAN.tint(0.2), Some((1.5, col::CYAN.tint(0.6)))),
 		}
 		k::text(out, COL_X + 36.0, y + 8.0, FontRole::SemiBold, 14.0, col::TEXT, Align::Left, COL_W - 36.0, 0.0, &md.name);
-		if let Some(line) = wrap(m, FontRole::Regular, 12.0, &md.desc, COL_W - 36.0).first() {
-			k::text(out, COL_X + 36.0, y + 25.0, FontRole::Regular, 12.0, col::LABEL, Align::Left, COL_W - 36.0, 0.0, line);
+		let lines = mod_desc_lines(wrap(m, FontRole::Regular, 12.0, &md.desc, COL_W - 36.0), jp, y, row_floor(EQUIP2.y - 14.0, n - 1 - ri, jp));
+		for (i, line) in lines.iter().enumerate() {
+			k::text(out, COL_X + 36.0, y + 25.0 + i as f32 * MOD_LH, FontRole::Regular, 12.0, col::LABEL, Align::Left, COL_W - 36.0, 0.0, line);
 		}
-		y += 46.0;
+		y += 46.0 + lines.len().saturating_sub(1) as f32 * MOD_LH;
 	}
 }
 
