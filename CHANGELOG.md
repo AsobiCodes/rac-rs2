@@ -2,9 +2,13 @@
 
 ## v0.4.0
 
-- Adds support for Japanese discs, new upgrade animations and updated explosion and electrical effects.
-- Upgrade animations now queue simultaneous gains. Look for new effects on Siberius and in the Joba arena. Performance varies by planet.
-- Optional Arsenal Mastery now lets you switch between damage per level and node unlocks with shared XP. Enable only the unified version.
+Changes since v0.3.0
+
+- Weapon upgrades. Modern menus now show a 3D assembly sequence with sound. When multiple weapons level up together, their animations play in sequence.
+- Weapon effects. The Shield Charger and Tesla Barrier have a hexagonal surface that ripples on impact. The Heavy Lancer, Blitz Gun and Gravity Bomb have updated effects, including new electrical arcs and blast visuals across the arsenal.
+- Environments. Look for cracks, trapped bubbles and sky reflections on Siberius, moving lava in the Joba arena and improved snow trails on Grelbin. Snow and sand deformation were already available in v0.3.0.
+- Arsenal Mastery. Both progression styles now live in one optional mod. Switch between R&C3 damage bonuses and 2016 node unlocks using the same weapon XP. Enable only Arsenal Mastery (Unified). The level caps are 5 on a first playthrough and 10 in Challenge Mode. Legacy perks and levels above the caps do not transfer.
+- Discs. Japanese disc SCPS-15056 v1.00 joins PAL and USA. Use Launcher v0.1.11 or later with your own disc image.
 
 ## v0.3.0 (2026-12-06)
 
