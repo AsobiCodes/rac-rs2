@@ -502,6 +502,7 @@ rac-rs/src/engine/pipecache.rs
 rac-rs/src/engine/posefix.rs
 rac-rs/src/engine/prims.rs
 rac-rs/src/engine/prop.rs
+rac-rs/src/engine/quicksave.rs
 rac-rs/src/engine/quit.rs
 rac-rs/src/engine/render.rs
 rac-rs/src/engine/rtss_crash.rs
@@ -1088,6 +1089,7 @@ rac-rs/src/engine/viewer/waterfx/looks.rs
 rac-rs/src/engine/viewer/waterfx/nwater.rs
 rac-rs/src/engine/viewer/waterfx/own_spray.rs
 rac-rs/src/engine/viewer/waterfx/passes.rs
+rac-rs/src/engine/viewer/waterfx/pic_ok.rs
 rac-rs/src/engine/viewer/waterfx/rim.rs
 rac-rs/src/engine/viewer/waterfx/scissor.rs
 rac-rs/src/engine/viewer/waterfx/scissor_tests.rs

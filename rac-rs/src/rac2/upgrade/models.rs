@@ -12,6 +12,10 @@ use rac_formats::{
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+/// Private texture key spaces of the upgrade models (keys of the host texture table, not RAM addresses).
+const CLASS_KEYS: u32 = 0x70_0000;
+const TOOL_KEYS: u32 = 0x72_0000;
+
 type Model = (Mesh, HashMap<u32, Texture>);
 type Gadgets = HashMap<u32, Model>;
 static GADGETS: OnceLock<Gadgets> = OnceLock::new();
@@ -49,7 +53,7 @@ fn gadget(data: &[u8], entry: &[u8], cid: u32) -> R<Model> {
     )?;
     let mut mesh = mobies::moby_class_for(Game::Rc2, &body, &[0; 16], cid)?.mesh;
     // Private slot per class, separate from the level and the live GS pool.
-    let key = 0x70_0000 | cid;
+    let key = CLASS_KEYS | cid;
     for (k, _) in &mut mesh.faces {
         if *k & 0xffff != FLAT_SLOT {
             *k = (*k & !KEY_MASK) | key;
@@ -76,7 +80,7 @@ fn tools(iso: &str, l: &Level, bank: &mut Gadgets) -> R<()> {
     for i in 0..6 {
         let (body, map, images) = armor(&data, 9 + i, skeleton)?;
         let mut mesh = mobies::moby_class_for(Game::Rc2, &body, &map, 0x47)?.mesh;
-        let key = 0x72_0000 + i as u32;
+        let key = TOOL_KEYS + i as u32;
         for (k, _) in &mut mesh.faces {
             if *k & 0xffff != FLAT_SLOT {
                 *k = (*k & !KEY_MASK) | key;

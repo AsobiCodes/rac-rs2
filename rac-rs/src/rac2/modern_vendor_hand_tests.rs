@@ -8,7 +8,8 @@ const L2_SHOP: &str = "./scratch_rc2_scr/runs/vmod/ram00100.bin";
 const L1_STATE: &str = "./scratch_rc2_b42/bisect/qs_l1";
 
 fn have(p: &str) -> bool {
-	std::path::Path::new(p).exists()
+	// [b157] the RAM dump itself (the disk sweep can leave a state dir without it)
+	std::path::Path::new(p).join("eeMemory.bin").is_file()
 }
 
 fn machine(dir: &str, ram: Option<&str>) -> Machine {

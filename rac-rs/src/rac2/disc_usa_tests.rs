@@ -298,6 +298,12 @@ use std::collections::{HashMap, HashSet};
 /// Named address constants used outside `va` on purpose: (file under src/rac2, NAME, reason). A row that
 /// matches nothing is no error (other packages edit these files).
 const ALLOW: &[(&str, &str, &str)] = &[
+	("modern_ship_model.rs", "TEX", "[b157] a texture key base of the host texture table, not a RAM address"),
+	("upgrade/induction.rs", "TEX_BASE", "[b157] a texture key of the host texture table, not a RAM address"),
+	("upgrade/induction.rs", "TEX_UPGRADED", "[b157] same key space as TEX_BASE"),
+	("upgrade/models.rs", "CLASS_KEYS", "[b157] a texture key space of the host texture table, not a RAM address"),
+	("upgrade/models.rs", "TOOL_KEYS", "[b157] same key space as CLASS_KEYS"),
+	("modern_help_controls_records.rs", "PRIVATE_MANAGER", "[b157] host scratch RAM, the same on both discs"),
 	("ps2_mul.rs", "MANT", "the 23 mantissa bits of a float: a mask, not an address"),
 	("boot.rs", "PAL_FLAG", "PAL only: `usa() ||` short-circuits the read"),
 	("boot.rs", "VIDEO_60", "PAL only: same line as PAL_FLAG"),

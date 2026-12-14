@@ -766,7 +766,7 @@ pub fn run(iso: &str, o: Opts, shots: Option<String>) -> Result<(), String> {
 	crate::movie::abort();
 	drop(app);
 	let _ = game.join();
-	// A quick save still being written (F5, then close the window) is finished first.
+	// A quick save still being written (F5, then close the window) is finished first. [b157 Q] quit_app (window close) already waited; this stays for the exits that skip it (the game ended: `shared.over`) and is a no-op after a wait.
 	crate::states::wait_for_save();
 	Ok(())
 }

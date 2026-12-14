@@ -4,9 +4,13 @@ use rac_formats::{level::Texture, mesh::Mesh};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 
+/// The halo's private texture keys (a key space of the host's texture table, not RAM addresses).
+const TEX_BASE: u32 = 0x71_0001;
+const TEX_UPGRADED: u32 = 0x71_0002;
+
 pub(super) fn model(upgraded: bool) -> (Mesh, HashMap<u32, Texture>) {
     let mut m = Mesh::new("Induction halo".into());
-    let tex = if upgraded { 0x71_0002 } else { 0x71_0001 };
+    let tex = if upgraded { TEX_UPGRADED } else { TEX_BASE };
     let mut ring = |r: f32, w: f32, z: f32, start: f32, arc: f32, tilt: f32, colour: usize| {
         let first = m.positions.len() as u32;
         let steps = (arc * 16.).ceil() as u32;

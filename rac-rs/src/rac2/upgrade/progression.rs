@@ -3,12 +3,10 @@ use super::{
     catalog::{Weapon, WEAPONS},
     Award,
 };
-use crate::{
-    disc_usa::va,
-    modern_grid::{rd, rd16, rd8, OWNED},
-    modern_grid_extra::{NG_FLAG, XP},
-    modern_vendor::SLOT_MAP,
-};
+use crate::disc_usa::va;
+use crate::modern_grid::{rd, rd16, rd8, OWNED};
+use crate::modern_grid_extra::{NG_FLAG, XP};
+use crate::modern_vendor::SLOT_MAP;
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Source {

@@ -231,7 +231,8 @@ pub(super) fn game(r: Run, tx: SyncSender<FieldIn>, shared: Arc<Shared>, level_t
 			eprintln!("game: field {field} at {:.1}s, last field {:.1} ms, rec {} fns", t0.elapsed().as_secs_f64(), tf.elapsed().as_secs_f64() * 1e3, m.cpu.rec.as_ref().map_or(0, |t| t.len()));
 		}
 		let t_frame = tf.elapsed();
-		crate::ach::field(&m.cpu.mem.ram, live && !r.lockstep && field > 120 && !crate::pc_rec::replaying() && !crate::movie::playing(), r.state.as_deref().is_some_and(|s| !crate::states::own_quick_load(s))); // [b57 A] F9 child of the player's own quick save = real play (M1); // [b55 N5] [b56 Q1] achievements: the detector reads the RAM after a real-play field (not a replay / lockstep / scripted / movie / boot field); a savestate start latches 'cheated'
+		rac_engine::quicksave::note_state_start(r.state.as_deref()); // [b157 Q] the engine's state-start gate (was inline here): a state start that is not the player's own quick save latches 'cheated' (identical to the old inline test)
+		crate::ach::field(&m.cpu.mem.ram, live && !r.lockstep && field > 120 && !crate::pc_rec::replaying() && !crate::movie::playing(), false); // [b57 A] F9 child of the player's own quick save = real play (M1); // [b55 N5] [b56 Q1] achievements: the detector reads the RAM after a real-play field (not a replay / lockstep / scripted / movie / boot field); a savestate start latches 'cheated'
 		upgrades.observe(&shared.upgrade, &m.cpu.mem.ram, field, r.lockstep, shared.overlay.load(Ordering::Relaxed) && shared.native.load(Ordering::Relaxed), audio.as_mut());
 		let overlay = feed.field(&m, &shared, r.lockstep, field);
 		let t_send0 = Instant::now();
